@@ -1,10 +1,30 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { getToken } from "next-auth/jwt";
 import { auth } from "@/auth";
 import { devSignIn, entraSignIn } from "@/app/actions";
 import { KramaIcon } from "@/components/brand";
 
+const API_URL = process.env.KRAMA_API_URL ?? "http://localhost:4000";
+
+/** True only when the session's API token is still accepted (the person may since have been switched off). */
+async function sessionStillValid(): Promise<boolean> {
+  const h = await headers();
+  const secureCookie = (process.env.AUTH_URL ?? "").startsWith("https://");
+  const jwt = await getToken({ req: { headers: h }, secret: process.env.AUTH_SECRET, secureCookie });
+  if (!jwt?.apiToken) return false;
+  try {
+    const res = await fetch(`${API_URL}/api/auth/me`, { headers: { authorization: `Bearer ${jwt.apiToken}` }, cache: "no-store" });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export default async function SignInPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  if ((await auth())?.user) redirect("/projects");
+  // Go straight in only with a session the API still accepts; otherwise show sign-in (no redirect loop).
+  const stale = Boolean((await auth())?.user) && !(await sessionStillValid());
+  if ((await auth())?.user && !stale) redirect("/projects");
   const { error } = await searchParams;
   const entra = Boolean(process.env.AUTH_MICROSOFT_ENTRA_ID_ID);
   const dev = process.env.NEXT_PUBLIC_DEV_LOGIN === "true";
@@ -26,6 +46,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
         <div className="card col" style={{ width: "100%", maxWidth: 420, gap: 16, padding: 28 }}>
           <h1 style={{ fontSize: 22 }}>Sign in</h1>
           <p className="muted small" style={{ margin: 0 }}>Use your Idealake Microsoft account. Krama does not have its own passwords.</p>
+          {stale && !error && <div role="status" className="notice warn">Your previous session has ended. Sign in again.</div>}
           {error && (
             <div role="alert" className="notice err">
               {error === "AccessDenied"
