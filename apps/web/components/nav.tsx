@@ -39,7 +39,7 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
     {
       label: "Specification",
       items: [
-        { key: "fsd", label: "FSD", role: "Next release", later: true },
+        { key: "fsd", label: "FSD", role: "BA", href: p("fsd") },
         { key: "design", label: "UI/UX", role: "Next release", later: true },
         { key: "api", label: "API", role: "Next release", later: true },
       ],

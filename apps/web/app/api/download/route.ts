@@ -7,6 +7,7 @@ const ALLOWED = [
   /^\/projects\/[\w-]+\/packs\/[\w-]+\/download\?[\w=&%.-]*$/,
   /^\/projects\/[\w-]+\/sources\/[\w-]+\/file$/,
   /^\/library\/download\?[\w=&%.-]*$/,
+  /^\/fsd\/[\w-]+\/export(\?format=(docx|pdf|md))?$/,
   /^\/guardrails\/versions\/[\w-]+\/download\?format=(docx|pdf)$/,
   /^\/guardrails\/versions\/[\w-]+\/document$/,
 ];

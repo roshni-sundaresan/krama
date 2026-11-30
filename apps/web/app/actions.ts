@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { CreateProjectSchema, type AcceptanceCriterion } from "@krama/shared";
 import { AuthError } from "next-auth";
 import { signIn, signOut } from "@/auth";
-import { patch, post } from "@/lib/api";
+import { api, patch, post } from "@/lib/api";
 
 /** Run an API mutation, then go back with a success or error notice. */
 async function mutate(back: string, ok: string, fn: () => Promise<unknown>): Promise<never> {
@@ -298,4 +298,72 @@ export async function discardGuardrailDraft(id: string) {
   }
   revalidatePath("/guardrails");
   redirect(error ? `/guardrails/${id}?error=${encodeURIComponent(error)}` : "/guardrails?ok=Draft+discarded");
+}
+
+// ---------- FSD ----------
+const linesOf = (fd: FormData, k: string) => str(fd, k).split("\n").map((l) => l.trim()).filter(Boolean);
+const listOf = (fd: FormData, k: string) => str(fd, k).split(",").map((l) => l.trim()).filter(Boolean);
+const fsdBack = (projectId: string, tab?: string) => `/projects/${projectId}/fsd${tab ? `?t=${tab}` : ""}`;
+
+export async function draftFsdAction(projectId: string) {
+  await mutate(fsdBack(projectId), "FSD drafted from the signed-off BRD", () => post(`/projects/${projectId}/fsd/draft`));
+}
+
+export async function saveFsdFunction(projectId: string, docId: string, fnId: string, fd: FormData) {
+  const confirm = str(fd, "intent") === "confirm";
+  await mutate(`${fsdBack(projectId, "functions")}#${fnId}`, confirm ? `${fnId} confirmed` : `${fnId} saved`, () =>
+    patch(`/fsd/${docId}/functions/${fnId}`, {
+      title: str(fd, "title"), trigger: str(fd, "trigger"), steps: linesOf(fd, "steps"), outcome: str(fd, "outcome"),
+      exceptions: linesOf(fd, "exceptions"), roles: listOf(fd, "roles"), brdIds: listOf(fd, "brdIds"), ...(confirm ? { confirmed: true } : {}),
+    }),
+  );
+}
+
+export async function confirmAllFsd(projectId: string, docId: string) {
+  await mutate(fsdBack(projectId, "functions"), "All functions confirmed", () => post(`/fsd/${docId}/functions/confirm-all`));
+}
+
+/** Fields are one per line: name | type | required (yes/no) | VAL-id */
+export async function saveFsdScreen(projectId: string, docId: string, scrId: string, fd: FormData) {
+  await mutate(`${fsdBack(projectId, "screens")}#${scrId}`, `${scrId} saved`, async () => {
+    const fields = linesOf(fd, "fields").map((l) => {
+      const [name = "", type = "", req = "", val = ""] = l.split("|").map((x) => x.trim());
+      return { name, type, mandatory: /^(y|yes|true|required)$/i.test(req), ...(val ? { validationId: val.toUpperCase() } : {}) };
+    });
+    if (fields.some((f) => !f.name || !f.type)) throw new Error("Each field line needs at least a name and a type: name | type | yes/no | VAL-001");
+    await patch(`/fsd/${docId}/screens/${scrId}`, { title: str(fd, "title"), designLink: str(fd, "designLink") || undefined, fields });
+  });
+}
+
+export async function addFsdValidation(projectId: string, docId: string, fd: FormData) {
+  await mutate(fsdBack(projectId, "validations"), "Validation and message added", () => post(`/fsd/${docId}/validations`, { field: str(fd, "field"), rule: str(fd, "rule"), message: str(fd, "message") }));
+}
+
+export async function removeFsdValidation(projectId: string, docId: string, valId: string) {
+  await mutate(fsdBack(projectId, "validations"), `${valId} removed`, () => api(`/fsd/${docId}/validations/${valId}`, { method: "DELETE" }));
+}
+
+export async function saveFsdIntegration(projectId: string, docId: string, intId: string | null, fd: FormData) {
+  const body = { system: str(fd, "system"), purpose: str(fd, "purpose"), direction: str(fd, "direction") || "BOTH", data: str(fd, "data"), fallback: str(fd, "fallback") };
+  await mutate(fsdBack(projectId, "integrations"), intId ? `${intId} saved` : "Integration added", () => (intId ? patch(`/fsd/${docId}/integrations/${intId}`, body) : post(`/fsd/${docId}/integrations`, body)));
+}
+
+export async function submitFsd(projectId: string, docId: string) {
+  await mutate(fsdBack(projectId), "FSD submitted for review", () => post(`/fsd/${docId}/submit`));
+}
+
+export async function reviewFsd(projectId: string, docId: string, fd: FormData) {
+  const verdict = str(fd, "verdict") === "CHANGES" ? "CHANGES" : "OK";
+  await mutate(fsdBack(projectId), verdict === "OK" ? "Review recorded: OK" : "Review recorded: changes requested", () => post(`/fsd/${docId}/review`, { verdict, note: str(fd, "note") || undefined }));
+}
+
+export async function decideFsd(projectId: string, docId: string, fd: FormData) {
+  const decision = str(fd, "decision") === "CHANGES" ? "CHANGES" : "APPROVE";
+  await mutate(fsdBack(projectId), decision === "APPROVE" ? "FSD approved" : "Changes requested", () => post(`/fsd/${docId}/decision`, { decision, note: str(fd, "note") || undefined }));
+}
+
+export async function signoffFsd(projectId: string, docId: string, fd: FormData) {
+  await mutate(fsdBack(projectId), "Client sign-off recorded; UI/UX design and API specification are open", () =>
+    post(`/fsd/${docId}/signoff`, { signedByName: str(fd, "signedByName"), signedByEmail: str(fd, "signedByEmail"), signedOn: str(fd, "signedOn"), note: str(fd, "note") || undefined }),
+  );
 }

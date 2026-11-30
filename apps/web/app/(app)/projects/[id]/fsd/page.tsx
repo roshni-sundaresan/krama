@@ -1,0 +1,320 @@
+import Link from "next/link";
+import { FSD_REVIEW_ROLES, type FsdContent } from "@krama/shared";
+import {
+  addFsdValidation,
+  confirmAllFsd,
+  decideFsd,
+  draftFsdAction,
+  removeFsdValidation,
+  reviewFsd,
+  saveFsdFunction,
+  saveFsdIntegration,
+  saveFsdScreen,
+  signoffFsd,
+  submitFsd,
+} from "@/app/actions";
+import { DownloadMenu, wordPdf } from "@/components/menu";
+import { Chip, Flash, NotFound, PageHead, one, type SP, type Tone } from "@/components/ui";
+import { load } from "@/lib/api";
+import { can, requireUser } from "@/lib/session";
+
+interface Finding { ruleId: string; level: "BLOCK" | "WARN"; title: string; detail: string; refs: string[] }
+interface Review { role: string; label: string; verdict: "OK" | "CHANGES" | null; note: string | null; reviewer: string | null; at: string | null }
+interface Workspace {
+  project: { id: string; name: string; clientSignoffOwner: string };
+  brd: { id: string; version: number } | null;
+  document: { id: string; version: number; status: string; reviewNote: string | null; content: FsdContent } | null;
+  findings: Finding[];
+  traceability: { brdId: string; functions: string[]; screens: string[] }[];
+  reviews: Review[];
+  signoff: { signedByName: string; signedOn: string } | null;
+}
+
+const STATUS: Record<string, [string, Tone]> = {
+  DRAFT: ["Draft", "grey"], CHANGES_REQUESTED: ["Changes requested", "warn"], IN_REVIEW: ["In review", "info"],
+  APPROVED: ["Approved", "ok"], CLIENT_SIGNED_OFF: ["Client signed off", "ok"], SUPERSEDED: ["Superseded", "grey"],
+};
+const TABS = [["functions", "Functions"], ["screens", "Screens"], ["validations", "Validations & messages"], ["integrations", "Integrations"], ["trace", "Traceability"]] as const;
+
+export default async function FsdPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
+  const { id } = await params;
+  const user = await requireUser();
+  const ws = await load<Workspace>(`/projects/${id}/fsd`);
+  if (!ws) return <NotFound />;
+  const { project: p, brd, document: doc } = ws;
+  const tab = (one((await searchParams).t) ?? "functions") as (typeof TABS)[number][0];
+
+  if (!doc) {
+    return (
+      <>
+        <PageHead eyebrow={`${p.name} · Specification`} title="Functional specification (FSD)" />
+        <Flash searchParams={searchParams} />
+        <section className="card col" style={{ maxWidth: 760 }}>
+          {brd ? (
+            <>
+              <h2>Ready to draft the FSD</h2>
+              <p className="muted" style={{ margin: 0 }}>Krama drafts one function and one screen for each approved requirement in BRD v{brd.version}, carries the integrations and NFRs over, and marks everything for a BA to confirm.</p>
+              {can(user, "fsd.draft") && <form action={draftFsdAction.bind(null, id)}><button className="btn primary">Draft FSD from BRD v{brd.version}</button></form>}
+            </>
+          ) : (
+            <>
+              <h2>The FSD starts after the client signs off the BRD</h2>
+              <p className="muted" style={{ margin: 0 }}>Get the BRD approved by the BA Lead and record the client&apos;s sign-off first.</p>
+              <Link className="btn" href={`/projects/${id}/audit`} style={{ alignSelf: "flex-start" }}>Open Deep Audit & approval</Link>
+            </>
+          )}
+        </section>
+      </>
+    );
+  }
+
+  const c = doc.content;
+  const editable = can(user, "fsd.draft") && (doc.status === "DRAFT" || doc.status === "CHANGES_REQUESTED");
+  const blocks = ws.findings.filter((f) => f.level === "BLOCK");
+  const warns = ws.findings.filter((f) => f.level === "WARN");
+  const unconfirmed = c.functions.filter((f) => f.aiDrafted && !f.confirmed).length;
+  const myReviewRole = FSD_REVIEW_ROLES.find((r) => user.roles.includes(r));
+  const allOk = ws.reviews.every((r) => r.verdict === "OK");
+  const [statusLabel, statusTone] = STATUS[doc.status] ?? [doc.status, "grey"];
+
+  return (
+    <>
+      <PageHead
+        eyebrow={`${p.name} · Specification`}
+        title={
+          <span className="row" style={{ gap: 10 }}>
+            FSD v{doc.version} <Chip tone={statusTone}>{statusLabel}</Chip>
+            <Chip tone={blocks.length ? "block" : "ok"}>Block {blocks.length}</Chip>
+            <Chip tone={warns.length ? "warn" : "ok"}>Warn {warns.length}</Chip>
+          </span>
+        }
+      >
+        <DownloadMenu label="Export" items={[...wordPdf(`/fsd/${doc.id}/export`), { label: "Markdown", hint: ".md", path: `/fsd/${doc.id}/export?format=md` }]} />
+        {editable && (
+          <form action={submitFsd.bind(null, id, doc.id)}>
+            <button className="btn primary" disabled={blocks.length > 0} aria-disabled={blocks.length > 0} title={blocks.length ? "Clear the blocking rules first" : undefined}>Submit for review</button>
+          </form>
+        )}
+      </PageHead>
+      <p className="muted" style={{ margin: "-10px 0 0" }}>Built from BRD v{c.brdVersion}. {c.functions.length} functions · {c.screens.length} screens · {c.validations.length} validations · {c.integrations.length} integrations.</p>
+      <Flash searchParams={searchParams} />
+      {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
+      {editable && unconfirmed > 0 && <div className="notice warn">{unconfirmed} AI-drafted function{unconfirmed === 1 ? "" : "s"} still need a BA to confirm {unconfirmed === 1 ? "it" : "them"} (FSD-G13).</div>}
+
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 320px", gap: 20, alignItems: "start" }} className="brdgrid">
+        <section className="col" style={{ gap: 16 }}>
+          <div className="tabs" role="tablist" aria-label="FSD parts">
+            {TABS.map(([k, label]) => (
+              <Link key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? "on" : ""}`} href={`/projects/${id}/fsd?t=${k}`}>{label}</Link>
+            ))}
+          </div>
+
+          {tab === "functions" && (
+            <>
+              {editable && unconfirmed > 0 && (
+                <form action={confirmAllFsd.bind(null, id, doc.id)} style={{ alignSelf: "flex-end" }}><button className="btn sm">Confirm all functions</button></form>
+              )}
+              {c.functions.map((f) => (
+                <article key={f.id} id={f.id} className="card col" style={{ gap: 8, borderColor: f.aiDrafted && !f.confirmed ? "#f5c46b" : undefined }}>
+                  <div className="between">
+                    <h3>{f.id} · {f.title}</h3>
+                    <span className="row" style={{ gap: 6 }}>
+                      {f.brdIds.map((b) => <Chip key={b} tone="info">{b}</Chip>)}
+                      {f.aiDrafted && !f.confirmed ? <Chip tone="warn">AI-drafted</Chip> : <Chip tone="ok">Confirmed</Chip>}
+                    </span>
+                  </div>
+                  <p className="small" style={{ margin: 0 }}><b>Trigger:</b> {f.trigger || "—"} · <b>Roles:</b> {f.roles.join(", ") || <span style={{ color: "#a12a26" }}>none (FSD-G08)</span>}</p>
+                  <ol className="small" style={{ margin: 0, paddingLeft: 18 }}>{f.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
+                  <p className="small" style={{ margin: 0 }}><b>Outcome:</b> {f.outcome || "—"}</p>
+                  {f.exceptions.length > 0 && <ul className="small muted" style={{ margin: 0, paddingLeft: 18 }}>{f.exceptions.map((e, i) => <li key={i}>Exception: {e}</li>)}</ul>}
+                  {editable && (
+                    <details>
+                      <summary className="small" style={{ cursor: "pointer", color: "var(--blue)" }}>Edit or confirm</summary>
+                      <form action={saveFsdFunction.bind(null, id, doc.id, f.id)} className="col" style={{ gap: 8, marginTop: 8 }}>
+                        <div className="grid2" style={{ gap: 8 }}>
+                          <label className="f">Title<input name="title" className="input" defaultValue={f.title} required minLength={3} /></label>
+                          <label className="f">Meets BRD IDs (comma-separated)<input name="brdIds" className="input" defaultValue={f.brdIds.join(", ")} /></label>
+                        </div>
+                        <label className="f">Trigger<input name="trigger" className="input" defaultValue={f.trigger} /></label>
+                        <label className="f">Steps (one per line)<textarea name="steps" className="input" rows={4} defaultValue={f.steps.join("\n")} /></label>
+                        <label className="f">Outcome<input name="outcome" className="input" defaultValue={f.outcome} /></label>
+                        <label className="f">Exception paths (one per line)<textarea name="exceptions" className="input" rows={2} defaultValue={f.exceptions.join("\n")} /></label>
+                        <label className="f">Roles that can run it (comma-separated)<input name="roles" className="input" defaultValue={f.roles.join(", ")} placeholder="Customer, Operations user" /></label>
+                        <div className="row" style={{ gap: 8 }}>
+                          <button className="btn sm" name="intent" value="save">Save</button>
+                          <button className="btn sm primary" name="intent" value="confirm">Save and confirm</button>
+                        </div>
+                      </form>
+                    </details>
+                  )}
+                </article>
+              ))}
+            </>
+          )}
+
+          {tab === "screens" && c.screens.map((s) => (
+            <article key={s.id} id={s.id} className="card col" style={{ gap: 8 }}>
+              <div className="between">
+                <h3>{s.id} · {s.title}</h3>
+                <span className="row" style={{ gap: 6 }}>{s.functionIds.map((x) => <Chip key={x} tone="info">{x}</Chip>)}</span>
+              </div>
+              <p className="small" style={{ margin: 0 }}><b>Design:</b> {s.designLink ? <a href={s.designLink} target="_blank" rel="noreferrer">{s.designLink}</a> : <span style={{ color: "#a12a26" }}>not linked (FSD-G05)</span>} · <b>States:</b> {s.states.join(", ")}</p>
+              {s.fields.length ? (
+                <table className="t"><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Validation</th></tr></thead>
+                  <tbody>{s.fields.map((f) => <tr key={f.name}><td className="small">{f.name}</td><td className="small">{f.type}</td><td className="small">{f.mandatory ? "Yes" : "No"}</td><td className="small">{f.validationId ?? <span style={{ color: "#a12a26" }}>missing</span>}</td></tr>)}</tbody>
+                </table>
+              ) : <p className="small" style={{ margin: 0, color: "#a12a26" }}>No fields yet (FSD-G03)</p>}
+              {editable && (
+                <details>
+                  <summary className="small" style={{ cursor: "pointer", color: "var(--blue)" }}>Edit screen</summary>
+                  <form action={saveFsdScreen.bind(null, id, doc.id, s.id)} className="col" style={{ gap: 8, marginTop: 8 }}>
+                    <div className="grid2" style={{ gap: 8 }}>
+                      <label className="f">Title<input name="title" className="input" defaultValue={s.title} required /></label>
+                      <label className="f">Design link (Figma or image URL)<input name="designLink" type="url" className="input" defaultValue={s.designLink ?? ""} placeholder="https://www.figma.com/…" /></label>
+                    </div>
+                    <label className="f">Fields, one per line: name | type | required yes/no | validation ID
+                      <textarea name="fields" className="input" rows={4} defaultValue={s.fields.map((f) => `${f.name} | ${f.type} | ${f.mandatory ? "yes" : "no"} | ${f.validationId ?? ""}`).join("\n")} placeholder={"PAN | Text, 10 | yes | VAL-001\nOTP | Numeric, 6 | yes | VAL-002"} />
+                    </label>
+                    <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Save screen</button>
+                  </form>
+                </details>
+              )}
+            </article>
+          ))}
+
+          {tab === "validations" && (
+            <section className="card flush">
+              <table className="t">
+                <thead><tr><th>ID</th><th>Field</th><th>Rule (checked on the server)</th><th>Message (exact text)</th>{editable && <th />}</tr></thead>
+                <tbody>
+                  {c.validations.length === 0 && <tr><td colSpan={5} className="small muted">No validations yet. Add one for every field rule.</td></tr>}
+                  {c.validations.map((v) => (
+                    <tr key={v.id}>
+                      <td className="small"><b>{v.id}</b></td><td className="small">{v.field}</td><td className="small">{v.rule}</td><td className="small">{v.messageId}: {v.message}</td>
+                      {editable && <td><form action={removeFsdValidation.bind(null, id, doc.id, v.id)}><button className="btn sm danger">Remove</button></form></td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {editable && (
+                <form action={addFsdValidation.bind(null, id, doc.id)} className="row" style={{ padding: 16, gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+                  <label className="f" style={{ flex: "1 1 140px" }}>Field<input name="field" className="input" required placeholder="PAN" /></label>
+                  <label className="f" style={{ flex: "2 1 220px" }}>Rule<input name="rule" className="input" required placeholder="5 letters, 4 digits, 1 letter" /></label>
+                  <label className="f" style={{ flex: "2 1 260px" }}>Message<input name="message" className="input" required placeholder="Enter a valid PAN, for example ABCDE1234F." /></label>
+                  <button className="btn primary">Add</button>
+                </form>
+              )}
+            </section>
+          )}
+
+          {tab === "integrations" && (
+            <>
+              {c.integrations.map((i) => (
+                <article key={i.id} className="card col" style={{ gap: 6 }}>
+                  <h3>{i.id} · {i.system} <span className="small muted">({i.direction.toLowerCase()})</span></h3>
+                  <p className="small" style={{ margin: 0 }}><b>Purpose:</b> {i.purpose} · <b>Data:</b> {i.data} · <b>If unavailable:</b> {i.fallback}</p>
+                  {editable && (
+                    <details><summary className="small" style={{ cursor: "pointer", color: "var(--blue)" }}>Edit integration</summary><IntegrationForm action={saveFsdIntegration.bind(null, id, doc.id, i.id)} i={i} /></details>
+                  )}
+                </article>
+              ))}
+              {c.integrations.length === 0 && <div className="card small muted">No integrations recorded.</div>}
+              {editable && (
+                <details className="card"><summary className="small" style={{ cursor: "pointer", color: "var(--blue)" }}>Add an integration</summary><IntegrationForm action={saveFsdIntegration.bind(null, id, doc.id, null)} /></details>
+              )}
+            </>
+          )}
+
+          {tab === "trace" && (
+            <section className="card flush">
+              <table className="t">
+                <thead><tr><th>BRD requirement</th><th>Functions</th><th>Screens</th></tr></thead>
+                <tbody>
+                  {ws.traceability.map((t) => (
+                    <tr key={t.brdId}><td className="small"><b>{t.brdId}</b></td><td className="small">{t.functions.join(", ") || <span style={{ color: "#a12a26" }}>not covered (FSD-G01)</span>}</td><td className="small">{t.screens.join(", ") || "—"}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
+        </section>
+
+        <aside className="col" style={{ gap: 16 }}>
+          <section className="card col">
+            <h2>Rule checks</h2>
+            {ws.findings.length === 0 && <p className="small" style={{ margin: 0, color: "#1e7b3c" }}>All FSD rules pass.</p>}
+            {ws.findings.map((f) => (
+              <div key={f.ruleId} className="col" style={{ gap: 2 }}>
+                <span className="small"><Chip tone={f.level === "BLOCK" ? "block" : "warn"}>{f.ruleId}</Chip> {f.title}</span>
+                <span className="tiny muted">{f.detail}: {f.refs.slice(0, 8).join(", ")}{f.refs.length > 8 ? ` +${f.refs.length - 8}` : ""}</span>
+              </div>
+            ))}
+          </section>
+
+          <section className="card col">
+            <h2>Reviews</h2>
+            {ws.reviews.map((r) => (
+              <div key={r.role} className="between small">
+                <span>{r.label.split(" (")[0]}{r.reviewer ? <span className="tiny muted"> · {r.reviewer}</span> : null}</span>
+                <Chip tone={r.verdict === "OK" ? "ok" : r.verdict === "CHANGES" ? "warn" : "grey"}>{r.verdict === "OK" ? "OK" : r.verdict === "CHANGES" ? "Changes" : "Waiting"}</Chip>
+              </div>
+            ))}
+            {doc.status === "IN_REVIEW" && myReviewRole && can(user, "fsd.review") && (
+              <form action={reviewFsd.bind(null, id, doc.id)} className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+                <label className="f">Your review note (needed for changes)<textarea name="note" className="input" rows={2} /></label>
+                <div className="row" style={{ gap: 8 }}>
+                  <button className="btn sm primary" name="verdict" value="OK">Mark OK</button>
+                  <button className="btn sm" name="verdict" value="CHANGES">Request changes</button>
+                </div>
+              </form>
+            )}
+            {doc.status === "IN_REVIEW" && can(user, "fsd.approve") && (
+              <form action={decideFsd.bind(null, id, doc.id)} className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+                <span className="small"><b>BA Lead decision</b>{!allOk && <span className="tiny muted"> · approval needs all three reviewers OK</span>}</span>
+                <textarea name="note" className="input" rows={2} placeholder="Note (needed when requesting changes)" />
+                <div className="row" style={{ gap: 8 }}>
+                  <button className="btn sm primary" name="decision" value="APPROVE" disabled={!allOk} aria-disabled={!allOk}>Approve FSD</button>
+                  <button className="btn sm" name="decision" value="CHANGES">Request changes</button>
+                </div>
+              </form>
+            )}
+          </section>
+
+          {(doc.status === "APPROVED" || doc.status === "CLIENT_SIGNED_OFF") && (
+            <section className="card col">
+              <h2>Client sign-off</h2>
+              {ws.signoff ? (
+                <p className="small" style={{ margin: 0 }}>Signed off by {ws.signoff.signedByName} on {ws.signoff.signedOn}. UI/UX design and API specification are open.</p>
+              ) : can(user, "signoff.record") ? (
+                <form action={signoffFsd.bind(null, id, doc.id)} className="col" style={{ gap: 8 }}>
+                  <span className="tiny muted">Named owner: {p.clientSignoffOwner}</span>
+                  <label className="f">Signed by (name)<input name="signedByName" className="input" required minLength={2} /></label>
+                  <label className="f">Their email<input name="signedByEmail" type="email" className="input" required /></label>
+                  <label className="f">Date signed<input name="signedOn" type="date" className="input" required /></label>
+                  <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Record client sign-off</button>
+                </form>
+              ) : <p className="small muted" style={{ margin: 0 }}>Waiting for the BA to record the client&apos;s sign-off.</p>}
+            </section>
+          )}
+        </aside>
+      </div>
+    </>
+  );
+}
+
+function IntegrationForm({ action, i }: { action: (fd: FormData) => Promise<void>; i?: FsdContent["integrations"][number] }) {
+  return (
+    <form action={action} className="col" style={{ gap: 8, marginTop: 8 }}>
+      <div className="grid2" style={{ gap: 8 }}>
+        <label className="f">System<input name="system" className="input" required defaultValue={i?.system} placeholder="RTA (CAMS)" /></label>
+        <label className="f">Direction
+          <select name="direction" className="input" defaultValue={i?.direction ?? "BOTH"}><option value="INBOUND">Inbound</option><option value="OUTBOUND">Outbound</option><option value="BOTH">Both ways</option></select>
+        </label>
+      </div>
+      <label className="f">Purpose<input name="purpose" className="input" required defaultValue={i?.purpose} /></label>
+      <label className="f">Data exchanged<input name="data" className="input" required defaultValue={i?.data} /></label>
+      <label className="f">What happens if it is unavailable<input name="fallback" className="input" required defaultValue={i?.fallback === "To be confirmed" ? "" : i?.fallback} placeholder="Queue the request and retry; show a pending status" /></label>
+      <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Save integration</button>
+    </form>
+  );
+}

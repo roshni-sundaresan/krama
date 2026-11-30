@@ -178,9 +178,9 @@ model Tenant {
   entraTenantId String?  @unique
   createdAt     DateTime @default(now())
 
-  users      User[]
-  projects   Project[]
-  auditLogs  AuditLog[]
+  users     User[]
+  projects  Project[]
+  auditLogs AuditLog[]
 }
 
 model User {
@@ -445,23 +445,23 @@ model Decision {
 
 /// Guardrails and blueprints generated for a project's domain and stack (BRD-DOM-03, DOM-04).
 model GuardrailPack {
-  id             String      @id @default(cuid())
-  tenantId       String
-  projectId      String
-  project        Project     @relation(fields: [projectId], references: [id])
-  version        Int
-  status         PackStatus  @default(SUBMITTED)
-  domain         Domain
-  entityType     EntityType?
-  stackKey       String
-  flags          String[]
+  id            String      @id @default(cuid())
+  tenantId      String
+  projectId     String
+  project       Project     @relation(fields: [projectId], references: [id])
+  version       Int
+  status        PackStatus  @default(SUBMITTED)
+  domain        Domain
+  entityType    EntityType?
+  stackKey      String
+  flags         String[]
   /// { rules: CatalogRule[], blueprints: Blueprint[], regulations: Regulation[], checklist: ChecklistItem[] }
-  content        Json
-  generatedById  String
-  approvedById   String?
-  approvedAt     DateTime?
-  decisionNote   String?
-  createdAt      DateTime    @default(now())
+  content       Json
+  generatedById String
+  approvedById  String?
+  approvedAt    DateTime?
+  decisionNote  String?
+  createdAt     DateTime    @default(now())
 
   @@unique([projectId, version])
   @@index([tenantId, projectId])
@@ -482,22 +482,22 @@ model ChecklistConfirmation {
 }
 
 model ProjectCheck {
-  id          String      @id @default(cuid())
-  tenantId    String
-  projectId   String
-  project     Project     @relation(fields: [projectId], references: [id])
-  userId      String
-  source      String
-  ref         String
-  packVersion Int
-  status      CheckStatus @default(RUNNING)
-  passed      Boolean?
-  blocking    Int         @default(0)
-  warnings    Int         @default(0)
-  filesScanned Int        @default(0)
-  report      Json        @default("{}")
-  error       String?
-  createdAt   DateTime    @default(now())
+  id           String      @id @default(cuid())
+  tenantId     String
+  projectId    String
+  project      Project     @relation(fields: [projectId], references: [id])
+  userId       String
+  source       String
+  ref          String
+  packVersion  Int
+  status       CheckStatus @default(RUNNING)
+  passed       Boolean?
+  blocking     Int         @default(0)
+  warnings     Int         @default(0)
+  filesScanned Int         @default(0)
+  report       Json        @default("{}")
+  error        String?
+  createdAt    DateTime    @default(now())
 
   @@index([tenantId, projectId])
 }
@@ -625,4 +625,19 @@ model GuardrailVersion {
 
   @@unique([tenantId, vertical, version])
   @@index([tenantId, vertical, status])
+}
+
+/// A reviewer's verdict on an FSD (or later documents): Lead Architect, UI/UX Lead and QA Lead review before BA Lead approval.
+model DocumentReview {
+  id         String   @id @default(cuid())
+  tenantId   String
+  documentId String
+  version    Int
+  role       String
+  reviewerId String
+  verdict    String // OK | CHANGES
+  note       String?
+  createdAt  DateTime @default(now())
+
+  @@index([tenantId, documentId])
 }
