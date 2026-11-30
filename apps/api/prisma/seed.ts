@@ -1,8 +1,8 @@
 /**
  * Seed: the tenant, its first Super Admin and the capability registry. No sample people or projects.
  * The Super Admin then adds everyone else by email in Access administration.
- *   KRAMA_SUPER_ADMIN_EMAIL  required on first run, e.g. firstname.lastname@idealake.com
- *   KRAMA_SUPER_ADMIN_NAME   optional display name (defaults to the part before @)
+ *   KRAMA_SUPER_ADMIN_EMAIL  required on first run; one or more, comma-separated
+ *   KRAMA_SUPER_ADMIN_NAME   optional display names in the same order (default: from the email)
  * Idempotent: safe to run repeatedly.
  */
 import { PrismaClient } from "@prisma/client";
@@ -26,11 +26,12 @@ async function main(): Promise<void> {
   const retired = await prisma.user.updateMany({ where: { tenantId: t, email: { endsWith: "@idealake.local" }, active: true }, data: { active: false } });
   if (retired.count) console.log(`Deactivated ${retired.count} sample users (@idealake.local).`);
 
-  const email = (process.env.KRAMA_SUPER_ADMIN_EMAIL ?? "").trim().toLowerCase();
+  const emails = (process.env.KRAMA_SUPER_ADMIN_EMAIL ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+  const names = (process.env.KRAMA_SUPER_ADMIN_NAME ?? "").split(",").map((n) => n.trim());
   const admins = await prisma.user.count({ where: { tenantId: t, active: true, roles: { has: "SuperAdmin" } } });
-  if (email) {
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error(`KRAMA_SUPER_ADMIN_EMAIL is not a valid email: ${email}`);
-    const name = process.env.KRAMA_SUPER_ADMIN_NAME?.trim() || nameFromEmail(email);
+  for (const [i, email] of emails.entries()) {
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error(`KRAMA_SUPER_ADMIN_EMAIL has an invalid email: ${email}`);
+    const name = names[i] || nameFromEmail(email);
     const existing = await prisma.user.findUnique({ where: { tenantId_email: { tenantId: t, email } } });
     await prisma.user.upsert({
       where: { tenantId_email: { tenantId: t, email } },
@@ -38,8 +39,9 @@ async function main(): Promise<void> {
       update: { active: true, roles: existing && !existing.roles.includes("SuperAdmin") ? [...existing.roles, "SuperAdmin"] : undefined },
     });
     console.log(`Super Admin: ${email}`);
-  } else if (admins === 0) {
-    throw new Error("Set KRAMA_SUPER_ADMIN_EMAIL in .env to create the first Super Admin, then run the seed again.");
+  }
+  if (!emails.length && admins === 0) {
+    throw new Error("Set KRAMA_SUPER_ADMIN_EMAIL in .env (one or more emails, comma-separated) to create the first Super Admin, then run the seed again.");
   }
 
   const capabilities = [
