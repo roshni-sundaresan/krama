@@ -31,16 +31,16 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
 
   return (
     <main style={{ minHeight: "100vh", display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)" }} className="signin">
-      <section style={{ background: "linear-gradient(160deg, #ffffff 0%, var(--teal-soft) 100%)", borderRight: "1px solid var(--line)", color: "var(--ink)", padding: "48px 56px", display: "flex", flexDirection: "column", justifyContent: "center", gap: 20 }}>
+      <section style={{ background: "#1e2226", color: "#fff", padding: "48px 56px", display: "flex", flexDirection: "column", justifyContent: "center", gap: 20 }}>
         <div className="row" style={{ gap: 12 }}>
           <KramaIcon size={48} />
           <span className="col" style={{ gap: 0 }}>
             <span style={{ fontWeight: 700, fontSize: 24 }}>Krama</span>
-            <span style={{ fontSize: 13, color: "var(--muted)" }}>Idealake AI Engineering Framework</span>
+            <span style={{ fontSize: 13, color: "#9aa1a9" }}>Idealake AI Engineering Framework</span>
           </span>
         </div>
         <p style={{ fontSize: 28, fontWeight: 700, margin: 0 }}>Engineering, The Intelligent Way.</p>
-        <p style={{ color: "var(--muted)", margin: 0, maxWidth: 460 }}>Requirements, specifications, guardrails and testing for every Idealake project, in one governed flow.</p>
+        <p style={{ color: "#c9ced4", margin: 0, maxWidth: 460 }}>Requirements, specifications, guardrails and testing for every Idealake project, in one governed flow.</p>
       </section>
       <section style={{ display: "flex", alignItems: "center", justifyContent: "center", padding: 32 }}>
         <div className="card col" style={{ width: "100%", maxWidth: 420, gap: 16, padding: 28 }}>
