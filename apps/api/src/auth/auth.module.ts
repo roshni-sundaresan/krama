@@ -25,11 +25,6 @@ export class AuthController {
     return this.auth.devLogin(body.email.toLowerCase());
   }
 
-  @Public()
-  @Get("dev-users")
-  devUsers() {
-    return this.auth.devUsers();
-  }
 
   /** Called by the web app after Entra ID sign-in. */
   @Public()

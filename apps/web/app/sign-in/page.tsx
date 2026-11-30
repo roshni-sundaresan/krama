@@ -3,23 +3,11 @@ import { auth } from "@/auth";
 import { devSignIn, entraSignIn } from "@/app/actions";
 import { KramaIcon } from "@/components/brand";
 
-const API_URL = process.env.KRAMA_API_URL ?? "http://localhost:4000";
-
-async function devUsers(): Promise<{ email: string; name: string; roles: string[] }[]> {
-  try {
-    const res = await fetch(`${API_URL}/api/auth/dev-users`, { cache: "no-store" });
-    return res.ok ? await res.json() : [];
-  } catch {
-    return [];
-  }
-}
-
 export default async function SignInPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   if ((await auth())?.user) redirect("/projects");
   const { error } = await searchParams;
   const entra = Boolean(process.env.AUTH_MICROSOFT_ENTRA_ID_ID);
   const dev = process.env.NEXT_PUBLIC_DEV_LOGIN === "true";
-  const users = dev ? await devUsers() : [];
 
   return (
     <main style={{ minHeight: "100vh", display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)" }} className="signin">
@@ -40,7 +28,11 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
           <p className="muted small" style={{ margin: 0 }}>Use your Idealake Microsoft account. Krama does not have its own passwords.</p>
           {error && (
             <div role="alert" className="notice err">
-              {error === "AccessDenied" ? "Access is limited to Idealake accounts. Sign in with your @idealake.com account." : "Sign-in did not complete. Try again, or contact IT if it keeps failing."}
+              {error === "AccessDenied"
+                ? "Access is limited to Idealake accounts. Sign in with your @idealake.com account."
+                : error === "CredentialsSignin"
+                  ? "This email has not been given access. Ask the Super Admin to add it in Access administration."
+                  : "Sign-in did not complete. Try again, or contact IT if it keeps failing."}
             </div>
           )}
           <form action={entraSignIn}>
@@ -54,13 +46,10 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
             <form action={devSignIn} className="col" style={{ borderTop: "1px solid var(--line)", paddingTop: 16 }}>
               <span className="chip warn" style={{ alignSelf: "flex-start" }}>Local development only</span>
               <label className="f">
-                Sign in as a sample user
-                <select name="email" className="input" defaultValue={users.find((u) => u.roles.includes("BA"))?.email}>
-                  {users.map((u) => (
-                    <option key={u.email} value={u.email}>{u.name} · {u.roles.join(", ")}</option>
-                  ))}
-                </select>
+                Work email
+                <input name="email" type="email" className="input" required autoComplete="email" placeholder="firstname.lastname@idealake.com" />
               </label>
+              <span className="tiny muted">Only emails the Super Admin has added in Access administration can sign in.</span>
               <button className="btn">Continue</button>
             </form>
           )}

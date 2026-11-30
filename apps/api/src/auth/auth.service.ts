@@ -48,7 +48,7 @@ export class AuthService {
       fail("MSG-AUTH-02", HttpStatus.FORBIDDEN);
     }
     const user = await this.prisma.user.findUnique({ where: { tenantId_email: { tenantId: tenant.id, email } } });
-    if (!user || !user.active) throw new UnauthorizedException("Unknown or disabled user");
+    if (!user || !user.active) throw new UnauthorizedException("This email has not been given access. Ask the Super Admin to add it in Access administration.");
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "auth.dev_login", entityType: "user", entityId: user.id });
     return this.issue(user);
   }
@@ -90,14 +90,4 @@ export class AuthService {
     return this.issue(user);
   }
 
-  async devUsers() {
-    if (!this.config.AUTH_DEV_LOGIN) throw new ForbiddenException("Dev login is disabled");
-    const tenant = await this.prisma.tenant.findUnique({ where: { slug: this.config.DEFAULT_TENANT_SLUG } });
-    if (!tenant) return [];
-    return this.prisma.user.findMany({
-      where: { tenantId: tenant.id, active: true },
-      select: { email: true, name: true, roles: true },
-      orderBy: { email: "asc" },
-    });
-  }
 }

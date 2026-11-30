@@ -16,10 +16,10 @@ const EnvSchema = z.object({
   /** Enables POST /auth/dev-login (mock login). Never enable in production. */
   AUTH_DEV_LOGIN: bool,
   DEFAULT_TENANT_SLUG: z.string().default("idealake"),
-  /** Extra email domains accepted by dev login only (seeded demo users use idealake.local). */
+  /** Extra email domains accepted by dev login only (for local testing). Empty: @idealake.com only. */
   DEV_EXTRA_EMAIL_DOMAINS: z
     .string()
-    .default("idealake.local")
+    .default("")
     .transform((v) => v.split(",").map((d) => d.trim().toLowerCase()).filter(Boolean)),
   /** Upload limits (FSD VAL-UPL-02). */
   MAX_UPLOAD_MB: z.coerce.number().default(25),

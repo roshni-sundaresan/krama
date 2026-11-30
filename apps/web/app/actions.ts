@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { CreateProjectSchema, type AcceptanceCriterion } from "@krama/shared";
+import { AuthError } from "next-auth";
 import { signIn, signOut } from "@/auth";
 import { patch, post } from "@/lib/api";
 
@@ -25,7 +26,13 @@ const bool = (fd: FormData, k: string) => fd.get(k) === "on" || fd.get(k) === "t
 
 // ---------- auth ----------
 export async function devSignIn(fd: FormData) {
-  await signIn("dev", { email: str(fd, "email"), redirectTo: "/projects" });
+  try {
+    await signIn("dev", { email: str(fd, "email").toLowerCase(), redirectTo: "/projects" });
+  } catch (e) {
+    // A refused email is an AuthError; anything else (including Next's redirect) passes through.
+    if (e instanceof AuthError) redirect(`/sign-in?error=${e.type === "CredentialsSignin" ? "CredentialsSignin" : "SignInFailed"}`);
+    throw e;
+  }
 }
 export async function entraSignIn() {
   await signIn("microsoft-entra-id", { redirectTo: "/projects" });

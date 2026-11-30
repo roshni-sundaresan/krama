@@ -74,23 +74,19 @@ cd workers/ai && python3 -m venv .venv && .venv/bin/pip install -e '.[dev]' \
 pnpm --filter @krama/web dev                # terminal 5 — web on :3000
 ```
 
-## Try both paths
+## First sign-in and giving access
 
-On the sign-in page, use **Sign in as a sample user** (local only). All sample users are
-`@idealake.local`; real sign-in accepts `@idealake.com` accounts only.
+Krama has no sample people. The seed creates one Super Admin from `.env`; the Super Admin adds
+everyone else by email.
 
-| Step | Sign in as | Where | Do |
-|---|---|---|---|
-| 1 | Ravi Menon · BA | Loan Origination Portal → Intake pack | Import the iDhi meeting, tag it, check the masked copy, then **Start BRD drafting** |
-| 2 | BA | BRD | Confirm requirements and statements, add Given / When / Then, answer or accept lens questions, then **Run Deep Audit & submit** |
-| 3 | Sanjay Kulkarni · BA Lead | Deep Audit & approval | **Approve as BA Lead** (or request changes) |
-| 4 | BA | Deep Audit & approval | **Record client sign-off** |
-| 5 | Meera Nair · Tech Architect | Tech stack & guardrails | Pick a stack, confirm the domain, save (ADR), **Approve pack**, assign a developer |
-| 6 | Arjun Rao · Developer | Development | Confirm the checklist, download AGENTS.md and the pack, upload a ZIP for the optional check |
-| 7 | Kavita Iyer · Super Admin | Access administration | Give access, change roles, deactivate |
+1. In `.env`, set `KRAMA_SUPER_ADMIN_EMAIL=firstname.lastname@idealake.com` (and optionally `KRAMA_SUPER_ADMIN_NAME`).
+2. Run the seed (`pnpm db:seed`, or `docker compose -f infra/docker-compose.yml run --rm api pnpm db:seed`).
+3. Sign in with that email. With Microsoft sign-in set up, use **Sign in with Microsoft**; on a local machine
+   without it, type the email under **Local development only**.
+4. Open **Admin → Access administration**, then add each person's @idealake.com email, name and roles.
+   They can sign in straight away; a role change applies on their next click.
 
-*Investor Services App* (Mutual Funds) is seeded already signed off with an approved pack.
-*Dealer Onboarding* (General) starts empty at intake.
+The seed also switches off the sample users created by earlier versions (`@idealake.local`).
 
 ## Tests
 
