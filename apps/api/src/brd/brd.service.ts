@@ -90,11 +90,15 @@ export class BrdService {
       id: i.id, title: i.title, kind: i.kind, docType: i.docType, version: i.version,
       text: i.maskedText ?? "", // masked text only (BRD-DG-02)
     }));
-    const version = (prev?.version ?? 0) + 1;
+    // A draft whose run failed has no sections: retry it as the same version instead of superseding it.
+    const retry = prev && prev.status === "DRAFT" && content(prev).sections.length === 0 ? prev : null;
+    const version = retry ? retry.version : (prev?.version ?? 0) + 1;
     const runId = randomUUID();
     const doc = await this.prisma.$transaction(async (tx) => {
-      if (prev && EDITABLE.has(prev.status)) await tx.document.update({ where: { id: prev.id }, data: { status: "SUPERSEDED" } });
-      const d = await tx.document.create({ data: { tenantId: user.tenantId, projectId, type: "BRD", version, status: "DRAFTING", createdById: user.id } });
+      if (prev && !retry && EDITABLE.has(prev.status)) await tx.document.update({ where: { id: prev.id }, data: { status: "SUPERSEDED" } });
+      const d = retry
+        ? await tx.document.update({ where: { id: retry.id }, data: { status: "DRAFTING" } })
+        : await tx.document.create({ data: { tenantId: user.tenantId, projectId, type: "BRD", version, status: "DRAFTING", createdById: user.id } });
       await tx.workflowRun.create({
         data: { id: runId, tenantId: user.tenantId, projectId, workflowType: "brdDraft", startedById: user.id, input: { documentId: d.id, sourceIds: items.map((i) => i.id) } },
       });
@@ -178,6 +182,8 @@ export class BrdService {
       this.prisma.document.findMany({ where: { projectId, type: "BRD" }, orderBy: { version: "desc" }, select: { id: true, version: true, status: true, createdAt: true } }),
     ]);
     const c = content(doc);
+    // A failed first draft has no sections yet: show the run's status (and "Try again"), not an empty BRD.
+    if (doc.status !== "DRAFTING" && c.sections.length === 0) return { project, document: null, requirements, findings, sources, run, audit, signoff, versions };
     return { project, document: { ...doc, content: c, unconfirmed: unconfirmedCount(c) }, requirements, findings, sources, run, audit, signoff, versions };
   }
 

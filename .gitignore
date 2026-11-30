@@ -36,3 +36,4 @@ __pycache__/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+krama-debug.txt

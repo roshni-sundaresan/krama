@@ -24,7 +24,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
   const { project: p, document: doc, requirements, findings, sources, run } = ws;
   const editor = can(user, "brd.draft");
 
-  if (!doc || doc.status === "DRAFTING") {
+  if (!doc || doc.status === "DRAFTING" || doc.content.sections.length === 0) {
     const drafting = doc?.status === "DRAFTING" || run?.status === "RUNNING";
     return (
       <>
