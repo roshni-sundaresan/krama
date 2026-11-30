@@ -32,7 +32,7 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
 
   const gate = (n: number, title: string, body: React.ReactNode, state: Tone, label: string) => (
     <li className="stmt" style={{ flexDirection: "row", gap: 12, alignItems: "flex-start" }}>
-      <span style={{ width: 26, height: 26, flex: "0 0 26px", borderRadius: 999, background: "var(--navy)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 700 }}>{n}</span>
+      <span style={{ width: 26, height: 26, flex: "0 0 26px", borderRadius: 999, background: "var(--blue)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 700 }}>{n}</span>
       <div className="col" style={{ gap: 6, flex: 1 }}>
         <div className="between"><b>{title}</b><Chip tone={state}>{label}</Chip></div>
         {body}

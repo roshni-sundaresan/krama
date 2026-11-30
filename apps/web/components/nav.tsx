@@ -66,17 +66,17 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
 
   return (
     <nav aria-label="Krama" className="side">
-      <Link href="/projects" className="row" style={{ gap: 10, padding: "0 8px", color: "#fff" }}>
+      <Link href="/projects" className="row" style={{ gap: 10, padding: "0 8px", color: "var(--ink)" }}>
         <KramaIcon size={34} />
         <span className="col" style={{ gap: 0 }}>
           <span style={{ fontWeight: 700, fontSize: 18 }}>Krama</span>
-          <span style={{ fontSize: 11, color: "#b8c6e0" }}>Idealake AI Engineering Framework</span>
+          <span style={{ fontSize: 11, color: "var(--side-muted)" }}>Idealake AI Engineering Framework</span>
         </span>
       </Link>
-      <div style={{ background: "var(--navy-2)", borderRadius: 8, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 2 }}>
-        <span style={{ fontSize: 11, color: "#b8c6e0" }}>Project</span>
+      <div style={{ background: "var(--teal-soft)", border: "1px solid #cfe6e2", borderRadius: 8, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 2 }}>
+        <span style={{ fontSize: 11, color: "var(--side-muted)" }}>Project</span>
         <span style={{ fontSize: 14, fontWeight: 600 }}>{project ? project.name : "No project open"}</span>
-        <span style={{ fontSize: 11, color: "#b8c6e0" }}>{project ? `${project.code} · ${project.clientName}` : "Open a project to see its phases"}</span>
+        <span style={{ fontSize: 11, color: "var(--side-muted)" }}>{project ? `${project.code} · ${project.clientName}` : "Open a project to see its phases"}</span>
       </div>
       {groups.map((g) => (
         <div key={g.label} className="col" style={{ gap: 2 }}>
@@ -96,11 +96,11 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
           )}
         </div>
       ))}
-      <div style={{ marginTop: "auto", borderTop: "1px solid #2a4373", padding: "14px 10px 0", display: "flex", flexDirection: "column", gap: 4 }}>
-        <span style={{ fontSize: 11, color: "#9fb0cf" }}>Signed in with Microsoft SSO</span>
+      <div style={{ marginTop: "auto", borderTop: "1px solid var(--line)", padding: "14px 10px 0", display: "flex", flexDirection: "column", gap: 4 }}>
+        <span style={{ fontSize: 11, color: "var(--side-muted)" }}>Signed in</span>
         <span style={{ fontSize: 14, fontWeight: 600 }}>{user.name} · {user.roleLabel}</span>
         <form action={signOutAction}>
-          <button className="btn sm" style={{ marginTop: 6, background: "transparent", color: "#dce6f7", borderColor: "#2a4373" }}>Sign out</button>
+          <button className="btn sm" style={{ marginTop: 6 }}>Sign out</button>
         </form>
       </div>
     </nav>
