@@ -1,3 +1,4 @@
+import { ROLES, type Role } from "@krama/shared";
 /**
  * Seed: the tenant, its first Super Admin and the capability registry. No sample people or projects.
  * The Super Admin then adds everyone else by email in Access administration.
@@ -26,19 +27,26 @@ async function main(): Promise<void> {
   const retired = await prisma.user.updateMany({ where: { tenantId: t, email: { endsWith: "@idealake.local" }, active: true }, data: { active: false } });
   if (retired.count) console.log(`Deactivated ${retired.count} sample users (@idealake.local).`);
 
-  const emails = (process.env.KRAMA_SUPER_ADMIN_EMAIL ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+  // Each entry is an email, optionally with extra roles: "name@idealake.com:TechArchitect+BALead".
+  const entries = (process.env.KRAMA_SUPER_ADMIN_EMAIL ?? "").split(",").map((e) => e.trim()).filter(Boolean);
+  const emails = entries.map((e) => e.split(":")[0]!.trim().toLowerCase());
+  const extraRoles = entries.map((e) => (e.split(":")[1] ?? "").split("+").map((r) => r.trim()).filter(Boolean));
+  for (const r of extraRoles.flat()) if (!(ROLES as readonly string[]).includes(r)) throw new Error(`KRAMA_SUPER_ADMIN_EMAIL has an unknown role: ${r}. Use one of: ${ROLES.join(", ")}`);
   const names = (process.env.KRAMA_SUPER_ADMIN_NAME ?? "").split(",").map((n) => n.trim());
   const admins = await prisma.user.count({ where: { tenantId: t, active: true, roles: { has: "SuperAdmin" } } });
   for (const [i, email] of emails.entries()) {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error(`KRAMA_SUPER_ADMIN_EMAIL has an invalid email: ${email}`);
     const name = names[i] || nameFromEmail(email);
     const existing = await prisma.user.findUnique({ where: { tenantId_email: { tenantId: t, email } } });
+    const wanted = ["SuperAdmin", ...extraRoles[i]!] as Role[];
+    // Roles are only added, never removed, so roles given later in Access administration are kept.
+    const merged = [...new Set([...((existing?.roles ?? []) as Role[]), ...wanted])];
     await prisma.user.upsert({
       where: { tenantId_email: { tenantId: t, email } },
-      create: { tenantId: t, email, name, roles: ["SuperAdmin"] },
-      update: { active: true, roles: existing && !existing.roles.includes("SuperAdmin") ? [...existing.roles, "SuperAdmin"] : undefined },
+      create: { tenantId: t, email, name, roles: wanted },
+      update: { active: true, roles: merged },
     });
-    console.log(`Super Admin: ${email}`);
+    console.log(`Super Admin: ${email} (${merged.join(", ")})`);
   }
   if (!emails.length && admins === 0) {
     throw new Error("Set KRAMA_SUPER_ADMIN_EMAIL in .env (one or more emails, comma-separated) to create the first Super Admin, then run the seed again.");
