@@ -88,6 +88,22 @@ everyone else by email.
 
 The seed also switches off the sample users created by earlier versions (`@idealake.local`).
 
+
+### Email when admin rights change
+
+When someone is given or loses **Super Admin** or **Tech Architect** rights (including adding, disabling or re-enabling an
+admin), Krama emails that person and every other active Super Admin, and records it in the access log. Choose how mail is
+sent with `MAIL_DRIVER` in `.env`:
+
+- `log` (default): the email is written to the API log only.
+- `graph`: Microsoft 365 via Graph `sendMail`, using the same Entra app as sign-in. Set `MAIL_FROM` to a mailbox such as
+  `krama-noreply@idealake.com`. IT must add the **Mail.Send** application permission to the app, grant admin consent, and
+  should restrict it to that mailbox with an Exchange application access policy.
+- `smtp`: any SMTP relay (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`).
+
+Change which roles trigger it with `NOTIFY_ADMIN_ROLES`. A failed send never blocks the change; it is logged as
+`access.admin_change_email_failed`.
+
 ## Tests
 
 ```bash

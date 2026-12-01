@@ -8,17 +8,19 @@ import { signIn, signOut } from "@/auth";
 import { api, patch, post } from "@/lib/api";
 
 /** Run an API mutation, then go back with a success or error notice. */
-async function mutate(back: string, ok: string, fn: () => Promise<unknown>): Promise<never> {
+async function mutate(back: string, ok: string | ((result: unknown) => string), fn: () => Promise<unknown>): Promise<never> {
   let error: string | undefined;
+  let result: unknown;
   try {
-    await fn();
+    result = await fn();
+    if (typeof ok === "function") ok = ok(result);
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
   const [path, hash] = back.split("#");
   revalidatePath(path!.split("?")[0]!);
   const sep = path!.includes("?") ? "&" : "?";
-  redirect(`${path}${sep}${error ? `error=${encodeURIComponent(error)}` : `ok=${encodeURIComponent(ok)}`}${hash ? `#${hash}` : ""}`);
+  redirect(`${path}${sep}${error ? `error=${encodeURIComponent(error)}` : `ok=${encodeURIComponent(typeof ok === "string" ? ok : "Done")}`}${hash ? `#${hash}` : ""}`);
 }
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
@@ -229,13 +231,21 @@ export async function decideException(projectId: string, id: string, fd: FormDat
 }
 
 // ---------- access ----------
+/** Adds the email notice to the confirmation when admin rights changed. */
+const accessMsg = (base: string) => (r: unknown) => {
+  const n = (r as { notice?: { emailed: boolean; driver: string } | null } | null)?.notice;
+  if (!n) return base;
+  if (!n.emailed) return `${base}. The admin-rights email could not be sent; see the access log`;
+  return n.driver === "log" ? `${base}. Admin-rights email written to the server log (email sending is not set up yet)` : `${base}. The person and all Super Admins have been emailed`;
+};
+
 export async function addUser(fd: FormData) {
-  await mutate(`/access`, "Access granted", () => post(`/access/users`, { email: str(fd, "email"), name: str(fd, "name"), roles: fd.getAll("roles").map(String) }));
+  await mutate(`/access`, accessMsg("Access granted"), () => post(`/access/users`, { email: str(fd, "email"), name: str(fd, "name"), roles: fd.getAll("roles").map(String) }));
 }
 
 export async function updateUser(id: string, fd: FormData) {
   const active = str(fd, "active");
-  await mutate(`/access`, "Access updated", () =>
+  await mutate(`/access`, accessMsg("Access updated"), () =>
     patch(`/access/users/${id}`, { roles: fd.has("rolesSent") ? fd.getAll("roles").map(String) : undefined, active: active ? active === "true" : undefined }),
   );
 }

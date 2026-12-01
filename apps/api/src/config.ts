@@ -34,6 +34,29 @@ const EnvSchema = z.object({
   ENTRA_TENANT_ID: z.string().optional(),
   ENTRA_CLIENT_ID: z.string().optional(),
 
+  /**
+   * Outgoing email (access-rights alerts). "graph": Microsoft Graph sendMail from MAIL_FROM with the Entra app
+   * (needs the Mail.Send application permission); "smtp": any SMTP relay; "log": write to the API log only.
+   */
+  MAIL_DRIVER: z.enum(["graph", "smtp", "log"]).default("log"),
+  MAIL_FROM: z.string().optional(),
+  /** Client secret for Graph; defaults to AUTH_MICROSOFT_ENTRA_ID_SECRET (same Entra app). */
+  MAIL_GRAPH_CLIENT_SECRET: z.string().optional(),
+  AUTH_MICROSOFT_ENTRA_ID_SECRET: z.string().optional(),
+  AUTH_MICROSOFT_ENTRA_ID_ID: z.string().optional(),
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().default(587),
+  SMTP_SECURE: bool,
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  /** Roles whose grant or removal triggers an email to the person and to every Super Admin. */
+  NOTIFY_ADMIN_ROLES: z
+    .string()
+    .default("SuperAdmin,TechArchitect")
+    .transform((v) => v.split(",").map((r) => r.trim()).filter(Boolean)),
+  /** Link used in emails. */
+  APP_URL: z.string().default("http://localhost:3000"),
+
   /** Shared secret for worker → API callbacks. */
   INTERNAL_API_TOKEN: z.string().min(16, "INTERNAL_API_TOKEN must be at least 16 chars"),
 
