@@ -66,3 +66,11 @@ describe("vertical ownership", () => {
     expect(VERTICALS.every((v) => canManageVertical(["SuperAdmin"], v))).toBe(true);
   });
 });
+
+describe("project visibility", () => {
+  it("only a Super Admin sees every project; Tech Architects see only projects they are tagged to", async () => {
+    const { can } = await import("../src/roles.js");
+    expect(can(["SuperAdmin"], "project.viewAll")).toBe(true);
+    for (const r of ["TechArchitect", "BALead", "UIUXLead", "LeadTester", "Developer"] as const) expect(can([r], "project.viewAll")).toBe(false);
+  });
+});

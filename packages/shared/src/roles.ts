@@ -36,7 +36,8 @@ export const ROLE_LABELS: Record<Role, string> = {
 export const PERMISSIONS = {
   "users.manage": ["SuperAdmin"],
   "project.create": ["BA", "BALead"],
-  "project.viewAll": ["TechArchitect"],
+  /** See every project and the consolidated dashboard. Super Admin only; everyone else sees only projects they are tagged to. */
+  "project.viewAll": [],
   "intake.edit": ["BA", "BALead"],
   "brd.draft": ["BA", "BALead"],
   "brd.submit": ["BA", "BALead"],

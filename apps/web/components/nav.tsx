@@ -11,7 +11,7 @@ const PROJECT_KEYS = new Set<string>(PROJECT_PAGES);
 
 interface Item { key: string; label: string; role?: string; href?: string; later?: boolean }
 
-export function Nav({ user, projects }: { user: { name: string; roleLabel: string }; projects: { id: string; code: string; name: string; clientName: string; projectType?: string; brandFlow?: string | null }[] }) {
+export function Nav({ user, projects }: { user: { name: string; roleLabel: string; canAll?: boolean }; projects: { id: string; code: string; name: string; clientName: string; projectType?: string; brandFlow?: string | null }[] }) {
   const path = usePathname();
   // Close open dropdowns (menus, multi-selects) on an outside click or Escape.
   useEffect(() => {
@@ -29,8 +29,9 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
   const project = projectId ? projects.find((p) => p.id === projectId) : undefined;
   const p = (s: string) => (projectId ? `/projects/${projectId}/${s}` : undefined);
 
+  const canAll = !!user.canAll;
   const groups: { label: string; items: Item[] }[] = [
-    { label: "Overview", items: [{ key: "projects", label: "Projects", href: "/projects" }, { key: "library", label: "Blueprints & guardrails", href: "/library" }, { key: "team", label: "Project team", href: p("team") }] },
+    { label: "Overview", items: [{ key: "projects", label: canAll ? "All projects" : "My projects", href: "/projects" }, { key: "library", label: "Blueprints & guardrails", href: "/library" }, { key: "overview", label: "Project overview", href: projectId ? `/projects/${projectId}` : undefined }, { key: "team", label: "Project team", href: p("team") }] },
     {
       label: "Requirements",
       items: [
@@ -68,11 +69,11 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
   // With a project open, show only the phases that are part of its engagement type.
   const scope = project ? (pagesInScope(project) as string[]) : null;
   const shown = groups
-    .map((g) => ({ ...g, items: g.items.filter((it) => (it.key === "team" ? !!project : !PROJECT_KEYS.has(it.key) || (scope ? scope.includes(it.key) : it.key !== "brand-brief"))) }))
+    .map((g) => ({ ...g, items: g.items.filter((it) => (it.key === "team" || it.key === "overview" ? !!project : !PROJECT_KEYS.has(it.key) || (scope ? scope.includes(it.key) : it.key !== "brand-brief"))) }))
     .filter((g) => g.items.length > 0);
 
   const active = (it: Item) =>
-    it.key === "projects" ? path === "/projects" || path === "/projects/new" : it.href ? path === it.href || path.startsWith(`${it.href}/`) : false;
+    it.key === "projects" ? path === "/projects" || path === "/projects/new" : it.key === "overview" ? path === it.href : it.href ? path === it.href || path.startsWith(`${it.href}/`) : false;
 
   return (
     <nav aria-label="Krama" className="side">

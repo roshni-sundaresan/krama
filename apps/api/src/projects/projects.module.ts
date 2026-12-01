@@ -61,6 +61,11 @@ export class ProjectsController {
     return this.prisma.user.findMany({ where: { tenantId: user.tenantId, active: true }, select: { id: true, name: true, email: true, roles: true }, orderBy: { name: "asc" } });
   }
 
+  @Get("projects/:projectId/overview")
+  overview(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string) {
+    return this.projects.overview(user, projectId);
+  }
+
   @Post("projects/:projectId/close")
   @HttpCode(200)
   @RequirePermission("project.close")

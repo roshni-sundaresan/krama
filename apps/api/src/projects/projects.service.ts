@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import type { Prisma, Project } from "@prisma/client";
-import { can, PHASE_LABELS, PHASES, type CreateProjectInput, type Phase } from "@krama/shared";
+import { can, FSD_REVIEW_ROLES, pagesInScope, PHASE_LABELS, PHASES, type CreateProjectInput, type Phase } from "@krama/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import type { AuthUser } from "../common/auth-user.js";
@@ -20,6 +20,16 @@ type ProjectWithState = Project & {
 };
 
 const latest = <T extends { version: number }>(xs: T[]) => xs.reduce<T | undefined>((a, b) => (!a || b.version > a.version ? b : a), undefined);
+
+/** The page a phase lives on, for "continue" links; falls back to intake when the phase is not in scope. */
+export function pageForPhase(phase: Phase, p: { projectType?: string | null; brandFlow?: string | null }): string {
+  const map: Record<Phase, string> = { INTAKE: "intake", BRD: "brd", CLIENT_SIGNOFF: "audit", FSD: "fsd", DESIGN: "design", API_SPEC: "api-spec", STACK: "stack", DEVELOPMENT: "development", TESTING: "testing" };
+  const scope = pagesInScope(p) as string[];
+  let page = map[phase];
+  if (page === "brd" && scope.includes("brand-brief")) page = "brand-brief";
+  if (page === "audit" && !scope.includes("audit")) page = scope.includes("brand-brief") ? "brand-brief" : "intake";
+  return scope.includes(page) ? page : "intake";
+}
 
 /** A brand refresh is always an existing client production system; its flow defaults to LIGHT. */
 export function withTypeRules<T extends Pick<CreateProjectInput, "projectType" | "brandFlow" | "existingProduction">>(i: T): T {
@@ -123,8 +133,8 @@ export class ProjectsService {
 
   /** Projects a user may see: all for Tech Architects, otherwise assigned or created (BRD-RBAC-05, section 14). */
   visibleWhere(user: AuthUser): Prisma.ProjectWhereInput {
-    // Deleted projects are hidden from everyone. Only the people tagged to a project (and its creator) see it,
-    // unless their role may view all projects (Tech Architect, Super Admin).
+    // Deleted projects are hidden from everyone. Only the people tagged to a project (and its creator) see it;
+    // only a Super Admin sees every project.
     if (can(user.roles, "project.viewAll")) return { tenantId: user.tenantId, deletedAt: null };
     return { tenantId: user.tenantId, deletedAt: null, OR: [{ createdById: user.id }, { members: { some: { userId: user.id } } }] };
   }
@@ -251,10 +261,62 @@ export class ProjectsService {
     return rows.map((r) => ({ ...r, actorName: r.actorId ? (names.get(r.actorId) ?? "") : "Krama" }));
   }
 
+  /**
+   * Project dashboard: status, progress through the phases in scope, approvals pending in the project (and
+   * those waiting on this user), blocked gates, open client questions, testing status and recent activity.
+   */
+  async overview(user: AuthUser, projectId: string) {
+    await this.getOrThrow(user, projectId);
+    const p = await this.prisma.project.findUniqueOrThrow({ where: { id: projectId }, include: { ...STATE_INCLUDE, members: { include: { user: { select: { id: true, name: true, roles: true } } } } } });
+    const pipeline = pipelineOf(p);
+    const phase = currentPhase(pipeline);
+    const inScope = pipeline.filter((s) => s.state !== "later");
+    const DOC_LABEL: Record<string, string> = { BRD: "BRD", FSD: "FSD", UIUX_DESIGN: "UI/UX design", API_SPEC: "API specification", TEST_CASES: "Test cases", BRAND_BRIEF: "Brand brief" };
+    const APPROVER: Record<string, string> = { BRD: "BA Lead", FSD: "Reviewers, then BA Lead", UIUX_DESIGN: "UI/UX Lead", API_SPEC: "Tech Architect", TEST_CASES: "Lead Tester", BRAND_BRIEF: "BA Lead" };
+    const [docs, packs, exceptions, questions, rounds, qc, mine, activity] = await Promise.all([
+      this.prisma.document.findMany({ where: { projectId, status: { not: "SUPERSEDED" } }, orderBy: { version: "desc" }, select: { id: true, type: true, version: true, status: true, updatedAt: true, reviewNote: true } }),
+      this.prisma.guardrailPack.findMany({ where: { projectId, status: "SUBMITTED" }, select: { version: true } }),
+      this.prisma.guardrailException.findMany({ where: { projectId, status: "REQUESTED" }, select: { ruleId: true, createdAt: true } }),
+      this.prisma.lensFinding.findMany({ where: { projectId, status: "OPEN" }, orderBy: [{ blocking: "desc" }, { severity: "desc" }], take: 20, select: { code: true, question: true, severity: true, blocking: true } }),
+      this.prisma.testRound.findMany({ where: { projectId }, orderBy: { createdAt: "desc" }, take: 1 }),
+      this.prisma.qcSignoff.findFirst({ where: { projectId, revokedAt: null }, orderBy: { createdAt: "desc" } }),
+      p.status === "ACTIVE" ? this.inbox(user, projectId).then((x) => x.items) : Promise.resolve([]),
+      this.activity(user, projectId).then((rows) => rows.slice(0, 8)),
+    ]);
+    const latestDocs = Object.values(docs.reduce<Record<string, (typeof docs)[number]>>((m, d) => (m[d.type] ??= d, m), {}));
+    const pending = [
+      ...latestDocs.filter((d) => d.status === "IN_REVIEW").map((d) => ({ what: `${DOC_LABEL[d.type]} v${d.version}`, waitingOn: APPROVER[d.type] ?? "Lead", since: d.updatedAt })),
+      ...latestDocs.filter((d) => d.status === "APPROVED" && ["BRD", "FSD", "UIUX_DESIGN", "BRAND_BRIEF"].includes(d.type)).map((d) => ({ what: `Client sign-off on ${DOC_LABEL[d.type]} v${d.version}`, waitingOn: "BA (records the client's sign-off)", since: d.updatedAt })),
+      ...packs.map((x) => ({ what: `Guardrails pack v${x.version}`, waitingOn: "Tech Architect", since: null })),
+      ...exceptions.map((x) => ({ what: `Exception request on ${x.ruleId}`, waitingOn: "Tech Architect or BA Lead", since: x.createdAt })),
+    ];
+    const blocked = [
+      ...pipeline.filter((s) => s.state === "waiting").map((s) => ({ gate: s.label, reason: s.status })),
+      ...latestDocs.filter((d) => d.status === "CHANGES_REQUESTED").map((d) => ({ gate: DOC_LABEL[d.type] ?? d.type, reason: `Changes requested${d.reviewNote ? `: ${d.reviewNote}` : ""}` })),
+    ];
+    const r = rounds[0];
+    const caseCount = r ? ((await this.prisma.document.findUnique({ where: { id: r.documentId }, select: { content: true } }))?.content as { cases?: unknown[] } | null)?.cases?.length ?? 0 : 0;
+    const results = r ? Object.values(r.results as Record<string, { status: string }>) : [];
+    return {
+      project: { id: p.id, code: p.code, name: p.name, clientName: p.clientName, status: p.status, closeReason: p.closeReason, closedAt: p.closedAt, projectType: p.projectType, brandFlow: p.brandFlow, domain: p.domain, platforms: p.platforms, createdAt: p.createdAt },
+      phase, phaseLabel: PHASE_LABELS[phase], pipeline,
+      progress: { done: inScope.filter((s) => s.state === "done").length, total: inScope.length },
+      nextPage: pageForPhase(phase, p),
+      myActions: mine,
+      pending,
+      blocked,
+      openQuestions: questions,
+      documents: latestDocs.map((d) => ({ type: d.type, label: DOC_LABEL[d.type] ?? d.type, version: d.version, status: d.status, updatedAt: d.updatedAt })),
+      testing: r ? { round: r.name, status: r.status, build: r.build, total: caseCount, passed: results.filter((x) => x.status === "PASS").length, failed: results.filter((x) => x.status === "FAIL").length, blocked: results.filter((x) => x.status === "BLOCKED").length, qcSignedOff: !!qc } : qc ? { round: null, status: null, build: qc.build, total: 0, passed: 0, failed: 0, blocked: 0, qcSignedOff: true } : null,
+      team: p.members.map((m) => ({ name: m.user.name, roles: m.user.roles })),
+      activity,
+    };
+  }
+
   /** "Waiting on you" items and summary counts for the projects overview. */
-  async inbox(user: AuthUser) {
+  async inbox(user: AuthUser, projectId?: string) {
     // Closed, cancelled and deleted projects have nothing waiting on anyone.
-    const where: Prisma.ProjectWhereInput = { AND: [this.visibleWhere(user), { status: "ACTIVE" }] };
+    const where: Prisma.ProjectWhereInput = { AND: [this.visibleWhere(user), { status: "ACTIVE" }, ...(projectId ? [{ id: projectId }] : [])] };
     const items: { role: string; title: string; projectId: string; projectCode: string; href: string }[] = [];
     const projects = await this.prisma.project.findMany({ where, include: STATE_INCLUDE });
     const byId = new Map(projects.map((p) => [p.id, p]));
@@ -275,7 +337,8 @@ export class ProjectsService {
       const ex = await this.prisma.guardrailException.findMany({ where: { project: where, status: "REQUESTED" } });
       for (const e of ex) items.push({ role: "Tech Architect", title: `Exception request on ${e.ruleId}`, projectId: e.projectId, projectCode: byId.get(e.projectId)?.code ?? "", href: `/projects/${e.projectId}/development` });
     }
-    if (can(user.roles, "checklist.confirm")) {
+    // The checklist is each developer's own confirmation, so it is never listed for a Super Admin.
+    if (user.roles.includes("Developer")) {
       for (const p of projects) {
         const approved = p.packs.filter((x) => x.status === "APPROVED").sort((a, b) => b.version - a.version)[0];
         if (!approved) continue;
@@ -286,6 +349,32 @@ export class ProjectsService {
     if (can(user.roles, "brd.draft")) {
       const docs = await this.prisma.document.findMany({ where: { project: where, type: "BRD", status: "CHANGES_REQUESTED" } });
       for (const d of docs) items.push({ role: "BA", title: `Address BA Lead comments on BRD v${d.version}`, projectId: d.projectId, projectCode: byId.get(d.projectId)?.code ?? "", href: `/projects/${d.projectId}/brd` });
+    }
+    // Later phases: reviews and approvals waiting on this user's roles.
+    const docsInReview = await this.prisma.document.findMany({ where: { project: where, status: { in: ["IN_REVIEW", "APPROVED", "CHANGES_REQUESTED"] }, type: { in: ["FSD", "UIUX_DESIGN", "API_SPEC", "TEST_CASES", "BRAND_BRIEF"] } } });
+    const page: Record<string, string> = { FSD: "fsd", UIUX_DESIGN: "design", API_SPEC: "api-spec", TEST_CASES: "test-cases", BRAND_BRIEF: "brand-brief" };
+    const name: Record<string, string> = { FSD: "FSD", UIUX_DESIGN: "UI/UX design", API_SPEC: "API specification", TEST_CASES: "test cases", BRAND_BRIEF: "brand brief" };
+    const push = (role: string, title: string, d: { projectId: string; type: string }) => items.push({ role, title, projectId: d.projectId, projectCode: byId.get(d.projectId)?.code ?? "", href: `/projects/${d.projectId}/${page[d.type]}` });
+    const fsdReviews = await this.prisma.documentReview.findMany({ where: { documentId: { in: docsInReview.filter((d) => d.type === "FSD").map((d) => d.id) } } });
+    for (const d of docsInReview) {
+      const label = `${name[d.type]} v${d.version}`;
+      if (d.status === "IN_REVIEW") {
+        if (d.type === "FSD") {
+          const mine = FSD_REVIEW_ROLES.filter((r) => user.roles.includes(r) && !fsdReviews.some((x) => x.documentId === d.id && x.version === d.version && x.role === r));
+          if (mine.length) push("Reviewer", `Review ${label}`, d);
+          const allOk = FSD_REVIEW_ROLES.every((r) => fsdReviews.some((x) => x.documentId === d.id && x.version === d.version && x.role === r && x.verdict === "OK"));
+          if (allOk && can(user.roles, "fsd.approve")) push("BA Lead", `Approve ${label}`, d);
+        } else {
+          const perm = ({ UIUX_DESIGN: "design.approve", API_SPEC: "api.approve", TEST_CASES: "tests.approve", BRAND_BRIEF: "brd.approve" } as const)[d.type as "UIUX_DESIGN"];
+          const role = ({ UIUX_DESIGN: "UI/UX Lead", API_SPEC: "Tech Architect", TEST_CASES: "Lead Tester", BRAND_BRIEF: "BA Lead" } as Record<string, string>)[d.type]!;
+          if (perm && can(user.roles, perm)) push(role, `Approve ${label}`, d);
+        }
+      } else if (d.status === "APPROVED" && ["FSD", "UIUX_DESIGN", "BRAND_BRIEF"].includes(d.type) && can(user.roles, "signoff.record")) {
+        push("BA", `Record the client's sign-off on ${label}`, d);
+      } else if (d.status === "CHANGES_REQUESTED") {
+        const perm = ({ FSD: "fsd.draft", UIUX_DESIGN: "design.edit", API_SPEC: "api.edit", TEST_CASES: "tests.edit", BRAND_BRIEF: "brd.draft" } as const)[d.type as "FSD"];
+        if (perm && can(user.roles, perm)) push("Author", `Address the changes requested on ${label}`, d);
+      }
     }
     const openQuestions = await this.prisma.lensFinding.count({ where: { project: where, status: "OPEN" } });
     const blocked = projects.filter((p) => pipelineOf(p).some((s) => s.state === "waiting")).length;
