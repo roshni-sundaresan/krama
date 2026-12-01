@@ -364,7 +364,7 @@ export async function submitFsd(projectId: string, docId: string) {
 
 export async function reviewFsd(projectId: string, docId: string, fd: FormData) {
   const verdict = str(fd, "verdict") === "CHANGES" ? "CHANGES" : "OK";
-  await mutate(fsdBack(projectId), verdict === "OK" ? "Review recorded: OK" : "Review recorded: changes requested", () => post(`/fsd/${docId}/review`, { verdict, note: str(fd, "note") || undefined }));
+  await mutate(fsdBack(projectId), verdict === "OK" ? "Review recorded: OK" : "Review recorded: changes requested", () => post(`/fsd/${docId}/review`, { verdict, note: str(fd, "note") || undefined, role: str(fd, "role") || undefined }));
 }
 
 export async function decideFsd(projectId: string, docId: string, fd: FormData) {

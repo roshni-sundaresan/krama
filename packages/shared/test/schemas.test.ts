@@ -17,10 +17,11 @@ import {
 } from "../src/index.js";
 
 describe("roles and permissions", () => {
-  it("only Tech Architects select the stack or approve packs", () => {
+  it("only Tech Architects (and Super Admins, who hold every right) select the stack or approve packs", () => {
     expect(can(["TechArchitect"], "stack.select")).toBe(true);
     expect(can(["Developer"], "stack.select")).toBe(false);
-    expect(can(["SuperAdmin"], "pack.approve")).toBe(false);
+    expect(can(["SuperAdmin"], "pack.approve")).toBe(true);
+    expect(can(["InfraLead"], "pack.approve")).toBe(false);
     expect(can(["BALead"], "brd.approve")).toBe(true);
     expect(can(["BA"], "brd.approve")).toBe(false);
   });

@@ -66,8 +66,11 @@ export const PERMISSIONS = {
 } as const satisfies Record<string, readonly Role[]>;
 export type Permission = keyof typeof PERMISSIONS;
 
+/** A Super Admin holds every right in Krama, whatever other roles they have. */
+export const isSuperAdmin = (userRoles: readonly Role[]) => userRoles.includes("SuperAdmin");
+
 export function hasAnyRole(userRoles: readonly Role[], allowed: readonly Role[]): boolean {
-  return userRoles.some((r) => allowed.includes(r));
+  return isSuperAdmin(userRoles) || userRoles.some((r) => allowed.includes(r));
 }
 
 export function can(userRoles: readonly Role[], permission: Permission): boolean {

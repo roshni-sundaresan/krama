@@ -219,14 +219,17 @@ export class FsdService {
     return { submitted: true };
   }
 
-  async review(user: AuthUser, documentId: string, input: { verdict: "OK" | "CHANGES"; note?: string }) {
+  async review(user: AuthUser, documentId: string, input: { verdict: "OK" | "CHANGES"; note?: string; role?: FsdReviewRole }) {
     const doc = await this.docForUser(user, documentId);
     if (doc.status !== "IN_REVIEW") throw new ConflictException("Only an FSD in review can be reviewed");
-    const role = FSD_REVIEW_ROLES.find((r) => user.roles.includes(r));
+    // A Super Admin may review on behalf of any of the three reviewer roles; others review as their own role.
+    const superAdmin = user.roles.includes("SuperAdmin");
+    const role = input.role && (superAdmin || user.roles.includes(input.role)) ? input.role : FSD_REVIEW_ROLES.find((r) => user.roles.includes(r));
+    if (!role && superAdmin) throw new BadRequestException("Choose which reviewer you are reviewing as");
     if (!role) throw new ForbiddenException("Only the Lead Architect, UI/UX Lead or QA Lead reviews an FSD");
     if (input.verdict === "CHANGES" && !input.note?.trim()) throw new BadRequestException("Say what needs to change");
     await this.prisma.documentReview.create({ data: { tenantId: user.tenantId, documentId, version: doc.version, role, reviewerId: user.id, verdict: input.verdict, note: input.note ?? null } });
-    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.reviewed", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { role, verdict: input.verdict } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.reviewed", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { role, verdict: input.verdict, ...(superAdmin && !user.roles.includes(role) ? { asSuperAdmin: "yes" } : {}) } });
     return { role, verdict: input.verdict };
   }
 

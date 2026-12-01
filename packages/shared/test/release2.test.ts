@@ -3,7 +3,9 @@ import { draftFsd } from "../src/fsd.js";
 import { draftDesign, runDesignRuleChecks } from "../src/design.js";
 import { apiTypeOf, draftApiSpec, runApiRuleChecks, toOpenApi } from "../src/apispec.js";
 import { generateTestCases, runTestCaseChecks, testCasesCsv } from "../src/testcases.js";
-import { qcReadiness, summarizeRound } from "../src/testing.js";
+import { can, PERMISSIONS } from "../src/roles.js";
+import { canManageVertical, VERTICALS } from "../src/catalog.js";
+import { qcReadiness, summarizeRound, type CaseResult } from "../src/testing.js";
 
 const reqs = [
   { code: "FR-001", title: "Reset password with OTP", description: "Reset with OTP.", type: "FUNCTIONAL" as const, acceptanceCriteria: [{ given: "a registered customer", when: "they request an OTP", then: "an OTP is sent within 30 seconds" }] },
@@ -65,10 +67,18 @@ describe("testing tracker", () => {
   it("summarises a round and gates QC sign-off", () => {
     const ids = ["TC-001", "TC-002"];
     expect(summarizeRound(ids, { "TC-001": { status: "PASS" } })).toMatchObject({ PASS: 1, NOT_RUN: 1, passRate: 100 });
-    const round = { name: "Round 1", kind: "ROUND" as const, closed: true, results: { "TC-001": { status: "PASS" as const }, "TC-002": { status: "FAIL" as const } } };
+    const round = { name: "Round 1", kind: "ROUND" as const, closed: true, results: { "TC-001": { status: "PASS" }, "TC-002": { status: "FAIL" } } as Record<string, CaseResult> };
     expect(qcReadiness({ testCasesApproved: true, caseIds: ids, round, vapt: [], vaptRequired: false }).filter((c) => !c.ok).map((c) => c.id)).toEqual(["QC-04"]);
     round.results["TC-002"] = { status: "PASS" };
     expect(qcReadiness({ testCasesApproved: true, caseIds: ids, round, vapt: [{ severity: "HIGH", status: "OPEN" }], vaptRequired: true }).filter((c) => !c.ok).map((c) => c.id)).toEqual(["QC-05"]);
     expect(qcReadiness({ testCasesApproved: true, caseIds: ids, round, vapt: [{ severity: "HIGH", status: "FIXED" }], vaptRequired: true }).every((c) => c.ok)).toBe(true);
+  });
+});
+
+describe("super admin", () => {
+  it("holds every permission and can manage every vertical", () => {
+    for (const p of Object.keys(PERMISSIONS) as (keyof typeof PERMISSIONS)[]) expect(can(["SuperAdmin"], p)).toBe(true);
+    for (const v of VERTICALS) expect(canManageVertical(["SuperAdmin"], v)).toBe(true);
+    expect(can(["Developer"], "project.create")).toBe(false);
   });
 });

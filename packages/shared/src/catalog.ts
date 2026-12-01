@@ -293,7 +293,7 @@ export const VERTICAL_OWNERS: Record<Vertical, readonly Role[]> = {
   TESTING: ["TechArchitect", "LeadTester"],
 };
 export function canManageVertical(roles: readonly Role[], vertical: Vertical): boolean {
-  return roles.some((r) => VERTICAL_OWNERS[vertical].includes(r));
+  return roles.includes("SuperAdmin") || roles.some((r) => VERTICAL_OWNERS[vertical].includes(r));
 }
 /** Prefix for rule ids added in Krama (built-in ids are kept). */
 export const NEW_RULE_PREFIX: Record<Vertical, string> = { TECHNOLOGY: "TEC", INFRASTRUCTURE: "INF", BA: "BA", DESIGN: "DES", TESTING: "TST" };

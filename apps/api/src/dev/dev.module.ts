@@ -169,7 +169,7 @@ export class DevService {
     await this.projects.getOrThrow(user, e.projectId);
     // BA rules are decided by the BA Lead; all others by a Tech Architect.
     const isBaRule = /^(BA|BRD|IN|FSD|API)-G/.test(e.ruleId);
-    if (!(isBaRule ? can(user.roles, "brd.approve") : user.roles.includes("TechArchitect"))) fail("MSG-AUTH-03", HttpStatus.FORBIDDEN);
+    if (!(isBaRule ? can(user.roles, "brd.approve") : can(user.roles, "pack.approve"))) fail("MSG-AUTH-03", HttpStatus.FORBIDDEN);
     if (input.decision === "REVOKE" ? e.status !== "APPROVED" : e.status !== "REQUESTED") throw new ConflictException("This exception cannot change that way");
     const status = input.decision === "APPROVE" ? "APPROVED" : input.decision === "REJECT" ? "REJECTED" : "REVOKED";
     const u = await this.prisma.guardrailException.update({ where: { id }, data: { status, decidedById: user.id, decidedAt: new Date(), decisionNote: input.note } });

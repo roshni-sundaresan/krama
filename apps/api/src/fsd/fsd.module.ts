@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Module, Param, Patch, Post, Qu
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import { z } from "zod";
-import { SignoffSchema, type SignoffInput } from "@krama/shared";
+import { FSD_REVIEW_ROLES, SignoffSchema, type SignoffInput } from "@krama/shared";
 import { CurrentUser, RequirePermission, type AuthUser } from "../common/auth-user.js";
 import { ZodPipe } from "../common/zod.pipe.js";
 import { FsdService } from "./fsd.service.js";
@@ -37,7 +37,7 @@ const IntegrationSchema = z.object({
   data: z.string().trim().min(1).max(500),
   fallback: z.string().trim().min(3).max(500),
 });
-const ReviewSchema = z.object({ verdict: z.enum(["OK", "CHANGES"]), note: z.string().max(2000).optional() });
+const ReviewSchema = z.object({ verdict: z.enum(["OK", "CHANGES"]), note: z.string().max(2000).optional(), role: z.enum(FSD_REVIEW_ROLES).optional() });
 const DecideSchema = z.object({ decision: z.enum(["APPROVE", "CHANGES"]), note: z.string().max(4000).optional() });
 
 @ApiTags("fsd")

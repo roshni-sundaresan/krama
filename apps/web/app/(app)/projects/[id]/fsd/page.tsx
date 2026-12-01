@@ -73,7 +73,8 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
   const blocks = ws.findings.filter((f) => f.level === "BLOCK");
   const warns = ws.findings.filter((f) => f.level === "WARN");
   const unconfirmed = c.functions.filter((f) => f.aiDrafted && !f.confirmed).length;
-  const myReviewRole = FSD_REVIEW_ROLES.find((r) => user.roles.includes(r));
+  const superAdmin = user.roles.includes("SuperAdmin");
+  const myReviewRole = FSD_REVIEW_ROLES.find((r) => user.roles.includes(r)) ?? (superAdmin ? FSD_REVIEW_ROLES[0] : undefined);
   const allOk = ws.reviews.every((r) => r.verdict === "OK");
   const [statusLabel, statusTone] = STATUS[doc.status] ?? [doc.status, "grey"];
 
@@ -261,6 +262,13 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
             ))}
             {doc.status === "IN_REVIEW" && myReviewRole && can(user, "fsd.review") && (
               <form action={reviewFsd.bind(null, id, doc.id)} className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+                {superAdmin && !FSD_REVIEW_ROLES.some((r) => user.roles.includes(r)) && (
+                  <label className="f">Review as (Super Admin)
+                    <select name="role" className="input" defaultValue={ws.reviews.find((r) => r.verdict !== "OK")?.role ?? FSD_REVIEW_ROLES[0]}>
+                      {ws.reviews.map((r) => <option key={r.role} value={r.role}>{r.label.split(" (")[0]}</option>)}
+                    </select>
+                  </label>
+                )}
                 <label className="f">Your review note (needed for changes)<textarea name="note" className="input" rows={2} /></label>
                 <div className="row" style={{ gap: 8 }}>
                   <button className="btn sm primary" name="verdict" value="OK">Mark OK</button>
