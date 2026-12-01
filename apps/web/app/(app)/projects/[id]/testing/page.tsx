@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { outOfScope } from "@/components/scope";
 import { RESULT_LABELS, RESULT_STATUSES, VAPT_SEVERITIES, VAPT_STATUSES, type CaseResult, type QcCheck, type RoundSummary } from "@krama/shared";
 import { addVapt, closeRound, giveQcSignoff, revokeQc, saveRoundResults, startRound, updateVapt } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
@@ -26,6 +27,8 @@ const day = (s: string) => new Date(s).toLocaleDateString("en-IN", { day: "numer
 
 export default async function TestingPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
+  const blocked = await outOfScope(id, "testing");
+  if (blocked) return blocked;
   const user = await requireUser();
   const sp = await searchParams;
   const roundQ = one(sp.round);

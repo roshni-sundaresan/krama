@@ -1,6 +1,6 @@
 import { ConflictException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { Document as Doc, DocumentType, Phase, Prisma } from "@prisma/client";
-import type { FsdContent, FsdFinding, SignoffInput } from "@krama/shared";
+import { pagesInScope, PROJECT_TYPE_LABELS, type FsdContent, type FsdFinding, type ProjectPage, type ProjectType, type SignoffInput } from "@krama/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import { ProjectsService } from "../projects/projects.service.js";
@@ -124,6 +124,17 @@ export class StageDocs {
     return s;
   }
 
+  /**
+   * The first step of every project type needs the intake documents (IN-G04: at least one uploaded or
+   * imported document; IN-G01: personal data masked), as BRD drafting already does.
+   */
+  async assertIntakeReady(projectId: string) {
+    const items = await this.prisma.sourceItem.findMany({ where: { projectId }, select: { personalData: true, maskingConfirmedAt: true } });
+    if (!items.length) problem("Upload the client's documents in the intake pack first (IN-G04)", HttpStatus.CONFLICT, "IN-G04");
+    const unmasked = items.filter((i) => i.personalData && !i.maskingConfirmedAt).length;
+    if (unmasked) problem(`Review the personal-data masking of ${unmasked} intake document${unmasked === 1 ? "" : "s"} first (IN-G01)`, HttpStatus.CONFLICT, "IN-G01");
+  }
+
   signoffOf(documentId: string) {
     return this.prisma.clientSignoff.findFirst({ where: { documentId, withdrawnAt: null }, orderBy: { createdAt: "desc" } });
   }
@@ -132,4 +143,10 @@ export class StageDocs {
     if (!id) return null;
     return (await this.prisma.user.findUnique({ where: { id }, select: { name: true } }))?.name ?? null;
   }
+}
+
+/** Refuses work on a phase that is not part of the project's type (for example the FSD on a testing-only project). */
+export function assertInScope(project: { projectType?: string | null; brandFlow?: string | null }, page: ProjectPage, label: string) {
+  if (!pagesInScope(project).includes(page))
+    throw new ConflictException(`${label} is not part of this project (${PROJECT_TYPE_LABELS[(project.projectType ?? "STANDARD") as ProjectType]})`);
 }

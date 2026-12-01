@@ -5,10 +5,13 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { signOutAction } from "@/app/actions";
 import { KramaIcon } from "@/components/brand";
+import { pagesInScope, PROJECT_PAGES, PROJECT_TYPE_LABELS, type ProjectType } from "@krama/shared";
+
+const PROJECT_KEYS = new Set<string>(PROJECT_PAGES);
 
 interface Item { key: string; label: string; role?: string; href?: string; later?: boolean }
 
-export function Nav({ user, projects }: { user: { name: string; roleLabel: string }; projects: { id: string; code: string; name: string; clientName: string }[] }) {
+export function Nav({ user, projects }: { user: { name: string; roleLabel: string }; projects: { id: string; code: string; name: string; clientName: string; projectType?: string; brandFlow?: string | null }[] }) {
   const path = usePathname();
   // Close open dropdowns (menus, multi-selects) on an outside click or Escape.
   useEffect(() => {
@@ -33,6 +36,7 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
       items: [
         { key: "intake", label: "Intake pack", role: "BA", href: p("intake") },
         { key: "brd", label: "BRD", role: "BA", href: p("brd") },
+        { key: "brand-brief", label: "Brand brief", role: "BA", href: p("brand-brief") },
         { key: "audit", label: "Deep Audit & approval", role: "BA Lead", href: p("audit") },
       ],
     },
@@ -61,6 +65,12 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
     { label: "Admin", items: [{ key: "guardrails", label: "Guardrail management", role: "Tech Architect · leads", href: "/guardrails" }, { key: "access", label: "Access administration", role: "Super Admin", href: "/access" }] },
   ];
 
+  // With a project open, show only the phases that are part of its engagement type.
+  const scope = project ? (pagesInScope(project) as string[]) : null;
+  const shown = groups
+    .map((g) => ({ ...g, items: g.items.filter((it) => !PROJECT_KEYS.has(it.key) || (scope ? scope.includes(it.key) : it.key !== "brand-brief")) }))
+    .filter((g) => g.items.length > 0);
+
   const active = (it: Item) =>
     it.key === "projects" ? path === "/projects" || path === "/projects/new" : it.href ? path === it.href || path.startsWith(`${it.href}/`) : false;
 
@@ -77,8 +87,9 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
         <span style={{ fontSize: 11, color: "var(--side-muted)" }}>Project</span>
         <span style={{ fontSize: 14, fontWeight: 600 }}>{project ? project.name : "No project open"}</span>
         <span style={{ fontSize: 11, color: "var(--side-muted)" }}>{project ? `${project.code} · ${project.clientName}` : "Open a project to see its phases"}</span>
+        {project?.projectType && project.projectType !== "STANDARD" && <span style={{ fontSize: 11, color: "var(--blue)", fontWeight: 600 }}>{PROJECT_TYPE_LABELS[project.projectType as ProjectType]}{project.projectType === "BRAND_REFRESH" ? ` · ${project.brandFlow === "FULL" ? "full flow" : "light flow"}` : ""}</span>}
       </div>
-      {groups.map((g) => (
+      {shown.map((g) => (
         <div key={g.label} className="col" style={{ gap: 2 }}>
           <span className="navgroup">{g.label}</span>
           {g.items.map((it) =>

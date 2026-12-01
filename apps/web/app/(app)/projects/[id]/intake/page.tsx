@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Fragment } from "react";
 import { ActionsMenu } from "@/components/menu";
-import { DOC_TAGS, DOC_TAG_LABELS, DOMAIN_LABELS, ENTITY_LABELS, type DocTag } from "@krama/shared";
+import { BRAND_FLOW_LABELS, DOC_TAGS, DOC_TAG_LABELS, DOMAIN_LABELS, ENTITY_LABELS, INTAKE_DOCS, pagesInScope, PROJECT_TYPE_LABELS, type DocTag } from "@krama/shared";
 import { confirmMasking, importIdhi, startDraft, tagSource, updateIntake, uploadSource } from "@/app/actions";
 import { IntakeForm } from "@/components/intake-form";
 import { Chip, Empty, Flash, LEVEL_LABEL, NotFound, PageHead, one, type SP } from "@/components/ui";
@@ -29,13 +29,24 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
   const openMeetings = meetings.filter((m) => !imported.has(m.id));
   const failing = readiness.rules.filter((r) => !r.passed && r.level !== "WARN");
   const advice = readiness.rules.filter((r) => !r.passed && r.level === "WARN");
+  const scope = pagesInScope(p);
+  const docsFor = INTAKE_DOCS[p.projectType ?? "STANDARD"];
+  const uploadedTags = new Set(sources.map((s) => s.docType));
+  // The next step after intake depends on the project type.
+  const next = scope.includes("brd")
+    ? null
+    : scope.includes("brand-brief") ? { href: `/projects/${id}/brand-brief`, label: "Open brand brief" }
+    : scope.includes("design") ? { href: `/projects/${id}/design`, label: "Open UI/UX design" }
+    : scope.includes("stack") ? { href: `/projects/${id}/stack`, label: "Open tech stack" }
+    : { href: `/projects/${id}/test-cases`, label: "Open test cases" };
   const team = (role: string) => p.members.filter((m) => m.user.roles.includes(role as never)).map((m) => m.user.name).join(", ") || "Not assigned";
 
   return (
     <>
       <PageHead eyebrow={`${p.name} · Requirements`} title="Intake pack">
-        <Chip tone={readiness.ready ? "ok" : "warn"}>{readiness.ready ? `Ready for BRD drafting${advice.length ? ` · ${advice.length} suggestion${advice.length === 1 ? "" : "s"}` : ""}` : `Readiness: ${failing.length} item${failing.length === 1 ? "" : "s"} needed`}</Chip>
-        {can(user, "brd.draft") &&
+        <Chip tone={readiness.ready ? "ok" : "warn"}>{readiness.ready ? `Ready${next ? "" : " for BRD drafting"}${advice.length ? ` · ${advice.length} suggestion${advice.length === 1 ? "" : "s"}` : ""}` : `Readiness: ${failing.length} item${failing.length === 1 ? "" : "s"} needed`}</Chip>
+        {next && <Link href={next.href} className="btn primary">{next.label}</Link>}
+        {!next && can(user, "brd.draft") &&
           (brd.document ? (
             <Link href={`/projects/${id}/brd`} className="btn primary">Open BRD</Link>
           ) : (
@@ -50,6 +61,7 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
         <section className="card col" style={{ gap: 14 }}>
           <h2>Project intake form</h2>
           <dl className="kv">
+            <dt>Engagement</dt><dd>{PROJECT_TYPE_LABELS[p.projectType ?? "STANDARD"]}{p.projectType === "BRAND_REFRESH" && p.brandFlow ? ` · ${BRAND_FLOW_LABELS[p.brandFlow]}` : ""}</dd>
             <dt>Project code</dt><dd>{p.code}</dd>
             <dt>Client</dt><dd>{p.clientName}</dd>
             <dt>Domain</dt><dd>{DOMAIN_LABELS[p.domain]}{p.entityType ? ` · ${ENTITY_LABELS[p.entityType]}` : ""} · {p.domainConfirmed ? "confirmed by Tech Architect" : "Tech Architect confirms at stack selection"}</dd>
@@ -65,13 +77,13 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
           {edit && (
             <details>
               <summary className="btn sm" style={{ listStyle: "none", display: "inline-flex" }}>Edit intake form</summary>
-              <div style={{ marginTop: 14 }}><IntakeForm action={updateIntake.bind(null, id)} values={p} submit="Save intake form" lockCode /></div>
+              <div style={{ marginTop: 14 }}><IntakeForm action={updateIntake.bind(null, id)} values={p} submit="Save intake form" lockCode lockType={(p.documents?.length ?? 0) > 0} /></div>
             </details>
           )}
         </section>
 
         <section className="card col">
-          <div className="between"><h2>Readiness check</h2><span className="tiny muted">2 required · 3 recommended</span></div>
+          <div className="between"><h2>Readiness check</h2><span className="tiny muted">2 required · 4 recommended</span></div>
           <table className="t">
             <tbody>
               {readiness.rules.map((r) => (
@@ -83,6 +95,18 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
             </tbody>
           </table>
           <p className="tiny muted" style={{ margin: 0 }}>Personal data is masked in Krama before any AI step. Only the masked copy is sent to AI.</p>
+          <div className="col" style={{ gap: 6, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+            <span className="small"><b>Documents to upload</b> <span className="tiny muted">for a {PROJECT_TYPE_LABELS[p.projectType ?? "STANDARD"].toLowerCase()} · upload whatever the client has</span></span>
+            {docsFor.map((d) => {
+              const has = uploadedTags.has(d.tag) || (d.tag === "MOM" && sources.some((s) => s.kind === "IDHI_MEETING"));
+              return (
+                <div key={d.tag} className="row small" style={{ gap: 8, alignItems: "flex-start", flexWrap: "nowrap" }}>
+                  <span aria-hidden style={{ color: has ? "#1e7b3c" : "var(--muted)", fontWeight: 700, width: 14 }}>{has ? "✓" : "○"}</span>
+                  <span className="col" style={{ gap: 0, minWidth: 0 }}>{d.label}<span className="tiny muted">{d.why} · tag as “{DOC_TAG_LABELS[d.tag as DocTag]}”</span></span>
+                </div>
+              );
+            })}
+          </div>
         </section>
       </div>
 

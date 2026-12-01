@@ -12,6 +12,7 @@ const DownloadQuery = z.object({
   kind: z.enum(["guardrails", "blueprints", "rules", "checklist", "ci"]).default("guardrails"),
   vertical: z.enum(VERTICALS).optional(),
   topic: z.string().max(40).optional(),
+  blueprint: z.string().regex(/^[a-z-]{2,40}$/).optional(),
   format: z.enum(["docx", "pdf", "md"]).default("docx"),
 });
 const LibraryQuery = z.object({ domain: DomainSchema.optional(), entityType: EntityTypeSchema.optional(), vertical: z.enum(VERTICALS).optional() });

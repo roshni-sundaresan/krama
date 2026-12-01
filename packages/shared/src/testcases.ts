@@ -3,7 +3,7 @@
 import type { ApiSpecContent } from "./apispec.js";
 import type { BrdRequirementInput, FsdContent, FsdFinding } from "./fsd.js";
 
-export const TEST_TYPES = ["FUNCTIONAL", "NEGATIVE", "VALIDATION", "API", "SECURITY", "ACCESSIBILITY", "PERFORMANCE"] as const;
+export const TEST_TYPES = ["FUNCTIONAL", "NEGATIVE", "VALIDATION", "API", "SECURITY", "ACCESSIBILITY", "PERFORMANCE", "VISUAL"] as const;
 export type TestType = (typeof TEST_TYPES)[number];
 export const TEST_PRIORITIES = ["HIGH", "MEDIUM", "LOW"] as const;
 export type TestPriority = (typeof TEST_PRIORITIES)[number];
@@ -23,6 +23,7 @@ export interface TestCase {
 
 export interface TestCaseContent {
   fsdVersion: number;
+  briefVersion?: number; // brand refresh (light flow): built from the brand brief
   apiVersion?: number;
   cases: TestCase[];
 }
@@ -40,7 +41,7 @@ export interface TestGenInput {
 
 const pad = (n: number) => String(n).padStart(3, "0");
 const s = (x: string) => x.replace(/\s+/g, " ").trim().replace(/[.;:,]+$/, "");
-const TRACE = /^(FR|NFR|BR|CON|FN|SCR|VAL|MSG|API|INT|DSN)-\d+$|^[A-Z]{2,6}-[A-Z]?\d+[A-Z]?$|^[A-Z]{2,6}-G\d+$/;
+const TRACE = /^(FR|NFR|BR|CON|FN|SCR|VAL|MSG|API|INT|DSN|BS|CF)-\d+$|^[A-Z]{2,6}-[A-Z]?\d+[A-Z]?$|^[A-Z]{2,6}-G\d+$/;
 
 /** Draft test cases from the approved documents. Everything is AI-drafted until a tester confirms it. */
 export function generateTestCases(input: TestGenInput): TestCaseContent {
@@ -135,6 +136,10 @@ export function runTestCaseChecks(c: TestCaseContent, ctx: { frCodes: string[]; 
   add("TST-G09", "Cases not yet confirmed", c.cases.filter((t) => t.aiDrafted && !t.confirmed).map((t) => t.id));
   return out;
 }
+
+/** Where a test-case set came from, for display. */
+export const testBasisLabel = (c: Pick<TestCaseContent, "fsdVersion" | "apiVersion" | "briefVersion">) =>
+  c.briefVersion ? `brand brief v${c.briefVersion}` : c.fsdVersion ? `FSD v${c.fsdVersion}${c.apiVersion ? ` and API v${c.apiVersion}` : ""}` : "the client's documents (written by the testing team)";
 
 /** CSV with a header row; values quoted per RFC 4180. */
 export function testCasesCsv(c: TestCaseContent): string {

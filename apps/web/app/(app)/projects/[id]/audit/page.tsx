@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { outOfScope } from "@/components/scope";
 import { decideBrd, recordSignoff, runAudit, withdrawSignoff } from "@/app/actions";
 import { Chip, Empty, Flash, NotFound, PageHead, type SP, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
@@ -11,6 +12,8 @@ const LENS: Record<string, string> = { L1_SCOPE_AND_COST: "L1 Scope", L2_ACTORS_
 
 export default async function AuditPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
+  const blocked = await outOfScope(id, "audit");
+  if (blocked) return blocked;
   const user = await requireUser();
   const ws = await load<Workspace>(`/projects/${id}/brd`);
   if (!ws) return <NotFound />;

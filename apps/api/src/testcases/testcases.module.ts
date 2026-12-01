@@ -5,12 +5,17 @@ import type { Response } from "express";
 import ExcelJS from "exceljs";
 import { z } from "zod";
 import {
+  generateBrandTestCases,
+  isBrandLight,
+  runBrandTestChecks,
+  type BrandBriefContent,
   composeRules,
   findStack,
   generateTestCases,
   runTestCaseChecks,
   TEST_PRIORITIES,
   TEST_TYPES,
+  testBasisLabel,
   testCasesCsv,
   type ApiSpecContent,
   type TestCase,
@@ -18,7 +23,7 @@ import {
 } from "@krama/shared";
 import { CurrentUser, RequirePermission, type AuthUser } from "../common/auth-user.js";
 import { ZodPipe } from "../common/zod.pipe.js";
-import { nextId, StageDocs } from "../common/stage-docs.js";
+import { assertInScope, nextId, StageDocs } from "../common/stage-docs.js";
 import { footerText, renderFile, type FileFormat } from "../common/render.js";
 import { projectFlags } from "../packs/packs.service.js";
 
@@ -63,7 +68,22 @@ export class TestCasesService {
     return { fsd, project, frCodes, api: api ? (api.content as unknown as ApiSpecContent) : null, security: securityRulesFor(project) };
   }
 
+  private async brief(projectId: string) {
+    return this.s.prisma.document.findFirst({ where: { projectId, type: "BRAND_BRIEF", status: "CLIENT_SIGNED_OFF" }, orderBy: { version: "desc" } });
+  }
+
   private async checks(projectId: string, c: TestCaseContent) {
+    const project = await this.s.prisma.project.findUniqueOrThrow({ where: { id: projectId } });
+    if (project.projectType === "TESTING_ONLY") {
+      // Testing-only engagement: cases come from the client's own documents; check they exist, are traced and complete.
+      const out = runTestCaseChecks(c, { frCodes: [], fsd: { functions: [], screens: [], validations: [], integrations: [], nonFunctional: [] } as never }).filter((f) => ["TST-G01", "TST-G08", "TST-G09"].includes(f.ruleId));
+      if (!c.cases.length) out.unshift({ ruleId: "TST-G00", level: "BLOCK", title: "At least one test case", detail: "Add test cases", refs: ["none yet"] });
+      return out;
+    }
+    if (isBrandLight(project)) {
+      const b = await this.brief(projectId);
+      return b ? runBrandTestChecks(c, b.content as unknown as BrandBriefContent) : [];
+    }
     const x = await this.context(projectId, c.apiVersion);
     if (!x.fsd) return [];
     return runTestCaseChecks(c, { frCodes: x.frCodes, fsd: this.s.fsdContent(x.fsd), api: x.api, accessibilityRequired: x.project.accessibilityRequired || x.project.government, securityRuleIds: x.security.rules.map((r) => r.id) });
@@ -76,15 +96,28 @@ export class TestCasesService {
 
   async workspace(user: AuthUser, projectId: string) {
     const project = await this.s.projects.getOrThrow(user, projectId);
-    const [fsd, api, doc, versions] = await Promise.all([this.s.signedOffFsd(projectId), this.s.approved(projectId, "API_SPEC"), this.s.latest(projectId, "TEST_CASES"), this.s.versions(projectId, "TEST_CASES")]);
-    const base = { project, fsd: fsd ? { id: fsd.id, version: fsd.version } : null, api: api ? { id: api.id, version: api.version } : null, versions };
+    const [fsd, api, doc, versions, brief] = await Promise.all([this.s.signedOffFsd(projectId), this.s.approved(projectId, "API_SPEC"), this.s.latest(projectId, "TEST_CASES"), this.s.versions(projectId, "TEST_CASES"), this.brief(projectId)]);
+    const basis = project.projectType === "TESTING_ONLY" ? { kind: "NONE" as const } : isBrandLight(project) ? (brief ? { kind: "BRIEF" as const, version: brief.version } : null) : fsd ? { kind: "FSD" as const, version: fsd.version } : null;
+    const base = { project, basis, fsd: fsd ? { id: fsd.id, version: fsd.version } : null, api: api ? { id: api.id, version: api.version } : null, versions };
     if (!doc) return { ...base, document: null, findings: [], approvedBy: null };
     const c = doc.content as unknown as TestCaseContent;
     return { ...base, document: { ...doc, content: c }, findings: await this.checks(projectId, c), approvedBy: await this.s.userName(doc.approvedById) };
   }
 
   async generate(user: AuthUser, projectId: string) {
-    await this.s.projects.getOrThrow(user, projectId);
+    const proj = await this.s.projects.getOrThrow(user, projectId);
+    assertInScope(proj, "test-cases", "Testing");
+    const a11y = proj.accessibilityRequired || proj.government;
+    if (proj.projectType === "TESTING_ONLY") {
+      await this.s.assertIntakeReady(projectId);
+      return this.s.create(user, projectId, "TEST_CASES", LABEL, { fsdVersion: 0, cases: [] } satisfies TestCaseContent, { provider: "manual", model: "testing-only" }, "TESTING", "tests.started", { reviseApproved: true });
+    }
+    if (isBrandLight(proj)) {
+      const b = await this.brief(projectId);
+      if (!b) throw new BadRequestException("Test cases are generated once the client has signed off the brand brief");
+      const content = generateBrandTestCases(b.content as unknown as BrandBriefContent, b.version, { accessibilityRequired: a11y });
+      return this.s.create(user, projectId, "TEST_CASES", LABEL, content, { provider: "krama-rules", model: "tests-from-brand-brief", briefVersion: b.version }, "TESTING", "tests.generated", { reviseApproved: true });
+    }
     const fsd = await this.s.signedOffFsd(projectId);
     if (!fsd) throw new BadRequestException("Test cases are generated once the client has signed off the FSD");
     const brd = await this.s.prisma.document.findFirst({ where: { projectId, type: "BRD", status: "CLIENT_SIGNED_OFF" }, orderBy: { version: "desc" } });
@@ -155,7 +188,7 @@ export class TestCasesService {
       {
         title: `${project.name} — Test cases v${doc.version}`,
         subtitle: `${project.clientName} · ${project.code} · Status: ${doc.status.replace(/_/g, " ").toLowerCase()}`,
-        meta: [["Built from", `FSD v${c.fsdVersion}${c.apiVersion ? ` and API v${c.apiVersion}` : ""}`], ["Test cases", String(c.cases.length)]],
+        meta: [["Built from", testBasisLabel(c)], ["Test cases", String(c.cases.length)]],
         sections: [
           { heading: "1. Summary", blocks: [{ kind: "table", head: ["Type", "Cases"], widths: [60, 40], rows: TEST_TYPES.map((t) => [t, String(c.cases.filter((x) => x.type === t).length)]).filter((r) => r[1] !== "0") }] },
           { heading: "2. Test cases", blocks: [{ kind: "table", head: ["ID", "Title", "Type", "Traces", "Steps", "Expected"], widths: [8, 22, 11, 13, 24, 22], rows: c.cases.map((t) => [t.id, t.title, `${t.type} · ${t.priority}`, t.traces.join(", "), [t.preconditions, ...t.steps].filter(Boolean).join(" → "), t.expected]) }] },

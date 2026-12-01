@@ -8,7 +8,7 @@ import type { PackRule } from "@/lib/types";
 
 interface Library {
   version: string;
-  byVertical: { vertical: Vertical; label: string; topics: { topic: string; label: string; count: number }[]; ruleCount: number; version: number; blueprint: { title: string; sections: { heading: string; items: string[] }[] } }[];
+  byVertical: { vertical: Vertical; label: string; topics: { topic: string; label: string; count: number }[]; ruleCount: number; version: number; blueprint: { title: string; sections: { heading: string; items: string[] }[] }; extraBlueprints?: { key: string; title: string; sections: { heading: string; items: string[] }[] }[] }[];
   rules: PackRule[];
   regulations: { id: string; name: string; version: string }[];
 }
@@ -90,6 +90,24 @@ export default async function LibraryPage({ searchParams }: { searchParams: SP }
               </div>
             ))}
           </section>
+          {(v.extraBlueprints ?? []).map((b) => (
+            <section key={b.key} className="card col" style={{ gap: 6 }}>
+              <div className="between">
+                <h2>{b.title}</h2>
+                <DownloadMenu items={[{ label: "Word", hint: ".docx", path: `${dl("blueprints", "docx")}&blueprint=${b.key}` }, { label: "PDF", hint: ".pdf", path: `${dl("blueprints", "pdf")}&blueprint=${b.key}` }]} />
+              </div>
+              <p className="small muted" style={{ margin: 0 }}>Added to the pack only for projects of this type.</p>
+              <details>
+                <summary className="small" style={{ cursor: "pointer", color: "var(--blue)" }}>Show the blueprint</summary>
+                {b.sections.map((s) => (
+                  <div key={s.heading} style={{ marginTop: 8 }}>
+                    <h3>{s.heading}</h3>
+                    <ul className="small" style={{ margin: "6px 0 0", paddingLeft: 18 }}>{s.items.map((i) => <li key={i}>{i}</li>)}</ul>
+                  </div>
+                ))}
+              </details>
+            </section>
+          ))}
           <section className="card col">
             <h2>Regulations referenced</h2>
             <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>

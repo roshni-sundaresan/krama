@@ -5,11 +5,11 @@ import { requireUser } from "@/lib/session";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
-  const projects = user.roles.length ? await api<{ id: string; code: string; name: string; clientName: string }[]>("/projects") : [];
+  const projects = user.roles.length ? await api<{ id: string; code: string; name: string; clientName: string; projectType?: string; brandFlow?: string | null }[]>("/projects") : [];
   const roleLabel = user.roles.length ? user.roles.map((r) => ROLE_LABELS[r]).join(", ") : "No role yet";
   return (
     <div className="shell">
-      <Nav user={{ name: user.name, roleLabel }} projects={projects.map(({ id, code, name, clientName }) => ({ id, code, name, clientName }))} />
+      <Nav user={{ name: user.name, roleLabel }} projects={projects.map(({ id, code, name, clientName, projectType, brandFlow }) => ({ id, code, name, clientName, projectType, brandFlow }))} />
       <main className="main" id="main">
         {user.roles.length === 0 ? (
           <div className="card col">

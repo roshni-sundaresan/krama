@@ -16,6 +16,7 @@ import { DevModule } from "./dev/dev.module.js";
 import { GuardrailsModule } from "./guardrails/guardrails.module.js";
 import { FsdModule } from "./fsd/fsd.module.js";
 import { MailModule } from "./mail/mail.service.js";
+import { BrandModule } from "./brand/brand.module.js";
 import { DesignModule } from "./design/design.module.js";
 import { ApiSpecModule } from "./apispec/apispec.module.js";
 import { TestCasesModule } from "./testcases/testcases.module.js";
@@ -45,6 +46,7 @@ class HealthController {
 
 @Module({
   imports: [ConfigModule, PrismaModule, AuditModule, MailModule, AuthModule, StorageModule, TemporalModule, AccessModule, ProjectsModule, SourcesModule, BrdModule, FsdModule,
+    BrandModule,
     DesignModule,
     ApiSpecModule,
     TestCasesModule,

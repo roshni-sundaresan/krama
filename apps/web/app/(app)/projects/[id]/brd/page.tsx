@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { outOfScope } from "@/components/scope";
 import { BRD_SECTIONS, LENS_LABELS, runBrdRuleChecks, type RuleFinding } from "@krama/shared";
 import { confirmAllRequirements, findingAction, startDraft, statementAction, submitBrd, updateRequirement } from "@/app/actions";
 import { AutoRefresh } from "@/components/nav";
@@ -18,6 +19,8 @@ const sevTone = (s: string): Tone => (s === "CRITICAL_BLOCKER" || s === "HIGH" ?
 
 export default async function BrdPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
+  const blocked = await outOfScope(id, "brd");
+  if (blocked) return blocked;
   const user = await requireUser();
   const ws = await load<Workspace>(`/projects/${id}/brd`);
   if (!ws) return <NotFound />;

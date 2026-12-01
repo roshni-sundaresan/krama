@@ -1,10 +1,12 @@
+import type { ProjectType } from "@krama/shared";
 import Link from "next/link";
 import { DOMAIN_LABELS, type Domain } from "@krama/shared";
 import { Chip, Empty, Flash, PageHead, Pipeline, type PipeStep, type SP } from "@/components/ui";
 import { api } from "@/lib/api";
 import { can, requireUser } from "@/lib/session";
 
-interface Row { id: string; code: string; name: string; clientName: string; domain: Domain; platforms: string[]; pipeline: PipeStep[]; phaseLabel: string; gate: string; ba: string | null }
+const SHORT_TYPE: Record<ProjectType, string> = { STANDARD: "Full project", BRAND_REFRESH: "Brand refresh", UIUX_ONLY: "UI/UX only", DEVELOPMENT_ONLY: "Development only", TESTING_ONLY: "Testing only" };
+interface Row { id: string; code: string; name: string; clientName: string; domain: Domain; platforms: string[]; pipeline: PipeStep[]; phaseLabel: string; gate: string; ba: string | null; projectType?: ProjectType }
 interface Inbox { items: { role: string; title: string; projectCode: string; href: string }[]; summary: { active: number; waiting: number; gates: number; openQuestions: number } }
 
 export default async function ProjectsPage({ searchParams }: { searchParams: SP }) {
@@ -67,7 +69,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: SP 
               <tbody>
                 {rows.map((p) => (
                   <tr key={p.id}>
-                    <td><Link href={`/projects/${p.id}`} style={{ fontWeight: 600 }}>{p.name}</Link><div className="tiny muted">{p.code}</div></td>
+                    <td><Link href={`/projects/${p.id}`} style={{ fontWeight: 600 }}>{p.name}</Link><div className="tiny muted">{p.code}{p.projectType && p.projectType !== "STANDARD" ? ` · ${SHORT_TYPE[p.projectType]}` : ""}</div></td>
                     <td>{p.clientName}</td>
                     <td className="small">{DOMAIN_LABELS[p.domain]} · {p.platforms.join(", ")}</td>
                     <td>{p.phaseLabel}</td>

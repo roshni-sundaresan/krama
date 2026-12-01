@@ -2,10 +2,11 @@ import { BadRequestException, Body, Controller, Get, HttpCode, Injectable, Modul
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import { z } from "zod";
-import { DESIGN_STATES, draftDesign, runDesignRuleChecks, SignoffSchema, type DesignContent, type DesignScreen, type SignoffInput } from "@krama/shared";
+import { DESIGN_STATES, designBasisLabel, draftDesign, isBrandLight, runDesignRuleChecks, SignoffSchema, type BrandBriefContent, type DesignContent, type DesignScreen, type FsdContent, type SignoffInput } from "@krama/shared";
+import type { Project } from "@prisma/client";
 import { CurrentUser, RequirePermission, type AuthUser } from "../common/auth-user.js";
 import { ZodPipe } from "../common/zod.pipe.js";
-import { StageDocs } from "../common/stage-docs.js";
+import { assertInScope, StageDocs } from "../common/stage-docs.js";
 import { footerText, renderFile, type FileFormat } from "../common/render.js";
 
 const LABEL = "UI/UX design";
@@ -19,35 +20,63 @@ const ScreenSchema = z.object({
   ready: z.boolean().optional(),
 });
 const SettingsSchema = z.object({ designSystem: url });
+const NewScreenSchema = z.object({ title: z.string().trim().min(2).max(200), ref: z.string().trim().max(30).optional() });
 const DecideSchema = z.object({ decision: z.enum(["APPROVE", "CHANGES"]), note: z.string().max(4000).optional() });
 
 @Injectable()
 export class DesignService {
   constructor(private readonly s: StageDocs) {}
 
+  /**
+   * What the design is built from: the signed-off FSD (full flow), the signed-off brand brief (brand refresh,
+   * light flow), or nothing (UI/UX-only engagement: the designer adds the screens).
+   */
+  private async basis(project: Project): Promise<{ kind: "FSD" | "BRIEF" | "NONE"; id?: string; version?: number; screens: { id: string; title: string; functionIds: string[] }[] } | null> {
+    if (project.projectType === "UIUX_ONLY") return { kind: "NONE", screens: [] };
+    if (isBrandLight(project)) {
+      const b = await this.s.prisma.document.findFirst({ where: { projectId: project.id, type: "BRAND_BRIEF", status: "CLIENT_SIGNED_OFF" }, orderBy: { version: "desc" } });
+      return b ? { kind: "BRIEF", id: b.id, version: b.version, screens: (b.content as unknown as BrandBriefContent).screens.map((x) => ({ id: x.id, title: x.name, functionIds: [] })) } : null;
+    }
+    const fsd = await this.s.signedOffFsd(project.id);
+    return fsd ? { kind: "FSD", id: fsd.id, version: fsd.version, screens: this.s.fsdContent(fsd).screens } : null;
+  }
+
   private async checks(projectId: string, c: DesignContent) {
-    const [fsd, project] = await Promise.all([this.s.signedOffFsd(projectId), this.s.prisma.project.findUniqueOrThrow({ where: { id: projectId } })]);
-    const ids = fsd ? this.s.fsdContent(fsd).screens.map((x) => x.id) : [];
-    return runDesignRuleChecks(c, ids, { accessibilityRequired: project.accessibilityRequired || project.government });
+    const project = await this.s.prisma.project.findUniqueOrThrow({ where: { id: projectId } });
+    const b = await this.basis(project);
+    return runDesignRuleChecks(c, (b?.screens ?? []).map((x) => x.id), { accessibilityRequired: project.accessibilityRequired || project.government });
   }
 
   async workspace(user: AuthUser, projectId: string) {
     const project = await this.s.projects.getOrThrow(user, projectId);
-    const fsd = await this.s.signedOffFsd(projectId);
+    const b = await this.basis(project);
     const doc = await this.s.latest(projectId, "UIUX_DESIGN");
     const versions = await this.s.versions(projectId, "UIUX_DESIGN");
-    const base = { project, fsd: fsd ? { id: fsd.id, version: fsd.version } : null, versions };
+    const base = { project, basis: b ? { kind: b.kind, version: b.version ?? null, screens: b.screens.length } : null, fsd: b?.kind === "FSD" ? { id: b.id!, version: b.version! } : null, versions };
     if (!doc) return { ...base, document: null, findings: [], signoff: null, approvedBy: null };
     const c = doc.content as unknown as DesignContent;
     return { ...base, document: { ...doc, content: c }, findings: await this.checks(projectId, c), signoff: await this.s.signoffOf(doc.id), approvedBy: await this.s.userName(doc.approvedById) };
   }
 
   async start(user: AuthUser, projectId: string) {
-    await this.s.projects.getOrThrow(user, projectId);
-    const fsd = await this.s.signedOffFsd(projectId);
-    if (!fsd) throw new BadRequestException("UI/UX design starts once the client has signed off the FSD");
-    const content = draftDesign(this.s.fsdContent(fsd), fsd.version);
-    return this.s.create(user, projectId, "UIUX_DESIGN", LABEL, content, { provider: "krama-rules", model: "design-from-fsd", fsdVersion: fsd.version }, "DESIGN", "design.started");
+    const project = await this.s.projects.getOrThrow(user, projectId);
+    assertInScope(project, "design", "UI/UX design");
+    const b = await this.basis(project);
+    if (b?.kind === "NONE") await this.s.assertIntakeReady(projectId);
+    if (!b) throw new BadRequestException(isBrandLight(project) ? "UI/UX design starts once the client has signed off the brand brief" : "UI/UX design starts once the client has signed off the FSD");
+    const content = draftDesign({ screens: b.screens } as unknown as FsdContent, b.version ?? 0);
+    return this.s.create(user, projectId, "UIUX_DESIGN", LABEL, { ...content, basis: b.kind }, { provider: "krama-rules", model: `design-from-${b.kind.toLowerCase()}`, basisVersion: b.version ?? null }, "DESIGN", "design.started");
+  }
+
+  async addScreen(user: AuthUser, id: string, input: { title: string; ref?: string }) {
+    const doc = await this.s.docForUser(user, id, "UIUX_DESIGN", LABEL);
+    this.s.assertEditable(doc, LABEL);
+    const c = doc.content as unknown as DesignContent;
+    const n = Math.max(0, ...c.screens.map((x) => Number(x.id.split("-")[1]) || 0)) + 1;
+    const dsnId = `DSN-${String(n).padStart(3, "0")}`;
+    c.screens.push({ id: dsnId, scrId: input.ref?.toUpperCase() || dsnId, title: input.title, functionIds: [], states: { empty: false, loading: false, error: false, success: false }, tokensOnly: false, a11yNotes: "", ready: false });
+    await this.s.save(user, doc, c, "design.screen_added", { dsnId });
+    return { id: dsnId };
   }
 
   async updateScreen(user: AuthUser, id: string, dsnId: string, input: Partial<Omit<DesignScreen, "id" | "scrId">>) {
@@ -93,7 +122,7 @@ export class DesignService {
       {
         title: `${project.name} — UI/UX design hand-off v${doc.version}`,
         subtitle: `${project.clientName} · ${project.code} · Status: ${doc.status.replace(/_/g, " ").toLowerCase()}`,
-        meta: [["Project", `${project.name} (${project.code})`], ["Built from", `FSD v${c.fsdVersion}`], ["Design system", c.designSystem ?? "—"], ["Version", String(doc.version)]],
+        meta: [["Project", `${project.name} (${project.code})`], ["Built from", designBasisLabel(c)], ["Design system", c.designSystem ?? "—"], ["Version", String(doc.version)]],
         sections: [
           { heading: "1. Screens", blocks: [{ kind: "table", head: ["ID", "FSD screen", "Design", "States", "Tokens only", "Ready"], widths: [9, 30, 27, 16, 9, 9], rows: c.screens.map((x) => [x.id, `${x.scrId} ${x.title}`, x.link ?? "—", DESIGN_STATES.filter((st) => x.states[st]).join(", ") || "—", yes(x.tokensOnly), yes(x.ready)]) }] },
           { heading: "2. Accessibility notes", blocks: [{ kind: "bullets", items: c.screens.map((x) => `${x.id} ${x.title}: ${x.a11yNotes || "none recorded"}`) }] },
@@ -122,6 +151,10 @@ export class DesignController {
   @Patch("design/:id/screens/:dsnId")
   @RequirePermission("design.edit")
   screen(@CurrentUser() u: AuthUser, @Param("id") id: string, @Param("dsnId") dsnId: string, @Body(new ZodPipe(ScreenSchema)) b: z.infer<typeof ScreenSchema>) { return this.d.updateScreen(u, id, dsnId, b); }
+
+  @Post("design/:id/screens")
+  @RequirePermission("design.edit")
+  addScreen(@CurrentUser() u: AuthUser, @Param("id") id: string, @Body(new ZodPipe(NewScreenSchema)) b: z.infer<typeof NewScreenSchema>) { return this.d.addScreen(u, id, b); }
 
   @Patch("design/:id/settings")
   @RequirePermission("design.edit")

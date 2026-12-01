@@ -60,6 +60,8 @@ function intakeFromForm(fd: FormData) {
     clientSignoffOwner: str(fd, "clientSignoffOwner"),
     regulations: str(fd, "regulations") || undefined,
     integrations: str(fd, "integrations") || undefined,
+    projectType: str(fd, "projectType") || "STANDARD",
+    brandFlow: str(fd, "projectType") === "BRAND_REFRESH" ? str(fd, "brandFlow") || "LIGHT" : null,
   };
 }
 
@@ -559,4 +561,68 @@ export async function giveQcSignoff(projectId: string, fd: FormData) {
 
 export async function revokeQc(projectId: string, qcId: string, fd: FormData) {
   await mutate(testingBack(projectId), "QC sign-off revoked", () => post(`/testing/qc/${qcId}/revoke`, { note: str(fd, "note") }));
+}
+
+// ---------- brand brief (brand refresh, light flow) ----------
+const briefBack = (projectId: string) => `/projects/${projectId}/brand-brief`;
+const pipeRows = (fd: FormData, k: string) => linesOf(fd, k).map((l) => l.split("|").map((x) => x.trim()));
+
+export async function startBrandBrief(projectId: string) {
+  await mutate(briefBack(projectId), "Brand brief started", () => post(`/projects/${projectId}/brand-brief`));
+}
+
+export async function saveBrandBrief(projectId: string, docId: string, fd: FormData) {
+  await mutate(briefBack(projectId), "Brand brief saved", () =>
+    api(`/brand-brief/${docId}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        currentGuidelines: str(fd, "currentGuidelines"), newGuidelines: str(fd, "newGuidelines"), logoLink: str(fd, "logoLink"), appIconLink: str(fd, "appIconLink"),
+        colours: pipeRows(fd, "colours").map(([name = "", hex = "", use = ""]) => ({ name, hex: hex.startsWith("#") ? hex : `#${hex}`, use })),
+        fonts: pipeRows(fd, "fonts").map(([family = "", use = "", lic = ""]) => ({ family, use, licensed: /^(y|yes|true|licensed)$/i.test(lic) })),
+        channels: fd.getAll("channels").map(String),
+        screens: pipeRows(fd, "screens").map(([name = "", area = ""]) => ({ name, area })),
+        criticalFunctions: pipeRows(fd, "criticalFunctions").map(([name = "", howVerified = ""]) => ({ name, howVerified })),
+        noFunctionalChange: bool(fd, "noFunctionalChange"),
+        outOfScope: str(fd, "outOfScope"), rollout: str(fd, "rollout") || "FLAGGED", rollbackPlan: str(fd, "rollbackPlan"),
+      }),
+    }),
+  );
+}
+
+export async function submitBrandBrief(projectId: string, docId: string) {
+  await mutate(briefBack(projectId), "Brand brief sent to the BA Lead for approval", () => post(`/brand-brief/${docId}/submit`));
+}
+
+export async function decideBrandBrief(projectId: string, docId: string, fd: FormData) {
+  const d = decisionOf(fd);
+  await mutate(briefBack(projectId), d.decision === "APPROVE" ? "Brand brief approved" : "Changes requested", () => post(`/brand-brief/${docId}/decision`, d));
+}
+
+export async function signoffBrandBrief(projectId: string, docId: string, fd: FormData) {
+  await mutate(briefBack(projectId), "Client sign-off recorded; UI/UX design and test cases can start", () => post(`/brand-brief/${docId}/signoff`, signoffOf(fd)));
+}
+
+export async function addDesignScreen(projectId: string, docId: string, fd: FormData) {
+  await mutate(`/projects/${projectId}/design`, "Screen added", () => post(`/design/${docId}/screens`, { title: str(fd, "title"), ref: str(fd, "ref") || undefined }));
+}
+
+/** Blueprint text: "## Heading" lines start a section; "- item" lines (or plain lines) are its items. */
+function blueprintFromText(title: string, text: string, key?: string) {
+  const sections: { heading: string; items: string[] }[] = [];
+  for (const raw of text.split("\n")) {
+    const l = raw.trim();
+    if (!l) continue;
+    if (l.startsWith("#")) sections.push({ heading: l.replace(/^#+\s*/, ""), items: [] });
+    else {
+      if (!sections.length) sections.push({ heading: "General", items: [] });
+      sections[sections.length - 1]!.items.push(l.replace(/^[-*•]\s*/, ""));
+    }
+  }
+  return { ...(key ? { key } : {}), title, sections: sections.filter((s) => s.heading) };
+}
+
+export async function saveGuardrailBlueprints(id: string, fd: FormData) {
+  const n = Number(str(fd, "bn")) || 0;
+  const blueprints = Array.from({ length: n }, (_, i) => blueprintFromText(str(fd, `b${i}_title`), str(fd, `b${i}_text`), str(fd, `b${i}_key`) || undefined)).filter((b) => b.title && b.sections.length);
+  await mutate(`/guardrails/${id}#blueprints`, "Blueprints saved in the draft", () => patch(`/guardrails/versions/${id}`, { blueprints }));
 }

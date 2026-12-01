@@ -1,4 +1,5 @@
 import { DOMAIN_LABELS } from "@krama/shared";
+import { outOfScope } from "@/components/scope";
 import { checkRepo, checkUpload, confirmChecklist, decideException, requestException } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
 import { Chip, Empty, Flash, LEVEL_LABEL, NotFound, PageHead, levelTone, type SP, type Tone } from "@/components/ui";
@@ -21,6 +22,8 @@ const EX_TONE: Record<string, Tone> = { REQUESTED: "warn", APPROVED: "ok", REJEC
 
 export default async function DevelopmentPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
+  const blocked = await outOfScope(id, "development");
+  if (blocked) return blocked;
   const user = await requireUser();
   const v = await load<DevView>(`/projects/${id}/development`);
   if (!v) return <NotFound />;

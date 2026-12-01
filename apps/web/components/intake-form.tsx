@@ -1,16 +1,39 @@
 import { MultiSelect } from "@/components/multi-select";
-import { DOMAINS, DOMAIN_LABELS, ENTITY_LABELS, ENTITY_TYPES, PLATFORMS } from "@krama/shared";
+import { BRAND_FLOW_LABELS, BRAND_FLOWS, DOMAINS, DOMAIN_LABELS, ENTITY_LABELS, ENTITY_TYPES, PLATFORMS, PROJECT_TYPE_HINTS, PROJECT_TYPE_LABELS, PROJECT_TYPES } from "@krama/shared";
 
 export interface IntakeValues {
   name?: string; code?: string; clientName?: string; description?: string | null; domain?: string; entityType?: string | null;
   platforms?: string[]; government?: boolean; existingProduction?: boolean; accessibilityRequired?: boolean;
   sowReference?: string | null; clientSignoffOwner?: string | null; regulations?: string | null; integrations?: string | null;
+  projectType?: string | null; brandFlow?: string | null;
 }
 
 /** The project intake form (BA blueprint section 3). Used to create a project and to edit its intake. */
-export function IntakeForm({ action, values = {}, submit, lockCode = false }: { action: (fd: FormData) => Promise<void>; values?: IntakeValues; submit: string; lockCode?: boolean }) {
+export function IntakeForm({ action, values = {}, submit, lockCode = false, lockType = false }: { action: (fd: FormData) => Promise<void>; values?: IntakeValues; submit: string; lockCode?: boolean; lockType?: boolean }) {
+  const type = values.projectType ?? "STANDARD";
   return (
-    <form action={action} className="col" style={{ gap: 16 }}>
+    <form action={action} className="col intake-form" style={{ gap: 16 }}>
+      {/* A disabled fieldset submits nothing, so a locked type is sent from here. */}
+      {lockType && <input type="hidden" name="projectType" value={type} />}
+      {lockType && <input type="hidden" name="brandFlow" value={values.brandFlow ?? "LIGHT"} />}
+      <fieldset className="col" style={{ border: "1px solid var(--line)", borderRadius: 8, padding: 12, gap: 8 }} disabled={lockType}>
+        <legend className="small" style={{ fontWeight: 600, padding: "0 4px" }}>Type of engagement{lockType ? " (fixed once work has started)" : ""}</legend>
+        {PROJECT_TYPES.map((t) => (
+          <label key={t} className="row small" style={{ gap: 8, alignItems: "flex-start" }}>
+            <input type="radio" name="projectType" value={t} defaultChecked={type === t} style={{ marginTop: 3 }} />
+            <span className="col" style={{ gap: 0 }}><b style={{ fontWeight: 600 }}>{PROJECT_TYPE_LABELS[t]}</b><span className="tiny muted">{PROJECT_TYPE_HINTS[t]}</span></span>
+          </label>
+        ))}
+        <div className="brand-flow col" style={{ gap: 6, marginLeft: 24, paddingTop: 4, borderTop: "1px dashed var(--line)" }}>
+          <span className="small" style={{ fontWeight: 600 }}>Brand refresh flow</span>
+          {BRAND_FLOWS.map((f) => (
+            <label key={f} className="row small" style={{ gap: 8 }}>
+              <input type="radio" name="brandFlow" value={f} defaultChecked={(values.brandFlow ?? "LIGHT") === f} />{BRAND_FLOW_LABELS[f]}
+            </label>
+          ))}
+          <span className="tiny muted">A brand refresh always counts as a change to an existing client production system. Existing functionality must keep working (BR-G01).</span>
+        </div>
+      </fieldset>
       <div className="grid2" style={{ gap: 14 }}>
         <label className="f">Project name<input name="name" className="input" required minLength={2} defaultValue={values.name} /></label>
         <label className="f">

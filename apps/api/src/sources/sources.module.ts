@@ -20,7 +20,7 @@ import type { Response } from "express";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { findInjectionAttempts, maskPersonalData, TagSourceSchema, type TagSourceInput } from "@krama/shared";
+import { findInjectionAttempts, INTAKE_DOCS, maskPersonalData, PROJECT_TYPE_LABELS, PROJECT_TYPES, TagSourceSchema, type ProjectType, type TagSourceInput } from "@krama/shared";
 import { APP_CONFIG, type AppConfig } from "../config.js";
 import { CurrentUser, RequirePermission, type AuthUser } from "../common/auth-user.js";
 import { ZodPipe } from "../common/zod.pipe.js";
@@ -149,13 +149,16 @@ export class SourcesService {
     return { item, body: await this.storage.get(item.storageKey) };
   }
 
-  /** Intake readiness: IN-G01 and IN-G04 block BRD drafting; IN-G02, IN-G03 and IN-G05 are advice. */
+  /** Intake readiness: IN-G01 and IN-G04 block the next step; IN-G02, IN-G03, IN-G05 and IN-G06 (documents for the project type) are advice. */
   async readiness(user: AuthUser, projectId: string): Promise<{ ready: boolean; rules: ReadinessRule[] }> {
     const p = await this.projects.getOrThrow(user, projectId);
     const items = await this.prisma.sourceItem.findMany({ where: { projectId } });
     const unmasked = items.filter((i) => i.personalData && !i.maskingConfirmedAt);
     const untagged = items.filter((i) => !i.docType || !i.version || !i.docDate || !i.provider);
     const hasDoc = items.length > 0;
+    const type = (PROJECT_TYPES as readonly string[]).includes(p.projectType) ? (p.projectType as ProjectType) : "STANDARD";
+    const tags = new Set(items.map((i) => i.docType));
+    const missingDocs = INTAKE_DOCS[type].filter((d) => !tags.has(d.tag as never) && !(d.tag === "MOM" && items.some((i) => i.externalRef)));
     const hasSow = items.some((i) => i.docType === "SOW");
     // Only two rules block BRD drafting: masking (never waivable) and at least one input document.
     // The rest are advice: shown on the intake page, but they do not stop drafting.
@@ -165,6 +168,7 @@ export class SourcesService {
       { id: "IN-G02", title: "Intake form and sign-off owner", level: "WARN", passed: Boolean(p.clientSignoffOwner && p.platforms.length), note: p.clientSignoffOwner ? "Add platforms" : "Name the sign-off owner" },
       { id: "IN-G03", title: "SOW uploaded", level: "WARN", passed: hasSow, note: hasSow ? "Pass" : "Recommended" },
       { id: "IN-G05", title: "Every document tagged", level: "WARN", passed: untagged.length === 0 && hasDoc, note: untagged.length ? `${untagged.length} untagged` : "Recommended" },
+      { id: "IN-G06", title: `Documents for a ${PROJECT_TYPE_LABELS[type].toLowerCase()}`, level: "WARN", passed: missingDocs.length === 0, note: missingDocs.length ? `${missingDocs.length} not uploaded` : "Pass" },
     ];
     return { ready: rules.every((r) => r.passed || r.level === "WARN"), rules };
   }

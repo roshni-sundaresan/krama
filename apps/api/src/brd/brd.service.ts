@@ -1,3 +1,4 @@
+import { assertInScope } from "../common/stage-docs.js";
 import { BadRequestException, ConflictException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { Document as Doc, Prisma, Project } from "@prisma/client";
 import { randomUUID } from "node:crypto";
@@ -71,6 +72,7 @@ export class BrdService {
 
   async startDraft(user: AuthUser, projectId: string) {
     const project = await this.projects.getOrThrow(user, projectId);
+    assertInScope(project, "brd", "The BRD");
     const readiness = await this.sources.readiness(user, projectId);
     const failing = readiness.rules.filter((r) => !r.passed && r.level !== "WARN");
     if (failing.length) {

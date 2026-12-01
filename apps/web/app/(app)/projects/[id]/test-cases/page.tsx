@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { TEST_PRIORITIES, TEST_TYPES, type TestCase, type TestCaseContent } from "@krama/shared";
+import { outOfScope } from "@/components/scope";
+import { testBasisLabel, TEST_PRIORITIES, TEST_TYPES, type TestCase, type TestCaseContent } from "@krama/shared";
 import { addTestCase, confirmAllTests, decideTestCases, generateTestCasesAction, removeTestCase, saveTestCase, submitTestCases } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
 import { ApprovalCard, editableStatus, NotYet, RuleChecks, StageTitle, type Finding } from "@/components/stage";
@@ -10,13 +11,14 @@ import { can, requireUser } from "@/lib/session";
 interface Workspace {
   project: { id: string; name: string };
   fsd: { id: string; version: number } | null;
+  basis: { kind: "FSD" | "BRIEF" | "NONE"; version?: number } | null;
   api: { id: string; version: number } | null;
   document: { id: string; version: number; status: string; reviewNote: string | null; content: TestCaseContent } | null;
   findings: Finding[];
   approvedBy: string | null;
 }
 
-const TYPE_LABEL: Record<string, string> = { FUNCTIONAL: "Functional", NEGATIVE: "Negative", VALIDATION: "Validation", API: "API", SECURITY: "Security", ACCESSIBILITY: "Accessibility", PERFORMANCE: "Performance" };
+const TYPE_LABEL: Record<string, string> = { VISUAL: "Visual", FUNCTIONAL: "Functional", NEGATIVE: "Negative", VALIDATION: "Validation", API: "API", SECURITY: "Security", ACCESSIBILITY: "Accessibility", PERFORMANCE: "Performance" };
 
 function CaseForm({ action, t, submit }: { action: (fd: FormData) => Promise<void>; t?: TestCase; submit: React.ReactNode }) {
   return (
@@ -37,11 +39,13 @@ function CaseForm({ action, t, submit }: { action: (fd: FormData) => Promise<voi
 
 export default async function TestCasesPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
+  const blocked = await outOfScope(id, "test-cases");
+  if (blocked) return blocked;
   const user = await requireUser();
   const sp = await searchParams;
   const ws = await load<Workspace>(`/projects/${id}/test-cases`);
   if (!ws) return <NotFound />;
-  const { project: p, fsd, api, document: doc } = ws;
+  const { project: p, basis, api, document: doc } = ws;
   const head = `${p.name} · Quality`;
 
   if (!doc) {
@@ -49,7 +53,21 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
       <>
         <PageHead eyebrow={head} title="Test case generator" />
         <Flash searchParams={searchParams} />
-        {fsd ? (
+        {basis?.kind === "NONE" ? (
+          <section className="card col" style={{ maxWidth: 760 }}>
+            <h2>Write the test cases</h2>
+            <p className="muted" style={{ margin: 0 }}>This is a testing-only engagement. Start an empty set and add cases from the client&apos;s requirement documents. Trace each case to the client&apos;s requirement ID (for example REQ-12). Approved cases feed the testing tracker.</p>
+            {can(user, "tests.edit") ? <form action={generateTestCasesAction.bind(null, id)}><button className="btn primary">Start test cases</button></form> : <p className="small muted" style={{ margin: 0 }}>The Lead Tester or a tester starts these.</p>}
+          </section>
+        ) : basis?.kind === "BRIEF" ? (
+          <section className="card col" style={{ maxWidth: 760 }}>
+            <h2>Ready to generate brand refresh test cases</h2>
+            <p className="muted" style={{ margin: 0 }}>From brand brief v{basis.version}, Krama writes the cases. Each critical function gets a check that it works exactly as before. Every screen gets a visual regression check, and assets are checked per channel, along with fonts and rollback. Accessibility cases are added only when the project&apos;s accessibility flag is set.</p>
+            {can(user, "tests.edit") ? <form action={generateTestCasesAction.bind(null, id)}><button className="btn primary">Generate test cases</button></form> : <p className="small muted" style={{ margin: 0 }}>The Lead Tester or a tester generates these.</p>}
+          </section>
+        ) : (p as { projectType?: string }).projectType === "BRAND_REFRESH" && !basis ? (
+          <NotYet title="Test cases are generated after the client signs off the brand brief" text="Complete the brand brief, get it approved and record the client's sign-off first." href={`/projects/${id}/brand-brief`} linkLabel="Open brand brief" />
+        ) : basis ? (
           <section className="card col" style={{ maxWidth: 760 }}>
             <h2>Ready to generate test cases</h2>
             <p className="muted" style={{ margin: 0 }}>
@@ -85,7 +103,7 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
           </form>
         )}
       </PageHead>
-      <p className="muted" style={{ margin: "-10px 0 0" }}>{c.cases.length} cases from FSD v{c.fsdVersion}{c.apiVersion ? ` and API v${c.apiVersion}` : ""}.</p>
+      <p className="muted" style={{ margin: "-10px 0 0" }}>{c.cases.length} cases from {testBasisLabel(c)}.</p>
       <Flash searchParams={searchParams} />
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
       {apiNewer && can(user, "tests.edit") && doc.status !== "IN_REVIEW" && (

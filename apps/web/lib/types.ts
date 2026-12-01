@@ -8,6 +8,8 @@ export interface Project {
   sowReference: string | null; clientSignoffOwner: string | null; regulations: string | null; integrations: string | null;
   stackKey: string | null; stackRationale: string | null; stackSelectedAt: string | null; createdAt: string;
   members: Member[]; pipeline: PipeStep[]; currentPhase: string;
+  projectType: "STANDARD" | "BRAND_REFRESH" | "UIUX_ONLY" | "DEVELOPMENT_ONLY" | "TESTING_ONLY"; brandFlow: "LIGHT" | "FULL" | null; stackOpen?: boolean;
+  documents?: { type: string; status: string; version: number }[];
 }
 export interface Source {
   id: string; kind: "UPLOAD" | "IDHI_MEETING"; title: string; mimeType: string | null; sizeBytes: number | null; externalRef: string | null;
@@ -69,5 +71,6 @@ export interface GuardrailVersionSummary {
 }
 export interface GuardrailVersionDetail extends GuardrailVersionSummary {
   rules: (Omit<PackRule, "sources"> & { sources?: string[]; retired?: boolean })[];
+  blueprints: { key?: string; title: string; sections: { heading: string; items: string[] }[] }[];
   canManage: boolean;
 }

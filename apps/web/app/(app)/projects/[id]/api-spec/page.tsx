@@ -1,4 +1,5 @@
 import { API_METHODS, type ApiField, type ApiSpecContent } from "@krama/shared";
+import { outOfScope } from "@/components/scope";
 import { addApiEndpoint, confirmAllApi, decideApiSpec, draftApiSpecAction, removeApiEndpoint, saveApiEndpoint, saveApiSettings, submitApiSpec } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
 import { ApprovalCard, editableStatus, NotYet, red, RuleChecks, StageTitle, type Finding } from "@/components/stage";
@@ -32,6 +33,8 @@ function Fields({ title, fields }: { title: string; fields: ApiField[] }) {
 
 export default async function ApiSpecPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
+  const blocked = await outOfScope(id, "api-spec");
+  if (blocked) return blocked;
   const user = await requireUser();
   const ws = await load<Workspace>(`/projects/${id}/api-spec`);
   if (!ws) return <NotFound />;

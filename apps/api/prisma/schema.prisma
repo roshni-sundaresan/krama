@@ -68,11 +68,14 @@ enum SourceKind {
 enum DocTag {
   SOW
   MOM
+  REQUIREMENTS
   PROCESS
   POLICY
   DESIGN
+  BRAND_GUIDELINES
   API_DOC
   EXISTING_SYSTEM
+  TEST_ARTEFACT
   OTHER
 }
 
@@ -115,6 +118,7 @@ enum DocumentType {
   API_SPEC
   UIUX_DESIGN
   TEST_CASES
+  BRAND_BRIEF
 }
 
 enum DocStatus {
@@ -238,6 +242,10 @@ model Project {
   clientSignoffOwner    String
   regulations           String?
   integrations          String?
+  /// STANDARD or BRAND_REFRESH (existing client application, branding only)
+  projectType           String        @default("STANDARD")
+  /// Brand refresh only: LIGHT (brand brief instead of BRD, FSD and API spec) or FULL (standard flow)
+  brandFlow             String?
   phase                 Phase         @default(INTAKE)
   status                ProjectStatus @default(ACTIVE)
   stackKey              String?
@@ -614,6 +622,8 @@ model GuardrailVersion {
   status        GuardrailVersionStatus @default(DRAFT)
   /// CatalogRule[] for this vertical
   rules         Json
+  /// Blueprint[] for this vertical (main blueprint plus any project-type blueprints); null = built-in
+  blueprints    Json?
   changeNote    String
   /// Revised guardrail document (Word or PDF) uploaded with this version
   documentKey   String?

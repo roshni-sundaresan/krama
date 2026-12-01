@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { outOfScope } from "@/components/scope";
 import { FSD_REVIEW_ROLES, type FsdContent } from "@krama/shared";
 import {
   addFsdValidation,
@@ -38,6 +39,8 @@ const TABS = [["functions", "Functions"], ["screens", "Screens"], ["validations"
 
 export default async function FsdPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
+  const blocked = await outOfScope(id, "fsd");
+  if (blocked) return blocked;
   const user = await requireUser();
   const ws = await load<Workspace>(`/projects/${id}/fsd`);
   if (!ws) return <NotFound />;

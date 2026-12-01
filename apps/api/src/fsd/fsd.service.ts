@@ -1,3 +1,4 @@
+import { assertInScope } from "../common/stage-docs.js";
 import { BadRequestException, ConflictException, ForbiddenException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { Document as Doc, Prisma } from "@prisma/client";
 import {
@@ -106,6 +107,7 @@ export class FsdService {
 
   async startDraft(user: AuthUser, projectId: string) {
     const project = await this.projects.getOrThrow(user, projectId);
+    assertInScope(project, "fsd", "The FSD");
     const brd = await this.signedOffBrd(projectId);
     if (!brd) throw new ConflictException("The FSD starts once the client has signed off the BRD");
     const prev = await this.latest(projectId);

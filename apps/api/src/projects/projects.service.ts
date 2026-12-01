@@ -21,6 +21,13 @@ type ProjectWithState = Project & {
 
 const latest = <T extends { version: number }>(xs: T[]) => xs.reduce<T | undefined>((a, b) => (!a || b.version > a.version ? b : a), undefined);
 
+/** A brand refresh is always an existing client production system; its flow defaults to LIGHT. */
+export function withTypeRules<T extends Pick<CreateProjectInput, "projectType" | "brandFlow" | "existingProduction">>(i: T): T {
+  if (i.projectType === "BRAND_REFRESH") return { ...i, existingProduction: true, brandFlow: i.brandFlow ?? "LIGHT" };
+  return { ...i, projectType: i.projectType ?? "STANDARD", brandFlow: null };
+}
+const pickType = (i: Pick<CreateProjectInput, "projectType" | "brandFlow" | "existingProduction">) => ({ projectType: i.projectType, brandFlow: i.brandFlow, existingProduction: i.existingProduction });
+
 /** Gate state per phase, computed from records (projects overview, FSD section 4). */
 export function pipelineOf(p: ProjectWithState): PipelineStep[] {
   const brd = latest(p.documents.filter((d) => d.type === "BRD"));
@@ -30,7 +37,7 @@ export function pipelineOf(p: ProjectWithState): PipelineStep[] {
   const packApproved = p.packs.some((x) => x.status === "APPROVED");
   const s = (phase: Phase, state: StepState, status: string): PipelineStep => ({ phase, label: PHASE_LABELS[phase], state, status });
   const of = (type: string) => latest(p.documents.filter((d) => d.type === type && d.status !== "SUPERSEDED"));
-  const [fsd, design, api, tests] = [of("FSD"), of("UIUX_DESIGN"), of("API_SPEC"), of("TEST_CASES")];
+  const [fsd, design, api, tests, brief] = [of("FSD"), of("UIUX_DESIGN"), of("API_SPEC"), of("TEST_CASES"), of("BRAND_BRIEF")];
   const fsdSigned = fsd?.status === "CLIENT_SIGNED_OFF";
   const docStep = (phase: Phase, d: { status: string } | undefined, open: boolean, reviewLabel: string, startLabel: string): PipelineStep => {
     if (!open) return s(phase, "locked", "Locked");
@@ -48,6 +55,31 @@ export function pipelineOf(p: ProjectWithState): PipelineStep[] {
     APPROVED: ["done", "Approved"],
     CLIENT_SIGNED_OFF: ["done", "Signed off"],
   };
+  const outOfScope = (phase: Phase): PipelineStep => s(phase, "later", "Not in scope");
+  if (p.projectType === "UIUX_ONLY")
+    return [s("INTAKE", design ? "done" : "active", design ? "Done" : "In progress"), outOfScope("BRD"), outOfScope("CLIENT_SIGNOFF"), outOfScope("FSD"), docStep("DESIGN", design, true, "UI/UX Lead approval", "Start design"), outOfScope("API_SPEC"), outOfScope("STACK"), outOfScope("DEVELOPMENT"), outOfScope("TESTING")];
+  if (p.projectType === "DEVELOPMENT_ONLY")
+    return [s("INTAKE", p.stackKey ? "done" : "active", p.stackKey ? "Done" : "In progress"), outOfScope("BRD"), outOfScope("CLIENT_SIGNOFF"), outOfScope("FSD"), outOfScope("DESIGN"), outOfScope("API_SPEC"),
+      packApproved ? s("STACK", "done", "Pack approved") : pack?.status === "SUBMITTED" ? s("STACK", "waiting", "Pack approval") : s("STACK", "active", p.stackKey ? "Stack selected" : "Select stack"),
+      s("DEVELOPMENT", packApproved ? "active" : "locked", packApproved ? "In progress" : "Locked"), outOfScope("TESTING")];
+  if (p.projectType === "TESTING_ONLY")
+    return [s("INTAKE", tests ? "done" : "active", tests ? "Done" : "In progress"), outOfScope("BRD"), outOfScope("CLIENT_SIGNOFF"), outOfScope("FSD"), outOfScope("DESIGN"), outOfScope("API_SPEC"), outOfScope("STACK"), outOfScope("DEVELOPMENT"), tests?.status === "APPROVED" ? s("TESTING", "active", "Rounds and QC") : docStep("TESTING", tests, true, "Lead Tester approval", "Write test cases")];
+  if (p.projectType === "BRAND_REFRESH" && p.brandFlow !== "FULL") {
+    const briefSigned = brief?.status === "CLIENT_SIGNED_OFF";
+    const briefStep = docStep("BRD", brief, true, "BA Lead approval", "Write brand brief");
+    const notNeeded = (phase: Phase): PipelineStep => ({ ...s(phase, "later", "Not needed"), label: PHASE_LABELS[phase] });
+    return [
+      s("INTAKE", brief ? "done" : "active", brief ? "Done" : "In progress"),
+      { ...briefStep, label: "Brand brief" },
+      briefSigned ? s("CLIENT_SIGNOFF", "done", "Signed off") : brief?.status === "APPROVED" ? s("CLIENT_SIGNOFF", "waiting", "Sign-off check") : s("CLIENT_SIGNOFF", "locked", "Locked"),
+      notNeeded("FSD"),
+      docStep("DESIGN", design, briefSigned, "UI/UX Lead approval", "Start design"),
+      notNeeded("API_SPEC"),
+      packApproved ? s("STACK", "done", "Pack approved") : pack?.status === "SUBMITTED" ? s("STACK", "waiting", "Pack approval") : briefSigned ? s("STACK", "active", p.stackKey ? "Stack selected" : "Existing stack") : s("STACK", "locked", "Locked"),
+      s("DEVELOPMENT", packApproved ? "active" : "locked", packApproved ? "In progress" : "Locked"),
+      tests?.status === "APPROVED" ? s("TESTING", "active", "Rounds and QC") : docStep("TESTING", tests, briefSigned, "Lead Tester approval", "Generate test cases"),
+    ];
+  }
   return [
     s("INTAKE", brd ? "done" : "active", brd ? "Done" : "In progress"),
     brd ? s("BRD", ...(brdStatus[brd.status] ?? ["active", brd.status])) : s("BRD", "locked", "Not started"),
@@ -68,11 +100,10 @@ export function pipelineOf(p: ProjectWithState): PipelineStep[] {
 }
 
 export function currentPhase(steps: PipelineStep[]): Phase {
-  const order = PHASES.filter((ph) => ph !== "FSD" && ph !== "DESIGN" && ph !== "API_SPEC");
   let cur: Phase = "INTAKE";
-  for (const ph of order) {
+  for (const ph of PHASES) {
     const st = steps.find((x) => x.phase === ph);
-    if (st && st.state !== "locked") cur = ph;
+    if (st && st.state !== "locked" && st.state !== "later") cur = ph;
   }
   return cur;
 }
@@ -114,7 +145,7 @@ export class ProjectsService {
       const phase = currentPhase(pipeline);
       const ba = p.members.find((m) => (m.user.roles as string[]).includes("BA"))?.user.name ?? null;
       return {
-        id: p.id, code: p.code, name: p.name, clientName: p.clientName, domain: p.domain, platforms: p.platforms,
+        id: p.id, code: p.code, name: p.name, clientName: p.clientName, domain: p.domain, platforms: p.platforms, projectType: p.projectType, brandFlow: p.brandFlow,
         status: p.status, pipeline, phase, phaseLabel: PHASE_LABELS[phase], gate: pipeline.find((x) => x.phase === phase)?.status ?? "", ba,
       };
     });
@@ -127,10 +158,12 @@ export class ProjectsService {
       include: { ...STATE_INCLUDE, members: { include: { user: { select: { id: true, name: true, email: true, roles: true } } } } },
     });
     const pipeline = pipelineOf(p);
-    return { ...p, pipeline, currentPhase: currentPhase(pipeline) };
+    const stack = pipeline.find((x) => x.phase === "STACK");
+    return { ...p, pipeline, currentPhase: currentPhase(pipeline), stackOpen: !!stack && stack.state !== "locked" && stack.state !== "later" };
   }
 
   async create(user: AuthUser, input: CreateProjectInput) {
+    input = withTypeRules(input);
     const exists = await this.prisma.project.findUnique({ where: { tenantId_code: { tenantId: user.tenantId, code: input.code } } });
     if (exists) throw new ForbiddenException(`Project code ${input.code} is already used`);
     const project = await this.prisma.project.create({
@@ -150,7 +183,11 @@ export class ProjectsService {
     const p = await this.getOrThrow(user, projectId);
     if (p.domainConfirmed && input.domain && input.domain !== p.domain)
       throw new ForbiddenException("The domain is confirmed by the Tech Architect; ask them to change it");
-    const { code: _code, ...rest } = input;
+    const typeChanging = (input.projectType !== undefined && input.projectType !== p.projectType) || (input.brandFlow !== undefined && (input.brandFlow ?? null) !== (p.projectType === "BRAND_REFRESH" ? p.brandFlow : null));
+    if (typeChanging && (await this.prisma.document.count({ where: { projectId } })) > 0)
+      throw new ForbiddenException("The project type and flow cannot change once the BRD or brand brief has started");
+    const typed = input.projectType !== undefined ? { ...input, ...pickType(withTypeRules({ projectType: input.projectType, brandFlow: input.brandFlow, existingProduction: input.existingProduction ?? p.existingProduction })) } : input;
+    const { code: _code, ...rest } = typed;
     const updated = await this.prisma.project.update({ where: { id: projectId }, data: rest });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "project.intake_updated", entityType: "project", entityId: projectId, projectId, data: { fields: Object.keys(rest) } });
     return updated;

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { API_METHODS, API_TYPES, draftApiSpec, runApiRuleChecks, standardErrors, toOpenApi, type ApiEndpoint, type ApiSpecContent } from "@krama/shared";
 import { CurrentUser, RequirePermission, type AuthUser } from "../common/auth-user.js";
 import { ZodPipe } from "../common/zod.pipe.js";
-import { nextId, StageDocs } from "../common/stage-docs.js";
+import { assertInScope, nextId, StageDocs } from "../common/stage-docs.js";
 import { footerText, renderFile, type FileFormat } from "../common/render.js";
 
 const LABEL = "API specification";
@@ -54,6 +54,7 @@ export class ApiSpecService {
 
   async start(user: AuthUser, projectId: string) {
     const project = await this.s.projects.getOrThrow(user, projectId);
+    assertInScope(project, "api-spec", "The API specification");
     const fsd = await this.s.signedOffFsd(projectId);
     if (!fsd) throw new BadRequestException("The API specification starts once the client has signed off the FSD");
     const content = draftApiSpec(this.s.fsdContent(fsd), fsd.version, project.name);

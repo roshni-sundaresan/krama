@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { TOPIC_LABELS, VERTICAL_LABELS, type Vertical } from "@krama/shared";
-import { discardGuardrailDraft, publishGuardrails, saveGuardrailDraft, uploadGuardrailDocument } from "@/app/actions";
+import { discardGuardrailDraft, publishGuardrails, saveGuardrailBlueprints, saveGuardrailDraft, uploadGuardrailDocument } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
 import { Chip, Flash, LEVEL_LABEL, NotFound, PageHead, levelTone, type SP } from "@/components/ui";
 import { load } from "@/lib/api";
@@ -178,6 +178,42 @@ export default async function GuardrailVersionPage({ params, searchParams }: { p
           </table>
         </section>
       )}
+      <section className="card col" id="blueprints">
+        <div className="between">
+          <h2>{label} blueprints ({v.blueprints.length})</h2>
+          {!editable && v.status === "DRAFT" && <span className="tiny muted">Only the {label} lead or a Super Admin can edit these.</span>}
+        </div>
+        <p className="small muted" style={{ margin: 0 }}>Ways of working for the {label.toLowerCase()} team. They are published with this version and go into new project packs. Project-type blueprints (for example Brand refresh) go only to projects of that type.</p>
+        {editable ? (
+          <form action={saveGuardrailBlueprints.bind(null, v.id)} className="col" style={{ gap: 14 }}>
+            <input type="hidden" name="bn" value={v.blueprints.length + 1} />
+            {[...v.blueprints, { key: "", title: "", sections: [] }].map((b, i) => (
+              <fieldset key={i} className="col" style={{ border: "1px solid var(--line)", borderRadius: 8, padding: 12, gap: 8 }}>
+                <legend className="small" style={{ fontWeight: 600, padding: "0 4px" }}>{b.title ? (b.key ? `${b.title} (only for ${b.key.replace(/-/g, " ")} projects)` : b.title) : "Add another blueprint (optional)"}</legend>
+                <input type="hidden" name={`b${i}_key`} value={b.key ?? ""} />
+                <label className="f">Title<input name={`b${i}_title`} className="input" defaultValue={b.title} placeholder={`${label} blueprint`} maxLength={120} /></label>
+                <label className="f">Content: a line starting with ## is a section heading; each line under it is an item
+                  <textarea name={`b${i}_text`} className="input" rows={Math.min(18, Math.max(5, b.sections.reduce((n, s) => n + s.items.length + 1, 0) + 1))} defaultValue={b.sections.map((s) => `## ${s.heading}\n${s.items.map((x) => `- ${x}`).join("\n")}`).join("\n\n")} placeholder={"## Stages\n- Flows, wireframes, visual design\n\n## Definition of done\n- Every state designed"} />
+                </label>
+              </fieldset>
+            ))}
+            <span className="tiny muted">Clear a blueprint&apos;s title to remove it from this version.</span>
+            <button className="btn primary sm" style={{ alignSelf: "flex-start" }}>Save blueprints</button>
+          </form>
+        ) : (
+          v.blueprints.map((b) => (
+            <details key={b.key ?? b.title}>
+              <summary className="small" style={{ cursor: "pointer", fontWeight: 600 }}>{b.title}{b.key ? <span className="tiny muted"> · only for {b.key.replace(/-/g, " ")} projects</span> : null}</summary>
+              {b.sections.map((s) => (
+                <div key={s.heading} style={{ marginTop: 8 }}>
+                  <h3>{s.heading}</h3>
+                  <ul className="small" style={{ margin: "6px 0 0", paddingLeft: 18 }}>{s.items.map((x) => <li key={x}>{x}</li>)}</ul>
+                </div>
+              ))}
+            </details>
+          ))
+        )}
+      </section>
     </>
   );
 }

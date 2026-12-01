@@ -2,7 +2,7 @@ import { ConflictException, ForbiddenException, HttpStatus, Inject, Injectable, 
 import type { GuardrailVersion, Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { CATALOG, canManageVertical, NEW_RULE_PREFIX, VERTICAL_LABELS, VERTICALS, type CatalogRule, type Vertical } from "@krama/shared";
+import { BLUEPRINTS, CATALOG, canManageVertical, NEW_RULE_PREFIX, VERTICAL_LABELS, VERTICALS, type Blueprint, type CatalogRule, type Vertical } from "@krama/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import { StorageService } from "../storage/storage.service.js";
@@ -29,9 +29,15 @@ export const RuleInputSchema = z.object({
 });
 export type RuleInput = z.infer<typeof RuleInputSchema>;
 
+export const BlueprintInputSchema = z.object({
+  key: z.string().trim().max(40).optional(),
+  title: z.string().trim().min(3).max(120),
+  sections: z.array(z.object({ heading: z.string().trim().min(1).max(120), items: z.array(z.string().trim().min(1).max(500)).max(60) })).min(1).max(40),
+});
 export const UpdateDraftSchema = z.object({
   changeNote: z.string().trim().max(2000).optional(),
   rules: z.array(RuleInputSchema).max(500).optional(),
+  blueprints: z.array(BlueprintInputSchema).max(10).optional(),
 });
 export type UpdateDraftInput = z.infer<typeof UpdateDraftSchema>;
 
@@ -78,10 +84,29 @@ export class GuardrailsService {
     for (const v of VERTICALS) {
       const p = published.find((x) => x.vertical === v);
       versions[v] = p?.version ?? 1;
-      const vr = p ? (p.rules as unknown as StoredRule[]).filter((r) => !r.retired) : CATALOG.filter((r) => r.vertical === v);
+      // Built-in rules added to Krama after a version was published are included too; a rule removed in Krama
+      // stays in the stored version marked retired, so it is not brought back.
+      const stored = p ? (p.rules as unknown as StoredRule[]) : [];
+      const added = p ? CATALOG.filter((r) => r.vertical === v && !stored.some((x) => x.id === r.id)) : CATALOG.filter((r) => r.vertical === v);
+      const vr = [...stored.filter((r) => !r.retired), ...added];
       rules.push(...vr.map(({ retired: _retired, ...r }: StoredRule) => r));
     }
     return { rules, versions };
+  }
+
+  /** Live blueprints per vertical: the published version's edited blueprints, plus built-in ones added later. */
+  async masterBlueprints(tenantId: string): Promise<Blueprint[]> {
+    const published = await this.prisma.guardrailVersion.findMany({ where: { tenantId, status: "PUBLISHED" } });
+    return VERTICALS.flatMap((v) => this.blueprintsFor(v, published.find((x) => x.vertical === v)?.blueprints as Blueprint[] | null | undefined));
+  }
+
+  private blueprintsFor(v: Vertical, stored: Blueprint[] | null | undefined): Blueprint[] {
+    const builtIn = BLUEPRINTS.filter((b) => b.vertical === v);
+    if (!stored?.length) return builtIn;
+    const keyOf = (b: Blueprint) => b.key ?? "";
+    // Keep each built-in blueprint's applicability (when) even after a lead edits its text.
+    const edited = stored.map((b) => ({ ...b, vertical: v, when: builtIn.find((x) => keyOf(x) === keyOf(b))?.when }));
+    return [...edited, ...builtIn.filter((b) => !stored.some((x) => keyOf(x) === keyOf(b)))];
   }
 
   async overview(user: AuthUser) {
@@ -102,7 +127,8 @@ export class GuardrailsService {
   async get(user: AuthUser, id: string) {
     const v = await this.find(user, id);
     const names = await this.userNames([v.createdById, v.publishedById].filter((x): x is string => Boolean(x)));
-    return { ...this.summary(v, names), rules: v.rules as unknown as StoredRule[], canManage: canManageVertical(user.roles, v.vertical as Vertical) };
+    const blueprints = v.blueprints ? this.blueprintsFor(v.vertical as Vertical, v.blueprints as unknown as Blueprint[]) : (await this.masterBlueprints(user.tenantId)).filter((b) => b.vertical === v.vertical);
+    return { ...this.summary(v, names), rules: v.rules as unknown as StoredRule[], blueprints, canManage: canManageVertical(user.roles, v.vertical as Vertical) };
   }
 
   /** Start a new version from the live rules. Only one open draft per vertical. */
@@ -114,7 +140,10 @@ export class GuardrailsService {
     const last = await this.prisma.guardrailVersion.findFirst({ where: { tenantId: user.tenantId, vertical }, orderBy: { version: "desc" } });
     const version = Math.max(last?.version ?? 1, 1) + 1;
     const draft = await this.prisma.guardrailVersion.create({
-      data: { tenantId: user.tenantId, vertical, version, rules: rules.filter((r) => r.vertical === vertical) as unknown as Prisma.InputJsonValue, changeNote: "", createdById: user.id },
+      data: {
+        tenantId: user.tenantId, vertical, version, rules: rules.filter((r) => r.vertical === vertical) as unknown as Prisma.InputJsonValue, changeNote: "", createdById: user.id,
+        blueprints: (await this.masterBlueprints(user.tenantId)).filter((b) => b.vertical === vertical).map(({ when: _w, ...b }) => b) as unknown as Prisma.InputJsonValue,
+      },
     });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "guardrails.draft_created", entityType: "guardrail_version", entityId: draft.id, data: { vertical, version } });
     return this.get(user, draft.id);
@@ -127,8 +156,9 @@ export class GuardrailsService {
     const data: Prisma.GuardrailVersionUpdateInput = {};
     if (input.changeNote !== undefined) data.changeNote = input.changeNote;
     if (input.rules) data.rules = this.mergeRules(vertical, v.rules as unknown as StoredRule[], input.rules) as unknown as Prisma.InputJsonValue;
+    if (input.blueprints) data.blueprints = input.blueprints.map((b) => ({ vertical, ...(b.key ? { key: b.key } : {}), title: b.title, sections: b.sections })) as unknown as Prisma.InputJsonValue;
     await this.prisma.guardrailVersion.update({ where: { id }, data });
-    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "guardrails.draft_updated", entityType: "guardrail_version", entityId: id, data: { vertical, rules: input.rules?.length ?? null } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "guardrails.draft_updated", entityType: "guardrail_version", entityId: id, data: { vertical, rules: input.rules?.length ?? null, blueprints: input.blueprints?.length ?? null } });
     return this.get(user, id);
   }
 

@@ -1,7 +1,7 @@
+import { assertInScope } from "../common/stage-docs.js";
 import { ConflictException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { GuardrailPack, Prisma, Project } from "@prisma/client";
 import {
-  BLUEPRINTS,
 
   composeRules,
   DOMAIN_LABELS,
@@ -42,8 +42,17 @@ export interface PackContent {
 }
 
 
-export function projectFlags(p: Pick<Project, "government" | "existingProduction" | "accessibilityRequired">): ProjectFlag[] {
+export async function stackOpen(prisma: PrismaService, projectId: string): Promise<boolean> {
+  const p = await prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: { projectType: true, brandFlow: true } });
+  // Development only: opens once the client's requirement documents are in the intake pack (IN-G04).
+  if (p.projectType === "DEVELOPMENT_ONLY") return (await prisma.sourceItem.count({ where: { projectId } })) > 0;
+  const type = p.projectType === "BRAND_REFRESH" && p.brandFlow !== "FULL" ? "BRAND_BRIEF" : "BRD";
+  return (await prisma.document.count({ where: { projectId, type, status: { in: ["APPROVED", "CLIENT_SIGNED_OFF"] } } })) > 0;
+}
+
+export function projectFlags(p: Pick<Project, "government" | "existingProduction" | "accessibilityRequired"> & { projectType?: string | null }): ProjectFlag[] {
   const f: ProjectFlag[] = [];
+  if (p.projectType === "BRAND_REFRESH") f.push("brandRefresh");
   if (p.government) f.push("government");
   if (p.existingProduction) f.push("existingProduction");
   if (p.accessibilityRequired) f.push("accessibility");
@@ -84,8 +93,9 @@ export class PacksService {
     return STACKS;
   }
 
+  /** Stack selection opens once the requirements are approved: BRD, or the brand brief (light flow); at once for development-only work. */
   private async brdApproved(projectId: string): Promise<boolean> {
-    return (await this.prisma.document.count({ where: { projectId, type: "BRD", status: { in: ["APPROVED", "CLIENT_SIGNED_OFF"] } } })) > 0;
+    return stackOpen(this.prisma, projectId);
   }
 
   /** Preview of what a pack would contain for a stack and domain, before it is generated. */
@@ -100,10 +110,11 @@ export class PacksService {
     if (!stack) throw new NotFoundException(`Unknown stack ${stackKey}`);
     const ctx: PackContext = { domain: p.domain, entityType: p.entityType, platforms: p.platforms, stackTopics: stack.topics, flags: projectFlags(p) };
     const { rules: master } = await this.guardrails.masterRules(tenantId);
+    const allBlueprints = await this.guardrails.masterBlueprints(tenantId);
     const rules = composeRules(ctx, undefined, master);
     return {
       rules,
-      blueprints: BLUEPRINTS,
+      blueprints: allBlueprints.filter((b) => !b.when?.flags || b.when.flags.some((x) => ctx.flags.includes(x))),
       regulations: regulationsFor(rules),
       checklist: stack.checklist,
       stack: { key: stack.key, name: stack.name, layers: stack.layers },
@@ -113,7 +124,8 @@ export class PacksService {
   /** Only Tech Architects can select or change the stack (BRD-RBAC-04); the domain is confirmed at the same time (BRD-DOM-02). */
   async selectStack(user: AuthUser, projectId: string, input: SelectStackInput) {
     const p = await this.projects.getOrThrow(user, projectId);
-    if (!(await this.brdApproved(projectId))) throw new ConflictException("Tech stack selection starts once the BRD is approved");
+    assertInScope(p, "stack", "Tech stack selection");
+    if (!(await this.brdApproved(projectId))) throw new ConflictException("Tech stack selection starts once the requirements are approved (BRD or brand brief), or for development-only work once the client's documents are in the intake pack");
     const stack = findStack(input.stackKey);
     if (!stack) throw new NotFoundException("Unknown stack");
     const changing = Boolean(p.stackKey && p.stackKey !== input.stackKey);
@@ -280,6 +292,7 @@ export class PacksService {
 
   async library(user: AuthUser, filter: { domain?: Domain; entityType?: EntityType; vertical?: Vertical }) {
     const { rules: master, versions } = await this.guardrails.masterRules(user.tenantId);
+    const BLUEPRINTS = await this.guardrails.masterBlueprints(user.tenantId);
     const rules = master.filter((r) => {
       if (filter.vertical && r.vertical !== filter.vertical) return false;
       if (filter.domain && r.when?.domains && !r.when.domains.includes(filter.domain)) return false;
@@ -292,25 +305,26 @@ export class PacksService {
       topics: [...new Set(rules.filter((r) => r.vertical === v).map((r) => r.topic))].map((t) => ({ topic: t, label: TOPIC_LABELS[t] ?? t, count: rules.filter((r) => r.vertical === v && r.topic === t).length })),
       ruleCount: rules.filter((r) => r.vertical === v).length,
       version: versions[v],
-      blueprint: BLUEPRINTS.find((b) => b.vertical === v) ?? null,
+      blueprint: BLUEPRINTS.find((b) => b.vertical === v && !b.key) ?? null,
+      extraBlueprints: BLUEPRINTS.filter((b) => b.vertical === v && b.key).map((b) => ({ key: b.key!, title: b.title, sections: b.sections })),
     }));
     const version = filter.vertical ? `Master v${versions[filter.vertical]}` : "Master (latest published per vertical)";
-    return { version, byVertical, rules, regulations: regulationsFor(rules) };
+    return { version, byVertical, rules, regulations: regulationsFor(rules), blueprints: BLUEPRINTS };
   }
 
-  async libraryDownload(user: AuthUser, opts: { kind: "guardrails" | "blueprints"; vertical: Vertical; domain?: Domain; topic?: string; format: FileFormat }) {
+  async libraryDownload(user: AuthUser, opts: { kind: "guardrails" | "blueprints"; vertical: Vertical; domain?: Domain; topic?: string; blueprint?: string; format: FileFormat }) {
     const lib = await this.library(user, { vertical: opts.vertical, domain: opts.domain });
     const footer = footerText({ project: "Master library", version: lib.version, user: user.email });
     const meta: [string, string][] = [["Vertical", VERTICAL_LABELS[opts.vertical]], ["Domain filter", opts.domain ? DOMAIN_LABELS[opts.domain] : "All domains"], ["Version", lib.version]];
     const doc: RenderDoc =
       opts.kind === "blueprints"
         ? (() => {
-            const b = BLUEPRINTS.find((x) => x.vertical === opts.vertical)!;
+            const b = lib.blueprints.find((x) => x.vertical === opts.vertical && (opts.blueprint ? x.key === opts.blueprint : !x.key))!;
             return { title: b.title, meta, sections: b.sections.map((s) => ({ heading: s.heading, blocks: [{ kind: "bullets" as const, items: s.items }] })), footer };
           })()
         : guardrailDoc(`${VERTICAL_LABELS[opts.vertical]} guardrails${opts.topic ? ` — ${TOPIC_LABELS[opts.topic] ?? opts.topic}` : ""}`, meta, lib.rules.filter((r) => !opts.topic || r.topic === opts.topic), lib.regulations, footer);
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "library.downloaded", entityType: "library", entityId: opts.vertical, data: opts });
-    const name = `Krama_${opts.vertical.toLowerCase()}_${opts.kind}${opts.topic ? `_${opts.topic}` : ""}${opts.domain ? `_${opts.domain.toLowerCase()}` : ""}`;
+    const name = `Krama_${opts.vertical.toLowerCase()}_${opts.kind}${opts.blueprint ? `_${opts.blueprint}` : ""}${opts.topic ? `_${opts.topic}` : ""}${opts.domain ? `_${opts.domain.toLowerCase()}` : ""}`;
     return renderFile(doc, name, opts.format);
   }
 }

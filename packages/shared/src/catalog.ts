@@ -16,7 +16,7 @@ export const VERTICAL_LABELS: Record<Vertical, string> = {
 };
 
 export type CatalogLevel = "NON_WAIVABLE" | "BLOCK" | "WARN";
-export type ProjectFlag = "government" | "existingProduction" | "accessibility";
+export type ProjectFlag = "government" | "existingProduction" | "accessibility" | "brandRefresh";
 
 export interface Regulation {
   id: string;
@@ -72,6 +72,7 @@ export const TOPIC_LABELS: Record<string, string> = {
   bfsi: "BFSI regulation",
   "mutual-funds": "Mutual Funds regulation",
   "existing-production": "Existing and client production systems",
+  "brand-refresh": "Brand refresh",
   flutter: "Flutter",
   node: "Node.js and NestJS",
   react: "React and Next.js",
@@ -155,6 +156,18 @@ export const CATALOG: CatalogRule[] = [
   { id: "PROD-G03", vertical: "TESTING", topic: "existing-production", level: "BLOCK", title: "Regression tests for changed areas", text: "Every changed area has regression tests that run before merge.", when: { flags: ["existingProduction"] }, check: { type: "require-tests-dir", params: { dirs: ["test", "tests", "__tests__", "src/test", "integration_test", "spec"] } } },
   { id: "PROD-G04", vertical: "TECHNOLOGY", topic: "existing-production", level: "WARN", title: "New rules for new code", text: "New guardrails apply to new and changed code; existing code is listed as a gap, not rewritten.", when: { flags: ["existingProduction"] } },
 
+  // ---------------- Brand refresh (existing client application, branding only) ----------------
+  { id: "BR-G01", vertical: "TECHNOLOGY", topic: "brand-refresh", level: "NON_WAIVABLE", title: "No existing critical functionality removed", text: "A brand refresh must not remove, hide or change any existing function the client relies on. Every critical function listed in the brand brief keeps working exactly as before and is regression-tested.", when: { flags: ["brandRefresh"] } },
+  { id: "BR-G02", vertical: "TECHNOLOGY", topic: "brand-refresh", level: "BLOCK", title: "Branding only", text: "The release changes colours, typography, logo, icons and imagery only. No change to business logic, APIs, data, validations, analytics events or content meaning without a separate approved change request.", when: { flags: ["brandRefresh"] } },
+  { id: "BR-G03", vertical: "DESIGN", topic: "brand-refresh", level: "BLOCK", title: "Brand as design tokens", text: "The new brand is delivered as design tokens (colour, type, radius, elevation, spacing). Components use tokens; no hard-coded brand values.", when: { flags: ["brandRefresh"] } },
+  { id: "BR-G04", vertical: "DESIGN", topic: "brand-refresh", level: "BLOCK", title: "Same layout and content", text: "Each in-scope screen keeps its layout, fields, order, labels and states; only brand elements change. Any layout change is raised as a separate change.", when: { flags: ["brandRefresh"] } },
+  { id: "BR-G05", vertical: "DESIGN", topic: "brand-refresh", level: "WARN", title: "Logo and asset usage", text: "Logo clear space, minimum size and light/dark variants follow the new guidelines on every channel, including email, PDF and notifications.", when: { flags: ["brandRefresh"] } },
+  { id: "BR-G06", vertical: "TECHNOLOGY", topic: "brand-refresh", level: "BLOCK", title: "Store and system assets", text: "App icon, splash screen, favicon, store listing images and push notification icons are updated in every required size.", when: { flags: ["brandRefresh"], platforms: ["Mobile iOS", "Mobile Android"] } },
+  { id: "BR-G07", vertical: "TECHNOLOGY", topic: "brand-refresh", level: "BLOCK", title: "Font licensing and loading", text: "Fonts are licensed for web and app embedding, served from an approved source, with a fallback stack and no layout shift.", when: { flags: ["brandRefresh"] } },
+  { id: "BR-G08", vertical: "INFRASTRUCTURE", topic: "brand-refresh", level: "WARN", title: "Switchable and reversible", text: "The new brand ships behind a theme or remote flag where possible, with a tested rollback; asset file names are versioned and CDN caches cleared on release.", when: { flags: ["brandRefresh"] } },
+  { id: "BR-G10", vertical: "TESTING", topic: "brand-refresh", level: "BLOCK", title: "Visual regression", text: "Every in-scope screen is compared with the approved design and the current production baseline on the agreed devices and browsers.", when: { flags: ["brandRefresh"] } },
+  { id: "BR-G11", vertical: "TESTING", topic: "brand-refresh", level: "BLOCK", title: "Functional regression", text: "The existing regression suite for every changed area passes unchanged before release; each critical function has its own test (BR-G01).", when: { flags: ["brandRefresh"] } },
+
   // ---------------- Stack specific ----------------
   { id: "FLT-G01", vertical: "TECHNOLOGY", topic: "flutter", level: "BLOCK", title: "Secure storage for tokens", text: "Tokens and secrets use flutter_secure_storage, never SharedPreferences.", when: { stackTopics: ["flutter"] }, check: { type: "prohibited-pattern", params: { patterns: ["SharedPreferences[\\s\\S]{0,80}(token|password|secret)"], message: "Sensitive value in SharedPreferences" }, appliesTo: ["**/*.dart"] } },
   { id: "FLT-G02", vertical: "TECHNOLOGY", topic: "flutter", level: "WARN", title: "No print in app code", text: "Use a logger with levels; print() leaks data to device logs.", when: { stackTopics: ["flutter"] }, check: { type: "prohibited-pattern", params: { patterns: ["(^|\\s)print\\("], message: "print() call" }, appliesTo: ["lib/**/*.dart"] } },
@@ -207,6 +220,9 @@ export interface BlueprintSection {
 }
 export interface Blueprint {
   vertical: Vertical;
+  /** Set for a blueprint that applies only to some projects (for example brand refresh); the main blueprint per vertical has none. */
+  key?: string;
+  when?: { flags?: ProjectFlag[] };
   title: string;
   sections: BlueprintSection[];
 }
@@ -251,6 +267,21 @@ export const BLUEPRINTS: Blueprint[] = [
     ],
   },
   {
+    vertical: "DESIGN",
+    key: "brand-refresh",
+    when: { flags: ["brandRefresh"] },
+    title: "Brand refresh blueprint",
+    sections: [
+      { heading: "When to use", items: ["An existing client application gets new colours, typography, logo, icons or imagery", "Nothing about how the application works changes; any functional change goes through a separate change request"] },
+      { heading: "Flow", items: ["Light flow: intake, brand brief, client sign-off, UI/UX design, test cases, testing rounds, QC sign-off", "Full flow: the standard BRD, FSD, design and API phases, with the brand refresh guardrails added"] },
+      { heading: "Brand brief", items: ["Current and new brand guidelines; logo, app icon and splash assets", "Colours as hex values with their use; fonts with licence confirmation", "Channels in scope: web, app, store listing, email, PDF, SMS and push", "Screens in scope, grouped by area", "Existing critical functions the client relies on, each with how it will be verified", "Confirmation that no existing functionality is removed or changed; rollout and rollback plan"] },
+      { heading: "Audit before design", items: ["Inventory every place the old brand appears: screens, emails, PDFs, notifications, store assets, favicons, error pages", "Find hard-coded colours, fonts and images and plan their move to tokens"] },
+      { heading: "Design and build", items: ["Map old tokens to new tokens; change the theme layer, not the components", "Keep layout, fields, labels and states as they are", "Ship behind a theme or remote flag where possible; version asset names and clear CDN caches"] },
+      { heading: "Testing", items: ["Capture production baseline screenshots first", "Visual regression on every in-scope screen and state, on the agreed devices and browsers", "A test for every critical function proving it works exactly as before", "Regression suite for every changed area; rollback test", "Accessibility testing only when the project's accessibility flag is set (kept separate)"] },
+      { heading: "Definition of done", items: ["No old brand asset remains on any channel in scope", "All critical functions pass unchanged", "UI/UX Lead approval, client sign-off on the brief and design, QC sign-off on the build"] },
+    ],
+  },
+  {
     vertical: "TESTING",
     title: "Testing blueprint",
     sections: [
@@ -284,13 +315,13 @@ export function composeRules(ctx: PackContext, vertical?: Vertical, from: Catalo
   return from.filter((r) => (!vertical || r.vertical === vertical) && ruleApplies(r, ctx));
 }
 
-/** Who may edit and publish each vertical's master guardrails. The Tech Architect governs every vertical. */
+/** Who may edit and publish each vertical's master guardrails and blueprints: only that vertical's lead (and any Super Admin). */
 export const VERTICAL_OWNERS: Record<Vertical, readonly Role[]> = {
   TECHNOLOGY: ["TechArchitect"],
-  INFRASTRUCTURE: ["TechArchitect", "InfraLead"],
-  BA: ["TechArchitect", "BALead"],
-  DESIGN: ["TechArchitect", "UIUXLead"],
-  TESTING: ["TechArchitect", "LeadTester"],
+  INFRASTRUCTURE: ["InfraLead"],
+  BA: ["BALead"],
+  DESIGN: ["UIUXLead"],
+  TESTING: ["LeadTester"],
 };
 export function canManageVertical(roles: readonly Role[], vertical: Vertical): boolean {
   return roles.includes("SuperAdmin") || roles.some((r) => VERTICAL_OWNERS[vertical].includes(r));

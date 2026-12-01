@@ -1,4 +1,5 @@
 import { DOMAINS, DOMAIN_LABELS, ENTITY_LABELS, ENTITY_TYPES, VERTICAL_LABELS, type Vertical } from "@krama/shared";
+import { outOfScope } from "@/components/scope";
 import { addMember, packDecision, regeneratePack, selectStack } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
 import { Chip, Empty, Flash, NotFound, PageHead, one, type SP, type Tone } from "@/components/ui";
@@ -17,6 +18,8 @@ function counts(rules: PackRule[]) {
 
 export default async function StackPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
+  const blocked = await outOfScope(id, "stack");
+  if (blocked) return blocked;
   const user = await requireUser();
   const p = await load<Project>(`/projects/${id}`);
   if (!p) return <NotFound />;
@@ -27,7 +30,7 @@ export default async function StackPage({ params, searchParams }: { params: Prom
     api<{ document: { status: string } | null }>(`/projects/${id}/brd`),
     can(user, "project.assign") ? api<Person[]>("/people") : Promise.resolve([] as Person[]),
   ]);
-  const brdApproved = brd.document && ["APPROVED", "CLIENT_SIGNED_OFF"].includes(brd.document.status);
+  const brdApproved = (p as { stackOpen?: boolean }).stackOpen ?? (brd.document && ["APPROVED", "CLIENT_SIGNED_OFF"].includes(brd.document.status));
   const sp = await searchParams;
   const pick = one(sp.stack) ?? p.stackKey ?? stacks.find((s) => s.platforms.some((x) => p.platforms.includes(x)))?.key ?? stacks[0]!.key;
   const domain = one(sp.domain) ?? p.domain;

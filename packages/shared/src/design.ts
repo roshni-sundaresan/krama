@@ -19,13 +19,17 @@ export interface DesignScreen {
 }
 
 export interface DesignContent {
-  fsdVersion: number;
+  fsdVersion: number; // version of what it was built from (FSD or brand brief); 0 when designers add the screens
+  basis?: "FSD" | "BRIEF" | "NONE";
   designSystem?: string; // link to the design system / token library
   screens: DesignScreen[];
 }
 
 const pad = (n: number) => String(n).padStart(3, "0");
 const noStates = (): Record<DesignState, boolean> => ({ empty: false, loading: false, error: false, success: false });
+
+/** Where a design was built from, for display. */
+export const designBasisLabel = (c: Pick<DesignContent, "basis" | "fsdVersion">) => (c.basis === "NONE" ? "screens added by the design team" : c.basis === "BRIEF" ? `brand brief v${c.fsdVersion}` : `FSD v${c.fsdVersion}`);
 
 /** One design entry per FSD screen, carrying over any design link the BA already recorded. */
 export function draftDesign(fsd: FsdContent, fsdVersion: number): DesignContent {
@@ -46,7 +50,7 @@ export function draftDesign(fsd: FsdContent, fsdVersion: number): DesignContent 
 }
 
 export const DESIGN_RULES: { id: string; level: "BLOCK" | "WARN"; title: string }[] = [
-  { id: "DES-G03", level: "BLOCK", title: "Every FSD screen links to its design, and back" },
+  { id: "DES-G03", level: "BLOCK", title: "Every screen links to its design, and back" },
   { id: "DES-G02", level: "BLOCK", title: "Each screen shows empty, loading, error and success states" },
   { id: "DES-G01", level: "BLOCK", title: "Colours, type and spacing come from the design tokens" },
   { id: "DES-G04", level: "WARN", title: "Accessibility notes on each screen" },
@@ -62,7 +66,7 @@ export function runDesignRuleChecks(c: DesignContent, fsdScreenIds: string[], op
     if (refs.length) out.push({ ruleId, level: level ?? r.level, title: r.title, detail, refs });
   };
   const linked = new Set(c.screens.filter((s) => s.link?.trim()).map((s) => s.scrId));
-  add("DES-G03", "FSD screens with no design link", fsdScreenIds.filter((id) => !linked.has(id)));
+  add("DES-G03", "Screens with no design link", c.screens.length === 0 ? ["add the screens to design"] : [...new Set([...fsdScreenIds.filter((id) => !linked.has(id)), ...c.screens.filter((s) => !s.link?.trim()).map((s) => s.scrId)])]);
   add("DES-G02", "Designs missing a state", c.screens.filter((s) => DESIGN_STATES.some((st) => !s.states[st])).map((s) => s.id));
   add("DES-G01", "Designs not confirmed as tokens-only", c.screens.filter((s) => !s.tokensOnly).map((s) => s.id));
   add("DES-G04", "Designs with no accessibility notes", c.screens.filter((s) => !s.a11yNotes.trim()).map((s) => s.id), opts.accessibilityRequired ? "BLOCK" : "WARN");

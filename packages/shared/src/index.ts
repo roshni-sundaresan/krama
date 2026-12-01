@@ -11,3 +11,4 @@ export * from "./design.js";
 export * from "./apispec.js";
 export * from "./testcases.js";
 export * from "./testing.js";
+export * from "./brand.js";

@@ -1,5 +1,6 @@
-import { DESIGN_STATES, type DesignContent } from "@krama/shared";
-import { decideDesign, saveDesignScreen, saveDesignSettings, signoffDesign, startDesign, submitDesign } from "@/app/actions";
+import { DESIGN_STATES, designBasisLabel, type DesignContent } from "@krama/shared";
+import { outOfScope } from "@/components/scope";
+import { addDesignScreen, decideDesign, saveDesignScreen, saveDesignSettings, signoffDesign, startDesign, submitDesign } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
 import { ApprovalCard, editableStatus, NotYet, red, RuleChecks, SignoffForm, StageTitle, type Finding } from "@/components/stage";
 import { Chip, Flash, NotFound, PageHead, type SP } from "@/components/ui";
@@ -9,6 +10,7 @@ import { can, requireUser } from "@/lib/session";
 interface Workspace {
   project: { id: string; name: string; clientSignoffOwner: string; accessibilityRequired: boolean };
   fsd: { id: string; version: number } | null;
+  basis: { kind: "FSD" | "BRIEF" | "NONE"; version: number | null; screens: number } | null;
   document: { id: string; version: number; status: string; reviewNote: string | null; content: DesignContent } | null;
   findings: Finding[];
   signoff: { signedByName: string; signedOn: string } | null;
@@ -17,10 +19,12 @@ interface Workspace {
 
 export default async function DesignPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
+  const blocked = await outOfScope(id, "design");
+  if (blocked) return blocked;
   const user = await requireUser();
   const ws = await load<Workspace>(`/projects/${id}/design`);
   if (!ws) return <NotFound />;
-  const { project: p, fsd, document: doc } = ws;
+  const { project: p, basis, document: doc } = ws;
   const head = `${p.name} · Specification`;
 
   if (!doc) {
@@ -28,12 +32,19 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
       <>
         <PageHead eyebrow={head} title="UI/UX design" />
         <Flash searchParams={searchParams} />
-        {fsd ? (
+        {basis ? (
           <section className="card col" style={{ maxWidth: 760 }}>
             <h2>Ready to start the design hand-off</h2>
-            <p className="muted" style={{ margin: 0 }}>Krama creates one design entry for each screen in FSD v{fsd.version}. For each one the designer links the Figma frame, confirms every state and the tokens, and adds accessibility notes. The UI/UX Lead then approves it.</p>
-            {can(user, "design.edit") ? <form action={startDesign.bind(null, id)}><button className="btn primary">Start from FSD v{fsd.version}</button></form> : <p className="small muted" style={{ margin: 0 }}>The UI/UX Lead or a designer starts this.</p>}
+            <p className="muted" style={{ margin: 0 }}>
+              {basis.kind === "NONE"
+                ? "This is a UI/UX-only engagement: start the design, then add the screens from the client's brief."
+                : `Krama creates one design entry for each screen in the ${basis.kind === "BRIEF" ? "brand brief" : "FSD"} v${basis.version} (${basis.screens} screens).`}{" "}
+              For each screen the designer links the Figma frame, confirms every state and the tokens, and adds accessibility notes. The UI/UX Lead then approves it.
+            </p>
+            {can(user, "design.edit") ? <form action={startDesign.bind(null, id)}><button className="btn primary">{basis.kind === "NONE" ? "Start design" : `Start from ${basis.kind === "BRIEF" ? "brand brief" : "FSD"} v${basis.version}`}</button></form> : <p className="small muted" style={{ margin: 0 }}>The UI/UX Lead or a designer starts this.</p>}
           </section>
+        ) : (p as { projectType?: string }).projectType === "BRAND_REFRESH" ? (
+          <NotYet title="Design starts after the client signs off the brand brief" text="Complete the brand brief, get it approved by the BA Lead and record the client's sign-off first." href={`/projects/${id}/brand-brief`} linkLabel="Open brand brief" />
         ) : (
           <NotYet title="Design starts after the client signs off the FSD" text="Get the FSD reviewed, approved by the BA Lead and signed off by the client first." href={`/projects/${id}/fsd`} linkLabel="Open FSD" />
         )}
@@ -56,7 +67,7 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
           </form>
         )}
       </PageHead>
-      <p className="muted" style={{ margin: "-10px 0 0" }}>Built from FSD v{c.fsdVersion}. {ready} of {c.screens.length} screens ready for hand-off.</p>
+      <p className="muted" style={{ margin: "-10px 0 0" }}>Built from {designBasisLabel(c)}. {ready} of {c.screens.length} screens ready for hand-off.</p>
       <Flash searchParams={searchParams} />
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
 
@@ -113,6 +124,16 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
               )}
             </article>
           ))}
+          {editable && (
+            <details className="card" open={c.screens.length === 0}>
+              <summary className="small" style={{ cursor: "pointer", color: "var(--blue)" }}>Add a screen</summary>
+              <form action={addDesignScreen.bind(null, id, doc.id)} className="row" style={{ gap: 8, alignItems: "flex-end", marginTop: 8, flexWrap: "wrap" }}>
+                <label className="f" style={{ flex: "2 1 240px" }}>Screen name<input name="title" className="input" required minLength={2} placeholder="Loan application — step 2" /></label>
+                <label className="f" style={{ flex: "1 1 140px" }}>Client reference (optional)<input name="ref" className="input" placeholder="REQ-12" /></label>
+                <button className="btn primary">Add screen</button>
+              </form>
+            </details>
+          )}
         </section>
 
         <aside className="col" style={{ gap: 16 }}>

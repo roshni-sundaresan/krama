@@ -14,17 +14,20 @@ export const SOURCE_KINDS = ["UPLOAD", "IDHI_MEETING"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
 /** Intake document types (IN-G05). */
-export const DOC_TAGS = ["SOW", "MOM", "PROCESS", "POLICY", "DESIGN", "API_DOC", "EXISTING_SYSTEM", "OTHER"] as const;
+export const DOC_TAGS = ["SOW", "MOM", "REQUIREMENTS", "PROCESS", "POLICY", "DESIGN", "BRAND_GUIDELINES", "API_DOC", "EXISTING_SYSTEM", "TEST_ARTEFACT", "OTHER"] as const;
 export const DocTagSchema = z.enum(DOC_TAGS);
 export type DocTag = z.infer<typeof DocTagSchema>;
 export const DOC_TAG_LABELS: Record<DocTag, string> = {
   SOW: "SOW",
   MOM: "MOM",
+  REQUIREMENTS: "Client requirements (BRD, FSD, user stories)",
   PROCESS: "Process document",
   POLICY: "Policy",
-  DESIGN: "Design",
+  DESIGN: "Design (Figma, wireframes, screenshots)",
+  BRAND_GUIDELINES: "Brand guidelines and assets",
   API_DOC: "API document",
   EXISTING_SYSTEM: "Existing system document",
+  TEST_ARTEFACT: "Test plan or existing test cases",
   OTHER: "Other",
 };
 
@@ -137,6 +140,10 @@ export const CreateProjectSchema = z.object({
   clientSignoffOwner: z.string().min(3).max(200),
   regulations: z.string().max(500).optional(),
   integrations: z.string().max(500).optional(),
+  /** STANDARD, or BRAND_REFRESH of an existing client application (always existing production). */
+  projectType: z.enum(["STANDARD", "BRAND_REFRESH", "UIUX_ONLY", "DEVELOPMENT_ONLY", "TESTING_ONLY"]).default("STANDARD"),
+  /** Brand refresh only: LIGHT (brand brief instead of BRD/FSD/API) or FULL (standard flow). */
+  brandFlow: z.enum(["LIGHT", "FULL"]).nullable().optional(),
 });
 export type CreateProjectInput = z.infer<typeof CreateProjectSchema>;
 
