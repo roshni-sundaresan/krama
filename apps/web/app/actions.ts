@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
 import { CreateProjectSchema, type AcceptanceCriterion } from "@krama/shared";
 import { AuthError } from "next-auth";
 import { signIn, signOut } from "@/auth";
@@ -652,4 +653,13 @@ export async function deleteProject(projectId: string, fd: FormData) {
   }
   revalidatePath("/projects");
   redirect(error ? `/projects/${projectId}/team?error=${encodeURIComponent(error)}` : "/projects?ok=Project+deleted");
+}
+
+// ---------- profile ----------
+export async function setTheme(fd: FormData) {
+  const t = str(fd, "theme");
+  const theme = t === "dark" || t === "system" ? t : "light";
+  (await cookies()).set("krama-theme", theme, { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", httpOnly: false });
+  revalidatePath("/", "layout");
+  redirect(`/profile?ok=${encodeURIComponent(theme === "system" ? "Theme now follows your device" : `${theme === "dark" ? "Dark" : "Light"} mode on`)}`);
 }

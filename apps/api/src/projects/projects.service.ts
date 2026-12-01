@@ -313,6 +313,22 @@ export class ProjectsService {
     };
   }
 
+  /** Profile: the user's account, roles and the projects they are assigned to. */
+  async profile(user: AuthUser) {
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { id: true, name: true, email: true, roles: true, active: true, lastSignInAt: true, createdAt: true } });
+    const memberships = await this.prisma.projectMember.findMany({ where: { userId: user.id, project: { deletedAt: null } }, select: { projectId: true, createdAt: true } });
+    const since = new Map(memberships.map((m) => [m.projectId, m.createdAt]));
+    const rows = await this.prisma.project.findMany({ where: { tenantId: user.tenantId, deletedAt: null, OR: [{ id: { in: [...since.keys()] } }, { createdById: user.id }] }, orderBy: { updatedAt: "desc" }, include: STATE_INCLUDE });
+    const projects = rows.map((p) => {
+      const pipeline = pipelineOf(p);
+      const phase = currentPhase(pipeline);
+      const inScope = pipeline.filter((s) => s.state !== "later");
+      return { id: p.id, code: p.code, name: p.name, clientName: p.clientName, status: p.status, projectType: p.projectType, phaseLabel: PHASE_LABELS[phase], done: inScope.filter((s) => s.state === "done").length, total: inScope.length, assignedAt: since.get(p.id) ?? p.createdAt, creator: p.createdById === user.id };
+    });
+    const total = can(user.roles, "project.viewAll") ? await this.prisma.project.count({ where: { tenantId: user.tenantId, deletedAt: null } }) : projects.length;
+    return { user: u, projects, visibleProjects: total };
+  }
+
   /** "Waiting on you" items and summary counts for the projects overview. */
   async inbox(user: AuthUser, projectId?: string) {
     // Closed, cancelled and deleted projects have nothing waiting on anyone.

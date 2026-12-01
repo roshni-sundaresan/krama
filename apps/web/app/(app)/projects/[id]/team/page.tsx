@@ -77,7 +77,7 @@ export default async function TeamPage({ params, searchParams }: { params: Promi
               </form>
             )}
             <details style={{ borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-              <summary className="small" style={{ cursor: "pointer", color: "#a12a26" }}>Delete project</summary>
+              <summary className="small" style={{ cursor: "pointer", color: "var(--danger)" }}>Delete project</summary>
               <form action={deleteProject.bind(null, id)} className="col" style={{ gap: 8, marginTop: 8 }}>
                 <p className="small muted" style={{ margin: 0 }}>The project disappears for everyone. Its documents and audit trail are kept for compliance and cannot be removed.</p>
                 <label className="f">Reason<textarea name="reason" className="input" rows={2} required minLength={10} placeholder="For example: created by mistake; duplicate of LOP" /></label>

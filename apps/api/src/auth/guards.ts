@@ -2,7 +2,7 @@ import { HttpStatus, Inject, Injectable, UnauthorizedException, type CanActivate
 import { Reflector } from "@nestjs/core";
 import { JwtService } from "@nestjs/jwt";
 import { timingSafeEqual } from "node:crypto";
-import { can, RoleSchema, type KramaJwtClaims, type Permission, type Role } from "@krama/shared";
+import { can, isMockEmail, RoleSchema, type KramaJwtClaims, type Permission, type Role } from "@krama/shared";
 import { APP_CONFIG, type AppConfig } from "../config.js";
 import { IS_PUBLIC, PERMISSION_KEY, type AuthedRequest } from "../common/auth-user.js";
 import { fail } from "../common/errors.js";
@@ -20,6 +20,7 @@ export class JwtAuthGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly jwt: JwtService,
     private readonly prisma: PrismaService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
@@ -36,6 +37,8 @@ export class JwtAuthGuard implements CanActivate {
     }
     const user = await this.prisma.user.findFirst({ where: { id: claims.sub, tenantId: claims.tenantId } });
     if (!user || !user.active) throw new UnauthorizedException("User is disabled");
+    // Mock test accounts stop working the moment developer sign-in is switched off, even with a live token.
+    if (isMockEmail(user.email) && !this.config.AUTH_DEV_LOGIN) throw new UnauthorizedException("Mock accounts are disabled");
     req.user = {
       id: user.id,
       tenantId: user.tenantId,

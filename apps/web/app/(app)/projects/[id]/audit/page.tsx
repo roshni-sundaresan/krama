@@ -35,7 +35,7 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
 
   const gate = (n: number, title: string, body: React.ReactNode, state: Tone, label: string) => (
     <li className="stmt" style={{ flexDirection: "row", gap: 12, alignItems: "flex-start" }}>
-      <span style={{ width: 26, height: 26, flex: "0 0 26px", borderRadius: 999, background: "var(--blue)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 700 }}>{n}</span>
+      <span style={{ width: 26, height: 26, flex: "0 0 26px", borderRadius: 999, background: "var(--blue)", color: "var(--on-primary)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 700 }}>{n}</span>
       <div className="col" style={{ gap: 6, flex: 1 }}>
         <div className="between"><b>{title}</b><Chip tone={state}>{label}</Chip></div>
         {body}
@@ -134,7 +134,7 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
                   <span className="small">Signed by {signoff.signedByName} ({signoff.signedByEmail}) on {signoff.signedOn}{signoff.evidenceName ? ` · evidence ${signoff.evidenceName}` : ""}. FSD phase unlocked.</span>
                   {can(user, "signoff.record") && (
                     <details>
-                      <summary className="tiny" style={{ cursor: "pointer", color: "#a12a26" }}>Withdraw sign-off</summary>
+                      <summary className="tiny" style={{ cursor: "pointer", color: "var(--danger)" }}>Withdraw sign-off</summary>
                       <form action={withdrawSignoff.bind(null, id, doc.id)} className="col" style={{ gap: 6, marginTop: 6 }}>
                         <input name="note" className="input" required minLength={5} placeholder="Why the client withdrew" aria-label="Reason" />
                         <button className="btn sm danger" style={{ alignSelf: "flex-start" }}>Withdraw</button>

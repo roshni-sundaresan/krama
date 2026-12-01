@@ -42,7 +42,7 @@ export default async function DevelopmentPage({ params, searchParams }: { params
         <Chip tone="grey">Stack set by Tech Architect · read only</Chip>
       </PageHead>
       <Flash searchParams={searchParams} />
-      <div className="notice warn small" style={{ background: "#eaf1fb", color: "#0b4fa8" }}>You work on your own machine. Krama gives you the rules; it does not run on your machine.</div>
+      <div className="notice warn small" style={{ background: "var(--info-bg)", color: "var(--info-fg)" }}>You work on your own machine. Krama gives you the rules; it does not run on your machine.</div>
 
       {!pack ? (
         <div className="card"><Empty>Development opens once the Tech Architect approves the guardrails pack.</Empty></div>
@@ -82,7 +82,7 @@ export default async function DevelopmentPage({ params, searchParams }: { params
                     <button className="btn primary">{confirmed ? "Confirm again" : "I have these installed"}</button>
                   </div>
                 )}
-                {confirmed && <span className="small" style={{ color: "#0b6b67" }}>You confirmed on {fmtDate(v.myConfirmation!.confirmedAt)} for pack v{pack.version}.</span>}
+                {confirmed && <span className="small" style={{ color: "var(--ok-fg)" }}>You confirmed on {fmtDate(v.myConfirmation!.confirmedAt)} for pack v{pack.version}.</span>}
               </form>
             </section>
 

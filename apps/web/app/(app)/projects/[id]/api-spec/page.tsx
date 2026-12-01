@@ -96,7 +96,7 @@ export default async function ApiSpecPage({ params, searchParams }: { params: Pr
           )}
 
           {c.endpoints.map((e) => (
-            <article key={e.id} id={e.id} className="card col" style={{ gap: 8, borderColor: e.aiDrafted && !e.confirmed ? "#f5c46b" : undefined }}>
+            <article key={e.id} id={e.id} className="card col" style={{ gap: 8, borderColor: e.aiDrafted && !e.confirmed ? "var(--ai-border)" : undefined }}>
               <div className="between" style={{ gap: 8 }}>
                 <h3 style={{ minWidth: 0, wordBreak: "break-word" }}>{e.id} · <Chip tone={METHOD_TONE[e.method] ?? "grey"}>{e.method}</Chip> <code>{e.path}</code></h3>
                 <span className="row" style={{ gap: 6, flexShrink: 0 }}>

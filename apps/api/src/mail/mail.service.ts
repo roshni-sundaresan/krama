@@ -36,7 +36,8 @@ export class MailService {
   }
 
   async send(m: MailMessage): Promise<{ ok: boolean; driver: string; error?: string }> {
-    const to = [...new Set(m.to.map((x) => x.trim().toLowerCase()).filter(Boolean))];
+    // Mock and sample accounts (.test, .local) are not real mailboxes.
+    const to = [...new Set(m.to.map((x) => x.trim().toLowerCase()).filter((x) => x && !/\.(test|local)$/.test(x)))];
     if (!to.length) return { ok: true, driver: this.driver };
     try {
       if (this.driver === "graph") await this.viaGraph({ ...m, to });

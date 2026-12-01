@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getToken } from "next-auth/jwt";
 import { auth } from "@/auth";
+import { MOCK_USERS, ROLE_LABELS } from "@krama/shared";
 import { devSignIn, entraSignIn } from "@/app/actions";
 import { KramaIcon } from "@/components/brand";
 
@@ -73,6 +74,19 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
               <span className="tiny muted">Only emails the Super Admin has added in Access administration can sign in.</span>
               <button className="btn">Continue</button>
             </form>
+          )}
+          {dev && (
+            <details className="col" style={{ borderTop: "1px solid var(--line)", paddingTop: 12 }}>
+              <summary className="small" style={{ cursor: "pointer", fontWeight: 600 }}>Test accounts: one per role (development and testing only)</summary>
+              <form action={devSignIn} className="col" style={{ gap: 6, marginTop: 10 }}>
+                {MOCK_USERS.map((m) => (
+                  <button key={m.email} name="email" value={m.email} className="btn sm" style={{ justifyContent: "space-between" }}>
+                    <span>{ROLE_LABELS[m.role]}</span><span className="tiny muted">{m.email}</span>
+                  </button>
+                ))}
+              </form>
+              <span className="tiny muted" style={{ display: "block", marginTop: 8 }}>These accounts work only while developer sign-in is on (AUTH_DEV_LOGIN=true). A Super Admin adds them to projects from each project&apos;s team page. Switch developer sign-in off before go-live.</span>
+            </details>
           )}
         </div>
       </section>

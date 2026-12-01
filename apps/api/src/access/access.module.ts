@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpStatus, Inject, Injectable, Module, NotFoundException, Param, Patch, Post } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { z } from "zod";
-import { isAllowedEmail, ROLE_LABELS, RoleSchema, type Role } from "@krama/shared";
+import { isAllowedEmail, MOCK_EMAIL_DOMAIN, ROLE_LABELS, RoleSchema, type Role } from "@krama/shared";
 import { APP_CONFIG, type AppConfig } from "../config.js";
 import { CurrentUser, RequirePermission, type AuthUser } from "../common/auth-user.js";
 import { ZodPipe } from "../common/zod.pipe.js";
@@ -64,7 +64,7 @@ export class AccessService {
   }
 
   private emailAllowed(email: string): boolean {
-    return isAllowedEmail(email, this.config.AUTH_DEV_LOGIN ? this.config.DEV_EXTRA_EMAIL_DOMAINS : []);
+    return isAllowedEmail(email, this.config.AUTH_DEV_LOGIN ? [...this.config.DEV_EXTRA_EMAIL_DOMAINS, MOCK_EMAIL_DOMAIN] : []);
   }
 
   list(tenantId: string) {

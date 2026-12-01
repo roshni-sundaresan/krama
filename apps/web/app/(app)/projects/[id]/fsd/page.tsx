@@ -119,7 +119,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
                 <form action={confirmAllFsd.bind(null, id, doc.id)} style={{ alignSelf: "flex-end" }}><button className="btn sm">Confirm all functions</button></form>
               )}
               {c.functions.map((f) => (
-                <article key={f.id} id={f.id} className="card col" style={{ gap: 8, borderColor: f.aiDrafted && !f.confirmed ? "#f5c46b" : undefined }}>
+                <article key={f.id} id={f.id} className="card col" style={{ gap: 8, borderColor: f.aiDrafted && !f.confirmed ? "var(--ai-border)" : undefined }}>
                   <div className="between">
                     <h3>{f.id} · {f.title}</h3>
                     <span className="row" style={{ gap: 6 }}>
@@ -127,7 +127,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
                       {f.aiDrafted && !f.confirmed ? <Chip tone="warn">AI-drafted</Chip> : <Chip tone="ok">Confirmed</Chip>}
                     </span>
                   </div>
-                  <p className="small" style={{ margin: 0 }}><b>Trigger:</b> {f.trigger || "—"} · <b>Roles:</b> {f.roles.join(", ") || <span style={{ color: "#a12a26" }}>none (FSD-G08)</span>}</p>
+                  <p className="small" style={{ margin: 0 }}><b>Trigger:</b> {f.trigger || "—"} · <b>Roles:</b> {f.roles.join(", ") || <span style={{ color: "var(--danger)" }}>none (FSD-G08)</span>}</p>
                   <ol className="small" style={{ margin: 0, paddingLeft: 18 }}>{f.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
                   <p className="small" style={{ margin: 0 }}><b>Outcome:</b> {f.outcome || "—"}</p>
                   {f.exceptions.length > 0 && <ul className="small muted" style={{ margin: 0, paddingLeft: 18 }}>{f.exceptions.map((e, i) => <li key={i}>Exception: {e}</li>)}</ul>}
@@ -162,12 +162,12 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
                 <h3>{s.id} · {s.title}</h3>
                 <span className="row" style={{ gap: 6 }}>{s.functionIds.map((x) => <Chip key={x} tone="info">{x}</Chip>)}</span>
               </div>
-              <p className="small" style={{ margin: 0 }}><b>Design:</b> {s.designLink ? <a href={s.designLink} target="_blank" rel="noreferrer">{s.designLink}</a> : <span style={{ color: "#a12a26" }}>not linked (FSD-G05)</span>} · <b>States:</b> {s.states.join(", ")}</p>
+              <p className="small" style={{ margin: 0 }}><b>Design:</b> {s.designLink ? <a href={s.designLink} target="_blank" rel="noreferrer">{s.designLink}</a> : <span style={{ color: "var(--danger)" }}>not linked (FSD-G05)</span>} · <b>States:</b> {s.states.join(", ")}</p>
               {s.fields.length ? (
                 <table className="t"><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Validation</th></tr></thead>
-                  <tbody>{s.fields.map((f) => <tr key={f.name}><td className="small">{f.name}</td><td className="small">{f.type}</td><td className="small">{f.mandatory ? "Yes" : "No"}</td><td className="small">{f.validationId ?? <span style={{ color: "#a12a26" }}>missing</span>}</td></tr>)}</tbody>
+                  <tbody>{s.fields.map((f) => <tr key={f.name}><td className="small">{f.name}</td><td className="small">{f.type}</td><td className="small">{f.mandatory ? "Yes" : "No"}</td><td className="small">{f.validationId ?? <span style={{ color: "var(--danger)" }}>missing</span>}</td></tr>)}</tbody>
                 </table>
-              ) : <p className="small" style={{ margin: 0, color: "#a12a26" }}>No fields yet (FSD-G03)</p>}
+              ) : <p className="small" style={{ margin: 0, color: "var(--danger)" }}>No fields yet (FSD-G03)</p>}
               {editable && (
                 <details>
                   <summary className="small" style={{ cursor: "pointer", color: "var(--blue)" }}>Edit screen</summary>
@@ -235,7 +235,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
                 <thead><tr><th>BRD requirement</th><th>Functions</th><th>Screens</th></tr></thead>
                 <tbody>
                   {ws.traceability.map((t) => (
-                    <tr key={t.brdId}><td className="small"><b>{t.brdId}</b></td><td className="small">{t.functions.join(", ") || <span style={{ color: "#a12a26" }}>not covered (FSD-G01)</span>}</td><td className="small">{t.screens.join(", ") || "—"}</td></tr>
+                    <tr key={t.brdId}><td className="small"><b>{t.brdId}</b></td><td className="small">{t.functions.join(", ") || <span style={{ color: "var(--danger)" }}>not covered (FSD-G01)</span>}</td><td className="small">{t.screens.join(", ") || "—"}</td></tr>
                   ))}
                 </tbody>
               </table>
@@ -246,7 +246,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
         <aside className="col" style={{ gap: 16 }}>
           <section className="card col">
             <h2>Rule checks</h2>
-            {ws.findings.length === 0 && <p className="small" style={{ margin: 0, color: "#1e7b3c" }}>All FSD rules pass.</p>}
+            {ws.findings.length === 0 && <p className="small" style={{ margin: 0, color: "var(--success)" }}>All FSD rules pass.</p>}
             {ws.findings.map((f) => (
               <div key={f.ruleId} className="col" style={{ gap: 2 }}>
                 <span className="small"><Chip tone={f.level === "BLOCK" ? "block" : "warn"}>{f.ruleId}</Chip> {f.title}</span>

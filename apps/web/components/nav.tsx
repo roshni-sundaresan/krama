@@ -11,7 +11,7 @@ const PROJECT_KEYS = new Set<string>(PROJECT_PAGES);
 
 interface Item { key: string; label: string; role?: string; href?: string; later?: boolean }
 
-export function Nav({ user, projects }: { user: { name: string; roleLabel: string; canAll?: boolean }; projects: { id: string; code: string; name: string; clientName: string; projectType?: string; brandFlow?: string | null }[] }) {
+export function Nav({ user, projects }: { user: { name: string; roleLabel: string; canAll?: boolean; mock?: boolean }; projects: { id: string; code: string; name: string; clientName: string; projectType?: string; brandFlow?: string | null }[] }) {
   const path = usePathname();
   // Close open dropdowns (menus, multi-selects) on an outside click or Escape.
   useEffect(() => {
@@ -84,7 +84,7 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
           <span style={{ fontSize: 11, color: "var(--side-muted)" }}>Idealake AI Engineering Framework</span>
         </span>
       </Link>
-      <div style={{ background: "var(--teal-soft)", border: "1px solid #cfe6e2", borderRadius: 8, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 2 }}>
+      <div style={{ background: "var(--teal-soft)", border: "1px solid var(--line)", borderRadius: 8, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 2 }}>
         <span style={{ fontSize: 11, color: "var(--side-muted)" }}>Project</span>
         <span style={{ fontSize: 14, fontWeight: 600 }}>{project ? project.name : "No project open"}</span>
         <span style={{ fontSize: 11, color: "var(--side-muted)" }}>{project ? `${project.code} · ${project.clientName}` : "Open a project to see its phases"}</span>
@@ -109,11 +109,14 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
         </div>
       ))}
       <div style={{ marginTop: "auto", borderTop: "1px solid var(--line)", padding: "14px 10px 0", display: "flex", flexDirection: "column", gap: 4 }}>
-        <span style={{ fontSize: 11, color: "var(--side-muted)" }}>Signed in</span>
-        <span style={{ fontSize: 14, fontWeight: 600 }}>{user.name} · {user.roleLabel}</span>
-        <form action={signOutAction}>
-          <button className="btn sm" style={{ marginTop: 6 }}>Sign out</button>
-        </form>
+        <span style={{ fontSize: 11, color: "var(--side-muted)" }}>Signed in{user.mock && <span className="chip warn" style={{ marginLeft: 6, padding: "1px 8px", fontSize: 10 }}>Test account</span>}</span>
+        <Link href="/profile" style={{ fontSize: 14, fontWeight: 600, color: path === "/profile" ? "var(--blue-d)" : "var(--ink)" }} title="My profile">{user.name}</Link>
+        <span style={{ fontSize: 12, color: "var(--side-muted)" }}>{user.roleLabel}</span>
+        <div className="row" style={{ gap: 6, marginTop: 6 }}>
+          <Link href="/profile" className="btn sm">My profile</Link>
+          <form action={signOutAction}><button className="btn sm">Sign out</button></form>
+        </div>
+        <Link href="/privacy" style={{ fontSize: 11, color: "var(--side-muted)", marginTop: 4 }}>Privacy policy</Link>
       </div>
     </nav>
   );

@@ -179,7 +179,7 @@ export default async function TestingPage({ params, searchParams }: { params: Pr
             <h2>QC sign-off</h2>
             {ws.readiness.map((c) => (
               <div key={c.id} className="row small" style={{ gap: 8, alignItems: "flex-start" }}>
-                <span aria-hidden style={{ color: c.ok ? "#1e7b3c" : "#a12a26", fontWeight: 700, width: 14 }}>{c.ok ? "✓" : "✗"}</span>
+                <span aria-hidden style={{ color: c.ok ? "var(--success)" : "var(--danger)", fontWeight: 700, width: 14 }}>{c.ok ? "✓" : "✗"}</span>
                 <span className="col" style={{ gap: 0 }}>{c.label}<span className="tiny muted">{c.detail}</span></span>
               </div>
             ))}
@@ -188,7 +188,7 @@ export default async function TestingPage({ params, searchParams }: { params: Pr
                 <span className="small"><b>Signed off</b> by {active.signedBy} on {day(active.createdAt)} · build {active.build}</span>
                 {active.note && <span className="tiny muted">{active.note}</span>}
                 {can(user, "qc.signoff") && (
-                  <details><summary className="small" style={{ cursor: "pointer", color: "#a12a26" }}>Revoke sign-off</summary>
+                  <details><summary className="small" style={{ cursor: "pointer", color: "var(--danger)" }}>Revoke sign-off</summary>
                     <form action={revokeQc.bind(null, id, active.id)} className="col" style={{ gap: 6, marginTop: 6 }}>
                       <textarea name="note" className="input" rows={2} required minLength={3} placeholder="Why (for example, a defect found in UAT)" aria-label="Reason for revoking" />
                       <button className="btn sm danger" style={{ alignSelf: "flex-start" }}>Revoke</button>

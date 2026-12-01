@@ -29,7 +29,7 @@ export function RuleChecks({ findings, passText }: { findings: Finding[]; passTe
   return (
     <section className="card col">
       <h2>Rule checks</h2>
-      {findings.length === 0 && <p className="small" style={{ margin: 0, color: "#1e7b3c" }}>{passText}</p>}
+      {findings.length === 0 && <p className="small" style={{ margin: 0, color: "var(--success)" }}>{passText}</p>}
       {findings.map((f) => (
         <div key={f.ruleId} className="col" style={{ gap: 2 }}>
           <span className="small"><Chip tone={f.level === "BLOCK" ? "block" : "warn"}>{f.ruleId}</Chip> {f.title}</span>
@@ -93,4 +93,4 @@ export function NotYet({ title, text, href, linkLabel }: { title: string; text: 
   );
 }
 
-export const red = (t: ReactNode) => <span style={{ color: "#a12a26" }}>{t}</span>;
+export const red = (t: ReactNode) => <span style={{ color: "var(--danger)" }}>{t}</span>;

@@ -66,7 +66,7 @@ export default async function StackPage({ params, searchParams }: { params: Prom
           <form method="get" className="col" style={{ gap: 12 }}>
             <div className="grid3">
               {stacks.map((s) => (
-                <label key={s.key} className="stmt" style={{ cursor: "pointer", borderColor: s.key === pick ? "var(--blue)" : undefined, background: s.key === pick ? "#eaf1fb" : undefined }}>
+                <label key={s.key} className="stmt" style={{ cursor: "pointer", borderColor: s.key === pick ? "var(--blue)" : undefined, background: s.key === pick ? "var(--info-bg)" : undefined }}>
                   <span className="row" style={{ gap: 8 }}>
                     <input type="radio" name="stack" value={s.key} defaultChecked={s.key === pick} />
                     <b>{s.name}</b>

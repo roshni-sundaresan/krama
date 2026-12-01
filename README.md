@@ -89,6 +89,32 @@ everyone else by email.
 The seed also switches off the sample users created by earlier versions (`@idealake.local`).
 
 
+### Test accounts (development and testing only)
+
+While `AUTH_DEV_LOGIN=true` (API) and `NEXT_PUBLIC_DEV_LOGIN=true` (web), the seed creates one mock account per role
+and the sign-in page lists them under **Test accounts**. They need no SSO:
+
+| Role | Email |
+|---|---|
+| Super Admin | superadmin@krama.test |
+| Tech Architect | techarchitect@krama.test |
+| BA Lead | balead@krama.test |
+| BA | ba@krama.test |
+| UI/UX Lead | uiuxlead@krama.test |
+| Designer | designer@krama.test |
+| Developer | developer@krama.test |
+| Lead Tester | leadtester@krama.test |
+| Tester | tester@krama.test |
+| Infrastructure Lead | infralead@krama.test |
+
+`.test` is a reserved domain, so these can never be real mailboxes, and no email is sent to them. Sign in as the
+mock Super Admin, create a project and add the other mock accounts on the project's **Project team** page to test
+visibility and each role's workflow.
+
+**Before go-live:** set `AUTH_DEV_LOGIN=false` and `NEXT_PUBLIC_DEV_LOGIN=false`, rebuild, and run the seed. The
+mock accounts are switched off (kept in the audit trail) and any mock session stops working at once; sign-in is
+then Microsoft SSO only.
+
 ### Email when admin rights change
 
 When someone is given or loses **Super Admin** or **Tech Architect** rights (including adding, disabling or re-enabling an

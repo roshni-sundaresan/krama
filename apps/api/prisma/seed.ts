@@ -1,4 +1,4 @@
-import { ROLES, type Role } from "@krama/shared";
+import { MOCK_EMAIL_DOMAIN, MOCK_USERS, ROLES, type Role } from "@krama/shared";
 /**
  * Seed: the tenant, its first Super Admin and the capability registry. No sample people or projects.
  * The Super Admin then adds everyone else by email in Access administration.
@@ -48,6 +48,14 @@ async function main(): Promise<void> {
     });
     console.log(`Super Admin: ${email} (${merged.join(", ")})`);
   }
+  // Mock accounts, one per role: on while developer sign-in is on, switched off otherwise (kept for the audit trail).
+  const devLogin = /^(true|1)$/i.test(process.env.AUTH_DEV_LOGIN ?? "");
+  for (const m of MOCK_USERS) {
+    if (devLogin) await prisma.user.upsert({ where: { tenantId_email: { tenantId: t, email: m.email } }, create: { tenantId: t, email: m.email, name: m.name, roles: [m.role] }, update: { active: true, name: m.name, roles: [m.role] } });
+    else await prisma.user.updateMany({ where: { tenantId: t, email: m.email }, data: { active: false } });
+  }
+  console.log(devLogin ? `Mock accounts on (${MOCK_USERS.length}, one per role, @${MOCK_EMAIL_DOMAIN}).` : "Mock accounts off (AUTH_DEV_LOGIN is not true).");
+
   if (!emails.length && admins === 0) {
     throw new Error("Set KRAMA_SUPER_ADMIN_EMAIL in .env (one or more emails, comma-separated) to create the first Super Admin, then run the seed again.");
   }

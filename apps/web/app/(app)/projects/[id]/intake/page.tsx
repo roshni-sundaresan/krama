@@ -101,7 +101,7 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
               const has = uploadedTags.has(d.tag) || (d.tag === "MOM" && sources.some((s) => s.kind === "IDHI_MEETING"));
               return (
                 <div key={d.tag} className="row small" style={{ gap: 8, alignItems: "flex-start", flexWrap: "nowrap" }}>
-                  <span aria-hidden style={{ color: has ? "#1e7b3c" : "var(--muted)", fontWeight: 700, width: 14 }}>{has ? "✓" : "○"}</span>
+                  <span aria-hidden style={{ color: has ? "var(--success)" : "var(--muted)", fontWeight: 700, width: 14 }}>{has ? "✓" : "○"}</span>
                   <span className="col" style={{ gap: 0, minWidth: 0 }}>{d.label}<span className="tiny muted">{d.why} · tag as “{DOC_TAG_LABELS[d.tag as DocTag]}”</span></span>
                 </div>
               );
@@ -149,7 +149,7 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
                       <td>
                         <span style={{ fontWeight: 600 }}>{s.title}</span>
                         <div className="tiny muted">{s.kind === "IDHI_MEETING" ? "iDhi meeting" : "Upload"} · added {fmtDay(s.createdAt)}</div>
-                        {s.injectionFlags.length > 0 && <div className="tiny" style={{ color: "#a12a26" }}>Instruction-like text found; Krama treats it as data only.</div>}
+                        {s.injectionFlags.length > 0 && <div className="tiny" style={{ color: "var(--danger)" }}>Instruction-like text found; Krama treats it as data only.</div>}
                       </td>
                       <td>{s.docType ? DOC_TAG_LABELS[s.docType as DocTag] : <Chip tone="warn">Not tagged</Chip>}</td>
                       <td className="small">{s.version ? `v${s.version}` : "—"}{s.docDate ? ` · ${s.docDate}` : ""}</td>
@@ -175,7 +175,7 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
                     </tr>
                     {open && (
                       <tr>
-                        <td colSpan={7} style={{ background: "#f8fafd" }}>
+                        <td colSpan={7} style={{ background: "var(--surface-2)" }}>
                           {open === "tag" && edit ? (
                             <form action={tagSource.bind(null, id, s.id)} className="row" style={{ gap: 8, alignItems: "flex-end" }}>
                               <label className="f" style={{ minWidth: 200 }}>Document type

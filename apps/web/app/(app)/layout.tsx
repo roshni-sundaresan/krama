@@ -1,4 +1,4 @@
-import { ROLE_LABELS } from "@krama/shared";
+import { isMockEmail, ROLE_LABELS } from "@krama/shared";
 import { Nav } from "@/components/nav";
 import { api } from "@/lib/api";
 import { can, requireUser } from "@/lib/session";
@@ -9,7 +9,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const roleLabel = user.roles.length ? user.roles.map((r) => ROLE_LABELS[r]).join(", ") : "No role yet";
   return (
     <div className="shell">
-      <Nav user={{ name: user.name, roleLabel, canAll: can(user, "project.viewAll") }} projects={projects.map(({ id, code, name, clientName, projectType, brandFlow }) => ({ id, code, name, clientName, projectType, brandFlow }))} />
+      <Nav user={{ name: user.name, roleLabel, canAll: can(user, "project.viewAll"), mock: isMockEmail(user.email) }} projects={projects.map(({ id, code, name, clientName, projectType, brandFlow }) => ({ id, code, name, clientName, projectType, brandFlow }))} />
       <main className="main" id="main">
         {user.roles.length === 0 ? (
           <div className="card col">

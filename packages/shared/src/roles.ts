@@ -29,6 +29,20 @@ export const ROLE_LABELS: Record<Role, string> = {
   InfraLead: "Infrastructure Lead",
 };
 
+/** What each role can do, in plain words (shown on the profile page). */
+export const ROLE_CAN: Record<Role, string[]> = {
+  SuperAdmin: ["Everything in Krama, in every project", "See the consolidated dashboard of all projects", "Add people, give and remove roles", "Add people to projects; close, reopen or delete projects", "Edit and publish every vertical's guardrails and blueprints"],
+  TechArchitect: ["Select the tech stack and confirm the domain", "Generate and approve guardrail packs", "Approve the API specification", "Review FSDs as Lead Architect", "Decide guardrail exceptions", "Edit and publish the Technology guardrails and blueprints", "Add people to projects you are on"],
+  BALead: ["Approve BRDs (Deep Audit) and brand briefs", "Approve FSDs after the three reviews", "Decide guardrail exceptions", "Edit and publish the BA guardrails and blueprints"],
+  BA: ["Create projects and fill the intake", "Draft BRDs, FSDs and brand briefs", "Record the client's sign-offs", "Request guardrail exceptions"],
+  UIUXLead: ["Approve UI/UX designs", "Review FSDs as UI/UX Lead", "Edit and publish the Design guardrails and blueprints"],
+  Designer: ["Work on UI/UX designs: links, states, tokens, accessibility notes"],
+  Developer: ["Confirm the software checklist", "Run the guardrail check on your code", "Draft and edit the API specification", "Request guardrail exceptions"],
+  LeadTester: ["Approve test cases", "Review FSDs as QA Lead", "Run test rounds and record VAPT findings", "Give and revoke the QC sign-off", "Edit and publish the Testing guardrails and blueprints"],
+  Tester: ["Generate and edit test cases", "Run test rounds and record results and VAPT findings"],
+  InfraLead: ["Edit and publish the Infrastructure guardrails and blueprints"],
+};
+
 /**
  * Every action Krama checks on the server. The web app uses the same map only to hide
  * buttons; the API enforces it (BRD-RBAC-06).
@@ -79,6 +93,26 @@ export function hasAnyRole(userRoles: readonly Role[], allowed: readonly Role[])
 export function can(userRoles: readonly Role[], permission: Permission): boolean {
   return hasAnyRole(userRoles, PERMISSIONS[permission]);
 }
+
+/**
+ * Mock accounts for development and testing: one per role, on the reserved .test domain (it can never be a
+ * real mailbox). They sign in without SSO only while AUTH_DEV_LOGIN=true, and the seed switches them off
+ * when it is false. Remove them with the developer sign-in once testing is over; production uses SSO only.
+ */
+export const MOCK_EMAIL_DOMAIN = "krama.test";
+export const MOCK_USERS: { email: string; name: string; role: Role }[] = [
+  { email: "superadmin@krama.test", name: "Mock Super Admin", role: "SuperAdmin" },
+  { email: "techarchitect@krama.test", name: "Mock Tech Architect", role: "TechArchitect" },
+  { email: "balead@krama.test", name: "Mock BA Lead", role: "BALead" },
+  { email: "ba@krama.test", name: "Mock BA", role: "BA" },
+  { email: "uiuxlead@krama.test", name: "Mock UI/UX Lead", role: "UIUXLead" },
+  { email: "designer@krama.test", name: "Mock Designer", role: "Designer" },
+  { email: "developer@krama.test", name: "Mock Developer", role: "Developer" },
+  { email: "leadtester@krama.test", name: "Mock Lead Tester", role: "LeadTester" },
+  { email: "tester@krama.test", name: "Mock Tester", role: "Tester" },
+  { email: "infralead@krama.test", name: "Mock Infrastructure Lead", role: "InfraLead" },
+];
+export const isMockEmail = (email: string) => email.trim().toLowerCase().endsWith(`@${MOCK_EMAIL_DOMAIN}`);
 
 /** Only @idealake.com accounts may use Krama (BRD-RBAC-01). */
 export const ALLOWED_EMAIL_DOMAIN = "idealake.com";

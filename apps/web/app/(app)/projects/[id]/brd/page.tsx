@@ -129,7 +129,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
             </Link>
           ))}
           <p className="tiny muted" style={{ margin: "10px 8px 0" }}>Green complete · amber warnings · red blocking</p>
-          {content.sections.length < BRD_SECTIONS.length && <p className="tiny" style={{ color: "#a12a26", margin: "6px 8px 0" }}>Sections missing (BRD-G02)</p>}
+          {content.sections.length < BRD_SECTIONS.length && <p className="tiny" style={{ color: "var(--danger)", margin: "6px 8px 0" }}>Sections missing (BRD-G02)</p>}
         </nav>
 
         <section className="col" style={{ gap: 16 }}>
@@ -240,7 +240,7 @@ function ReqCard({ r, checks, editable, action, srcName }: { r: Requirement; che
         </div>
       ))}
       {checks.length > 0 && (
-        <div className="small" style={{ color: checks.some((c) => sevTone(c.severity) === "block") ? "#a12a26" : "#7a4f00" }}>
+        <div className="small" style={{ color: checks.some((c) => sevTone(c.severity) === "block") ? "var(--danger)" : "var(--warn-fg)" }}>
           {checks.map((c) => `${c.rule} ${c.severity === "MEDIUM" ? "Warn" : "Block"}: ${c.message}`).join(" ")}
         </div>
       )}

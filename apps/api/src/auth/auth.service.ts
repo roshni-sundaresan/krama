@@ -2,7 +2,7 @@ import { ForbiddenException, HttpStatus, Inject, Injectable, UnauthorizedExcepti
 import { JwtService } from "@nestjs/jwt";
 import type { User } from "@prisma/client";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
-import { isAllowedEmail, type KramaJwtClaims, type Role } from "@krama/shared";
+import { isAllowedEmail, type KramaJwtClaims, type Role, MOCK_EMAIL_DOMAIN } from "@krama/shared";
 import { fail } from "../common/errors.js";
 import { APP_CONFIG, type AppConfig } from "../config.js";
 import { PrismaService } from "../prisma/prisma.service.js";
@@ -43,7 +43,8 @@ export class AuthService {
     if (!this.config.AUTH_DEV_LOGIN) throw new ForbiddenException("Dev login is disabled");
     const tenant = await this.prisma.tenant.findUnique({ where: { slug: this.config.DEFAULT_TENANT_SLUG } });
     if (!tenant) throw new UnauthorizedException("Default tenant missing — run the seed script");
-    if (!isAllowedEmail(email, this.config.DEV_EXTRA_EMAIL_DOMAINS)) {
+    // Mock accounts (one per role, @krama.test) are accepted only here, only while dev login is on.
+    if (!isAllowedEmail(email, [...this.config.DEV_EXTRA_EMAIL_DOMAINS, MOCK_EMAIL_DOMAIN])) {
       await this.audit.record({ tenantId: tenant.id, actorType: "system", action: "auth.refused", entityType: "user", data: { email, reason: "domain" } });
       fail("MSG-AUTH-02", HttpStatus.FORBIDDEN);
     }
