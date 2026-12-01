@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import type { Prisma, Project } from "@prisma/client";
 import { can, PHASE_LABELS, PHASES, type CreateProjectInput, type Phase } from "@krama/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
@@ -123,8 +123,10 @@ export class ProjectsService {
 
   /** Projects a user may see: all for Tech Architects, otherwise assigned or created (BRD-RBAC-05, section 14). */
   visibleWhere(user: AuthUser): Prisma.ProjectWhereInput {
-    if (can(user.roles, "project.viewAll")) return { tenantId: user.tenantId };
-    return { tenantId: user.tenantId, OR: [{ createdById: user.id }, { members: { some: { userId: user.id } } }] };
+    // Deleted projects are hidden from everyone. Only the people tagged to a project (and its creator) see it,
+    // unless their role may view all projects (Tech Architect, Super Admin).
+    if (can(user.roles, "project.viewAll")) return { tenantId: user.tenantId, deletedAt: null };
+    return { tenantId: user.tenantId, deletedAt: null, OR: [{ createdById: user.id }, { members: { some: { userId: user.id } } }] };
   }
 
   /** Throws "not found" for projects the user may not see, so their existence is not revealed. */
@@ -193,6 +195,35 @@ export class ProjectsService {
     return updated;
   }
 
+  /** Close (finished) or cancel a project with a reason. It stays visible but becomes read-only. */
+  async close(user: AuthUser, projectId: string, input: { status: "CLOSED" | "CANCELLED"; reason: string }) {
+    const p = await this.getOrThrow(user, projectId);
+    if (p.status !== "ACTIVE") throw new ConflictException(`The project is already ${p.status.toLowerCase()}`);
+    await this.prisma.project.update({ where: { id: projectId }, data: { status: input.status, closedAt: new Date(), closedById: user.id, closeReason: input.reason } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: input.status === "CLOSED" ? "project.closed" : "project.cancelled", entityType: "project", entityId: projectId, projectId, data: { code: p.code, reason: input.reason } });
+    return { status: input.status };
+  }
+
+  async reopen(user: AuthUser, projectId: string, reason: string) {
+    const p = await this.getOrThrow(user, projectId);
+    if (p.status === "ACTIVE") throw new ConflictException("The project is already open");
+    await this.prisma.project.update({ where: { id: projectId }, data: { status: "ACTIVE", closedAt: null, closedById: null, closeReason: null } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "project.reopened", entityType: "project", entityId: projectId, projectId, data: { code: p.code, reason } });
+    return { status: "ACTIVE" };
+  }
+
+  /**
+   * Delete with a reason. The project disappears for everyone, including Super Admins' lists, but its
+   * documents, decisions and audit trail are kept (the audit log is append-only). The code must be typed to confirm.
+   */
+  async remove(user: AuthUser, projectId: string, input: { reason: string; confirmCode: string }) {
+    const p = await this.getOrThrow(user, projectId);
+    if (input.confirmCode.trim().toUpperCase() !== p.code) throw new ConflictException(`Type the project code ${p.code} to confirm`);
+    await this.prisma.project.update({ where: { id: projectId }, data: { deletedAt: new Date(), deletedById: user.id, deleteReason: input.reason, status: p.status === "ACTIVE" ? "CANCELLED" : p.status } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "project.deleted", entityType: "project", entityId: projectId, projectId, data: { code: p.code, name: p.name, reason: input.reason } });
+    return { deleted: true };
+  }
+
   async addMember(user: AuthUser, projectId: string, userId: string) {
     await this.getOrThrow(user, projectId);
     const target = await this.prisma.user.findFirst({ where: { id: userId, tenantId: user.tenantId, active: true } });
@@ -222,7 +253,8 @@ export class ProjectsService {
 
   /** "Waiting on you" items and summary counts for the projects overview. */
   async inbox(user: AuthUser) {
-    const where = this.visibleWhere(user);
+    // Closed, cancelled and deleted projects have nothing waiting on anyone.
+    const where: Prisma.ProjectWhereInput = { AND: [this.visibleWhere(user), { status: "ACTIVE" }] };
     const items: { role: string; title: string; projectId: string; projectCode: string; href: string }[] = [];
     const projects = await this.prisma.project.findMany({ where, include: STATE_INCLUDE });
     const byId = new Map(projects.map((p) => [p.id, p]));

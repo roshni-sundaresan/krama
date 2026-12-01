@@ -248,6 +248,14 @@ model Project {
   brandFlow             String?
   phase                 Phase         @default(INTAKE)
   status                ProjectStatus @default(ACTIVE)
+  /// Closed or cancelled by a Super Admin: read-only, still visible
+  closedAt              DateTime?
+  closedById            String?
+  closeReason           String?
+  /// Deleted by a Super Admin: hidden from everyone; records kept for the audit trail
+  deletedAt             DateTime?
+  deletedById           String?
+  deleteReason          String?
   stackKey              String?
   stackRationale        String?
   stackSelectedById     String?

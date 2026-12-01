@@ -30,7 +30,7 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
   const p = (s: string) => (projectId ? `/projects/${projectId}/${s}` : undefined);
 
   const groups: { label: string; items: Item[] }[] = [
-    { label: "Overview", items: [{ key: "projects", label: "Projects", href: "/projects" }, { key: "library", label: "Blueprints & guardrails", href: "/library" }] },
+    { label: "Overview", items: [{ key: "projects", label: "Projects", href: "/projects" }, { key: "library", label: "Blueprints & guardrails", href: "/library" }, { key: "team", label: "Project team", href: p("team") }] },
     {
       label: "Requirements",
       items: [
@@ -68,7 +68,7 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
   // With a project open, show only the phases that are part of its engagement type.
   const scope = project ? (pagesInScope(project) as string[]) : null;
   const shown = groups
-    .map((g) => ({ ...g, items: g.items.filter((it) => !PROJECT_KEYS.has(it.key) || (scope ? scope.includes(it.key) : it.key !== "brand-brief")) }))
+    .map((g) => ({ ...g, items: g.items.filter((it) => (it.key === "team" ? !!project : !PROJECT_KEYS.has(it.key) || (scope ? scope.includes(it.key) : it.key !== "brand-brief"))) }))
     .filter((g) => g.items.length > 0);
 
   const active = (it: Item) =>

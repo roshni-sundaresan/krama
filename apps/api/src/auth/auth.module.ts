@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Module, Post } from "@nestjs/common";
 import { APP_GUARD } from "@nestjs/core";
+import { ProjectOpenGuard } from "../projects/project-open.guard.js";
 import { JwtModule } from "@nestjs/jwt";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { z } from "zod";
@@ -58,6 +59,7 @@ export class AuthController {
     AuthService,
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },
+    { provide: APP_GUARD, useClass: ProjectOpenGuard },
   ],
   exports: [AuthService],
 })

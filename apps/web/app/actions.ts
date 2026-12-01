@@ -626,3 +626,30 @@ export async function saveGuardrailBlueprints(id: string, fd: FormData) {
   const blueprints = Array.from({ length: n }, (_, i) => blueprintFromText(str(fd, `b${i}_title`), str(fd, `b${i}_text`), str(fd, `b${i}_key`) || undefined)).filter((b) => b.title && b.sections.length);
   await mutate(`/guardrails/${id}#blueprints`, "Blueprints saved in the draft", () => patch(`/guardrails/versions/${id}`, { blueprints }));
 }
+
+// ---------- project team and status (Super Admin) ----------
+export async function removeMember(projectId: string, userId: string, back: string) {
+  await mutate(back, "Removed from the project", () => api(`/projects/${projectId}/members/${userId}`, { method: "DELETE" }));
+}
+
+export async function closeProject(projectId: string, fd: FormData) {
+  const status = str(fd, "status") === "CANCELLED" ? "CANCELLED" : "CLOSED";
+  await mutate(`/projects/${projectId}/team`, status === "CLOSED" ? "Project closed; it is now read-only" : "Project cancelled; it is now read-only", () =>
+    post(`/projects/${projectId}/close`, { status, reason: str(fd, "reason") }),
+  );
+}
+
+export async function reopenProject(projectId: string, fd: FormData) {
+  await mutate(`/projects/${projectId}/team`, "Project reopened", () => post(`/projects/${projectId}/reopen`, { reason: str(fd, "reason") }));
+}
+
+export async function deleteProject(projectId: string, fd: FormData) {
+  let error: string | undefined;
+  try {
+    await post(`/projects/${projectId}/delete`, { reason: str(fd, "reason"), confirmCode: str(fd, "confirmCode") });
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e);
+  }
+  revalidatePath("/projects");
+  redirect(error ? `/projects/${projectId}/team?error=${encodeURIComponent(error)}` : "/projects?ok=Project+deleted");
+}

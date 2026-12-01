@@ -9,6 +9,9 @@ import { ProjectsService } from "./projects.service.js";
 
 const UpdateIntakeSchema = CreateProjectSchema.partial();
 const MemberSchema = z.object({ userId: z.string().min(1) });
+const CloseSchema = z.object({ status: z.enum(["CLOSED", "CANCELLED"]).default("CLOSED"), reason: z.string().trim().min(10, "Explain why (at least 10 characters)").max(2000) });
+const ReasonSchema = z.object({ reason: z.string().trim().min(10, "Explain why (at least 10 characters)").max(2000) });
+const DeleteSchema = ReasonSchema.extend({ confirmCode: z.string().trim().min(2).max(8) });
 
 @ApiTags("projects")
 @ApiBearerAuth()
@@ -56,6 +59,27 @@ export class ProjectsController {
   @RequirePermission("project.assign")
   people(@CurrentUser() user: AuthUser) {
     return this.prisma.user.findMany({ where: { tenantId: user.tenantId, active: true }, select: { id: true, name: true, email: true, roles: true }, orderBy: { name: "asc" } });
+  }
+
+  @Post("projects/:projectId/close")
+  @HttpCode(200)
+  @RequirePermission("project.close")
+  close(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Body(new ZodPipe(CloseSchema)) body: z.infer<typeof CloseSchema>) {
+    return this.projects.close(user, projectId, body);
+  }
+
+  @Post("projects/:projectId/reopen")
+  @HttpCode(200)
+  @RequirePermission("project.close")
+  reopen(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Body(new ZodPipe(ReasonSchema)) body: z.infer<typeof ReasonSchema>) {
+    return this.projects.reopen(user, projectId, body.reason);
+  }
+
+  @Post("projects/:projectId/delete")
+  @HttpCode(200)
+  @RequirePermission("project.close")
+  remove(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Body(new ZodPipe(DeleteSchema)) body: z.infer<typeof DeleteSchema>) {
+    return this.projects.remove(user, projectId, body);
   }
 
   @Post("projects/:projectId/members")

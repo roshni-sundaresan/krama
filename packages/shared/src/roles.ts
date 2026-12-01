@@ -59,6 +59,8 @@ export const PERMISSIONS = {
   "pack.approve": ["TechArchitect"],
   "pack.draftVertical": ["TechArchitect", "BALead", "UIUXLead", "LeadTester", "InfraLead"],
   "project.assign": ["TechArchitect"],
+  /** Close, reopen or delete a project, with a reason. Super Admin only. */
+  "project.close": [],
   "checklist.confirm": ["Developer"],
   "check.run": ["Developer", "TechArchitect"],
   "exception.request": ["Developer", "BA", "BALead"],
