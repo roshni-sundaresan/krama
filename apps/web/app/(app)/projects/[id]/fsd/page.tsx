@@ -265,9 +265,9 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
             ))}
             {doc.status === "IN_REVIEW" && myReviewRole && can(user, "fsd.review") && (
               <form action={reviewFsd.bind(null, id, doc.id)} className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-                {superAdmin && !FSD_REVIEW_ROLES.some((r) => user.roles.includes(r)) && (
+                {superAdmin && (
                   <label className="f">Review as (Super Admin)
-                    <select name="role" className="input" defaultValue={ws.reviews.find((r) => r.verdict !== "OK")?.role ?? FSD_REVIEW_ROLES[0]}>
+                    <select name="role" className="input" defaultValue={FSD_REVIEW_ROLES.find((r) => user.roles.includes(r)) ?? ws.reviews.find((r) => r.verdict !== "OK")?.role ?? FSD_REVIEW_ROLES[0]}>
                       {ws.reviews.map((r) => <option key={r.role} value={r.role}>{r.label.split(" (")[0]}</option>)}
                     </select>
                   </label>
