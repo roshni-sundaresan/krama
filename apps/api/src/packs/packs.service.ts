@@ -7,6 +7,7 @@ import {
   DOMAIN_LABELS,
   ENTITY_LABELS,
   findStack,
+  hasEntityType,
   regulationsFor,
   STACKS,
   TOPIC_LABELS,
@@ -50,10 +51,10 @@ export async function stackOpen(prisma: PrismaService, projectId: string): Promi
   return (await prisma.document.count({ where: { projectId, type, status: { in: ["APPROVED", "CLIENT_SIGNED_OFF"] } } })) > 0;
 }
 
-export function projectFlags(p: Pick<Project, "government" | "existingProduction" | "accessibilityRequired"> & { projectType?: string | null }): ProjectFlag[] {
+export function projectFlags(p: Pick<Project, "government" | "existingProduction" | "accessibilityRequired"> & { projectType?: string | null; domain?: string }): ProjectFlag[] {
   const f: ProjectFlag[] = [];
   if (p.projectType === "BRAND_REFRESH") f.push("brandRefresh");
-  if (p.government) f.push("government");
+  if (p.government || (p as { domain?: string }).domain === "GOVERNMENT") f.push("government");
   if (p.existingProduction) f.push("existingProduction");
   if (p.accessibilityRequired) f.push("accessibility");
   return f;
@@ -129,7 +130,7 @@ export class PacksService {
     const stack = findStack(input.stackKey);
     if (!stack) throw new NotFoundException("Unknown stack");
     const changing = Boolean(p.stackKey && p.stackKey !== input.stackKey);
-    const entityType = input.domain === "GENERAL" ? null : (input.entityType ?? null);
+    const entityType = hasEntityType(input.domain) ? (input.entityType ?? null) : null;
     const updated = await this.prisma.$transaction(async (tx) => {
       const proj = await tx.project.update({
         where: { id: projectId },

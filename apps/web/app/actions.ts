@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
-import { CreateProjectSchema, type AcceptanceCriterion } from "@krama/shared";
+import { CreateProjectSchema, hasEntityType, type AcceptanceCriterion } from "@krama/shared";
 import { AuthError } from "next-auth";
 import { signIn, signOut } from "@/auth";
 import { api, patch, post } from "@/lib/api";
@@ -184,7 +184,7 @@ export async function withdrawSignoff(projectId: string, documentId: string, fd:
 export async function selectStack(projectId: string, fd: FormData) {
   const domain = str(fd, "domain");
   await mutate(`/projects/${projectId}/stack`, "Stack saved, ADR recorded and guardrails pack generated for approval", () =>
-    post(`/projects/${projectId}/stack`, { stackKey: str(fd, "stackKey"), domain, entityType: domain === "GENERAL" ? null : str(fd, "entityType") || null, rationale: str(fd, "rationale") }),
+    post(`/projects/${projectId}/stack`, { stackKey: str(fd, "stackKey"), domain, entityType: hasEntityType(domain) ? str(fd, "entityType") || null : null, rationale: str(fd, "rationale") }),
   );
 }
 

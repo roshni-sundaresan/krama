@@ -74,3 +74,17 @@ describe("project visibility", () => {
     for (const r of ["TechArchitect", "BALead", "UIUXLead", "LeadTester", "Developer"] as const) expect(can([r], "project.viewAll")).toBe(false);
   });
 });
+
+describe("domains", () => {
+  it("every domain gets exactly one ASVS level, and finance domains share the finance baseline", async () => {
+    const { DOMAINS, FINANCE_DOMAINS } = await import("../src/domain.js");
+    for (const d of DOMAINS) {
+      const ids = composeRules({ domain: d, platforms: ["Web"], stackTopics: [], flags: [] }).map((r) => r.id);
+      expect(ids.filter((x) => x === "OWASP-G04" || x === "OWASP-G05")).toHaveLength(1);
+      if (FINANCE_DOMAINS.includes(d)) expect(ids).toEqual(expect.arrayContaining(["BFSI-G09", "BFSI-G10", "VAPT-G03"]));
+    }
+    expect(composeRules({ domain: "INSURANCE", platforms: ["Web"], stackTopics: [], flags: [] }).map((r) => r.id)).toEqual(expect.arrayContaining(["INS-G01", "INS-G02"]));
+    expect(composeRules({ domain: "HEALTHCARE", platforms: ["Web"], stackTopics: [], flags: [] }).find((r) => r.id === "HC-G01")?.level).toBe("NON_WAIVABLE");
+    expect(composeRules({ domain: "MANUFACTURING", platforms: ["Web"], stackTopics: [], flags: [] }).some((r) => r.id.startsWith("BFSI-"))).toBe(false);
+  });
+});

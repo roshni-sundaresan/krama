@@ -49,7 +49,7 @@ const NewCaseSchema = z.object({
   expected: z.string().max(2000),
 });
 const DecideSchema = z.object({ decision: z.enum(["APPROVE", "CHANGES"]), note: z.string().max(4000).optional() });
-const SECURITY_TOPICS = ["security", "owasp", "bfsi", "mutual-funds"];
+const SECURITY_TOPICS = ["security", "owasp", "bfsi", "mutual-funds", "insurance", "fintech", "healthcare", "retail"];
 
 /** Security and domain rules that apply to the project (TST-G04); VAPT applies when any vapt rule does. */
 export function securityRulesFor(p: Project) {

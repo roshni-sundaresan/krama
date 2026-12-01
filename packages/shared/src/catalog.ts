@@ -1,7 +1,7 @@
 // Master guardrails and blueprints (BRD v0.6 sections 10.2, 10.3, 10.5; FSD v0.5 section 20.4).
 // Krama composes a project's packs from these entries using the project's domain, entity type,
 // platforms, stack and flags. Each pack names the regulation versions it uses (BRD-GR-05).
-import type { Domain, EntityType } from "./domain.js";
+import { ASVS_L2_DOMAINS, DOMAINS, FINANCE_DOMAINS, type Domain, type EntityType } from "./domain.js";
 import type { RuleType } from "./guardrails.js";
 import type { Role } from "./roles.js";
 
@@ -73,6 +73,11 @@ export const TOPIC_LABELS: Record<string, string> = {
   "mutual-funds": "Mutual Funds regulation",
   "existing-production": "Existing and client production systems",
   "brand-refresh": "Brand refresh",
+  insurance: "Insurance",
+  fintech: "Fintech and lending",
+  healthcare: "Healthcare",
+  education: "Education",
+  retail: "Retail and e-commerce",
   flutter: "Flutter",
   node: "Node.js and NestJS",
   react: "React and Next.js",
@@ -110,8 +115,8 @@ export const CATALOG: CatalogRule[] = [
   { id: "OWASP-G01", vertical: "TECHNOLOGY", topic: "owasp", level: "BLOCK", title: "OWASP Top 10:2025", text: "Design, code and test against all ten 2025 categories, starting with broken access control, security misconfiguration and software supply chain failures.", sources: ["OWASP-TOP10"] },
   { id: "OWASP-G02", vertical: "TECHNOLOGY", topic: "owasp", level: "BLOCK", title: "OWASP API Security Top 10:2023", text: "Every API enforces object-level and function-level authorisation, rate limits and schema validation.", sources: ["OWASP-API"], when: { platforms: ["API", "Integration"] } },
   { id: "OWASP-G03", vertical: "TECHNOLOGY", topic: "owasp", level: "BLOCK", title: "OWASP MASVS v2.1 for mobile", text: "Mobile apps meet MASVS storage, crypto, auth, network, platform, code and resilience controls.", sources: ["OWASP-MASVS"], when: { platforms: MOBILE } },
-  { id: "OWASP-G04", vertical: "TECHNOLOGY", topic: "owasp", level: "BLOCK", title: "OWASP ASVS 5.0 Level 2", text: "Verify the application to ASVS 5.0 Level 2.", sources: ["OWASP-ASVS"], when: { domains: ["BFSI", "MUTUAL_FUNDS"] } },
-  { id: "OWASP-G05", vertical: "TECHNOLOGY", topic: "owasp", level: "BLOCK", title: "OWASP ASVS 5.0 Level 1", text: "Verify the application to ASVS 5.0 Level 1.", sources: ["OWASP-ASVS"], when: { domains: ["GENERAL"] } },
+  { id: "OWASP-G04", vertical: "TECHNOLOGY", topic: "owasp", level: "BLOCK", title: "OWASP ASVS 5.0 Level 2", text: "Verify the application to ASVS 5.0 Level 2.", sources: ["OWASP-ASVS"], when: { domains: ASVS_L2_DOMAINS } },
+  { id: "OWASP-G05", vertical: "TECHNOLOGY", topic: "owasp", level: "BLOCK", title: "OWASP ASVS 5.0 Level 1", text: "Verify the application to ASVS 5.0 Level 1.", sources: ["OWASP-ASVS"], when: { domains: DOMAINS.filter((d) => !ASVS_L2_DOMAINS.includes(d)) } },
 
   // ---------------- BFSI ----------------
   { id: "BFSI-G01", vertical: "TECHNOLOGY", topic: "bfsi", level: "NON_WAIVABLE", title: "Mask personal and financial data", text: "Account, card, PAN, Aadhaar and KYC data is masked on screens, in logs, in test data and in anything sent to an AI model. Full card numbers are not stored.", sources: ["DPDP"], when: { domains: ["BFSI"] } },
@@ -122,16 +127,36 @@ export const CATALOG: CatalogRule[] = [
   { id: "BFSI-G06", vertical: "TECHNOLOGY", topic: "bfsi", level: "BLOCK", title: "Threat model per release", text: "Each release of a critical application has a threat model and security testing that is not limited to the OWASP Top 10.", sources: ["RBI-CB-2026"], when: { domains: ["BFSI"], entityTypes: ["COMMERCIAL_BANK"] } },
   { id: "BFSI-G07", vertical: "TECHNOLOGY", topic: "bfsi", level: "BLOCK", title: "Vendor security confirmation", text: "Each release includes Idealake's written confirmation that the application is free of known vulnerabilities, malware and covert channels.", sources: ["RBI-CB-2026"], when: { domains: ["BFSI"], entityTypes: ["COMMERCIAL_BANK"] } },
   { id: "BFSI-G08", vertical: "INFRASTRUCTURE", topic: "bfsi", level: "BLOCK", title: "Web application firewall", text: "Web-facing applications sit behind a web application firewall.", sources: ["IRDAI-2026"], when: { domains: ["BFSI"], entityTypes: ["INSURER"] } },
-  { id: "BFSI-G09", vertical: "INFRASTRUCTURE", topic: "bfsi", level: "BLOCK", title: "Logs kept in India for 180 days", text: "Security logs are tamper-evident, time-synchronised and kept in India for at least 180 days.", sources: ["CERTIN-2022"], when: { domains: ["BFSI", "MUTUAL_FUNDS"] } },
-  { id: "BFSI-G10", vertical: "INFRASTRUCTURE", topic: "bfsi", level: "BLOCK", title: "Incident reporting within 6 hours", text: "The application alerts the client's SOC; Idealake tells the client about a suspected incident at once so it can report within 6 hours.", sources: ["CERTIN-2022", "RBI-CB-2026", "IRDAI-2026"], when: { domains: ["BFSI", "MUTUAL_FUNDS"] } },
-  { id: "BFSI-G11", vertical: "TECHNOLOGY", topic: "bfsi", level: "BLOCK", title: "Device integrity on mobile", text: "Root and jailbreak detection, certificate pinning and no sensitive data in local storage.", sources: ["OWASP-MASVS"], when: { domains: ["BFSI", "MUTUAL_FUNDS"], platforms: MOBILE } },
+  { id: "BFSI-G09", vertical: "INFRASTRUCTURE", topic: "bfsi", level: "BLOCK", title: "Logs kept in India for 180 days", text: "Security logs are tamper-evident, time-synchronised and kept in India for at least 180 days.", sources: ["CERTIN-2022"], when: { domains: FINANCE_DOMAINS } },
+  { id: "BFSI-G10", vertical: "INFRASTRUCTURE", topic: "bfsi", level: "BLOCK", title: "Incident reporting within 6 hours", text: "The application alerts the client's SOC; Idealake tells the client about a suspected incident at once so it can report within 6 hours.", sources: ["CERTIN-2022", "RBI-CB-2026", "IRDAI-2026"], when: { domains: FINANCE_DOMAINS } },
+  { id: "BFSI-G11", vertical: "TECHNOLOGY", topic: "bfsi", level: "BLOCK", title: "Device integrity on mobile", text: "Root and jailbreak detection, certificate pinning and no sensitive data in local storage.", sources: ["OWASP-MASVS"], when: { domains: FINANCE_DOMAINS, platforms: MOBILE } },
   { id: "BFSI-G12", vertical: "TECHNOLOGY", topic: "bfsi", level: "BLOCK", title: "Payment data scope for non-bank PSOs", text: "Payment flows meet the RBI digital payment security controls for non-bank payment system operators.", sources: ["RBI-PSO-2024"], when: { domains: ["BFSI"], entityTypes: ["PAYMENT_OPERATOR"] } },
   { id: "BFSI-G13", vertical: "BA", topic: "bfsi", level: "BLOCK", title: "Transaction alerts", text: "Customers get an SMS or email alert for every financial transaction.", sources: ["RBI-ITGRCA-2023"], when: { domains: ["BFSI"], entityTypes: ["COMMERCIAL_BANK", "NBFC_OTHER_BANK"] } },
 
+  // ---------------- Insurance ----------------
+  { id: "INS-G01", vertical: "TECHNOLOGY", topic: "insurance", level: "NON_WAIVABLE", title: "Mask policyholder data", text: "Policyholder personal, health, KYC and bank data is masked on screens, in logs, in test data and in anything sent to an AI model.", sources: ["IRDAI-2026", "DPDP"], when: { domains: ["INSURANCE"] } },
+  { id: "INS-G02", vertical: "INFRASTRUCTURE", topic: "insurance", level: "BLOCK", title: "Web application firewall", text: "Web-facing applications sit behind a web application firewall.", sources: ["IRDAI-2026"], when: { domains: ["INSURANCE"] } },
+  { id: "INS-G03", vertical: "TECHNOLOGY", topic: "insurance", level: "BLOCK", title: "Encryption and MFA", text: "TLS 1.2 or higher in transit, AES-256 at rest for policyholder data, and MFA for admin access and high-risk customer actions.", sources: ["IRDAI-2026"], when: { domains: ["INSURANCE"] } },
+
+  // ---------------- Fintech and lending ----------------
+  { id: "FIN-G01", vertical: "TECHNOLOGY", topic: "fintech", level: "NON_WAIVABLE", title: "Mask borrower and payment data", text: "Account, card, PAN, Aadhaar, KYC and credit data is masked on screens, in logs, in test data and in AI calls.", sources: ["DPDP"], when: { domains: ["FINTECH"] } },
+  { id: "FIN-G02", vertical: "BA", topic: "fintech", level: "BLOCK", title: "Lending journeys show the key facts", text: "Digital lending journeys show the key fact statement, all-inclusive cost and the lender's name before the borrower accepts, and record the consent.", when: { domains: ["FINTECH"] } },
+
+  // ---------------- Healthcare ----------------
+  { id: "HC-G01", vertical: "TECHNOLOGY", topic: "healthcare", level: "NON_WAIVABLE", title: "Protect health data", text: "Health records, diagnoses and prescriptions are encrypted, masked in logs, test data and AI calls, and every access is logged.", sources: ["DPDP"], when: { domains: ["HEALTHCARE"] } },
+  { id: "HC-G02", vertical: "BA", topic: "healthcare", level: "BLOCK", title: "Consent for health data", text: "Patients give explicit, recorded consent for each purpose; they can see and withdraw it.", sources: ["DPDP"], when: { domains: ["HEALTHCARE"] } },
+
+  // ---------------- Education ----------------
+  { id: "EDU-G01", vertical: "BA", topic: "education", level: "BLOCK", title: "Children's data needs parental consent", text: "For learners under 18, verifiable parental consent is taken before processing; no tracking, profiling or targeted advertising of children.", sources: ["DPDP"], when: { domains: ["EDUCATION"] } },
+
+  // ---------------- Retail and e-commerce ----------------
+  { id: "RET-G01", vertical: "TECHNOLOGY", topic: "retail", level: "NON_WAIVABLE", title: "Card data stays with the payment gateway", text: "The application never stores, logs or sees full card numbers or CVV; card entry happens in the gateway's hosted fields.", sources: ["OWASP-TOP10"], when: { domains: ["RETAIL_ECOMMERCE"] } },
+  { id: "RET-G02", vertical: "BA", topic: "retail", level: "BLOCK", title: "Clear pricing and consent", text: "Prices, fees and delivery charges are shown before payment; no pre-ticked consent or hidden subscriptions.", when: { domains: ["RETAIL_ECOMMERCE"] } },
+
   // ---------------- Mutual Funds ----------------
-  { id: "MF-G01", vertical: "TECHNOLOGY", topic: "mutual-funds", level: "BLOCK", title: "SEBI CSCRF controls", text: "Apply the CSCRF controls for the client's entity category: governance, identify, protect, detect, respond and recover.", sources: ["SEBI-CSCRF"], when: { domains: ["MUTUAL_FUNDS"] } },
-  { id: "MF-G02", vertical: "TESTING", topic: "mutual-funds", level: "BLOCK", title: "VAPT by CERT-In empanelled auditors", text: "VAPT twice a year for Qualified entities and once a year for others, by CERT-In empanelled auditors only; findings closed within 3 months of the report.", sources: ["SEBI-CSCRF"], when: { domains: ["MUTUAL_FUNDS"] } },
-  { id: "MF-G03", vertical: "TECHNOLOGY", topic: "mutual-funds", level: "NON_WAIVABLE", title: "Mask investor data", text: "PAN, folio, bank and KYC data is masked on screens, logs, test data and AI calls.", sources: ["DPDP", "SEBI-CSCRF"], when: { domains: ["MUTUAL_FUNDS"] } },
+  { id: "MF-G01", vertical: "TECHNOLOGY", topic: "mutual-funds", level: "BLOCK", title: "SEBI CSCRF controls", text: "Apply the CSCRF controls for the client's entity category: governance, identify, protect, detect, respond and recover.", sources: ["SEBI-CSCRF"], when: { domains: ["MUTUAL_FUNDS", "CAPITAL_MARKETS"] } },
+  { id: "MF-G02", vertical: "TESTING", topic: "mutual-funds", level: "BLOCK", title: "VAPT by CERT-In empanelled auditors", text: "VAPT twice a year for Qualified entities and once a year for others, by CERT-In empanelled auditors only; findings closed within 3 months of the report.", sources: ["SEBI-CSCRF"], when: { domains: ["MUTUAL_FUNDS", "CAPITAL_MARKETS"] } },
+  { id: "MF-G03", vertical: "TECHNOLOGY", topic: "mutual-funds", level: "NON_WAIVABLE", title: "Mask investor data", text: "PAN, folio, bank and KYC data is masked on screens, logs, test data and AI calls.", sources: ["DPDP", "SEBI-CSCRF"], when: { domains: ["MUTUAL_FUNDS", "CAPITAL_MARKETS"] } },
 
   // ---------------- Accessibility ----------------
   { id: "ACC-G01", vertical: "DESIGN", topic: "accessibility", level: "BLOCK", title: "Text alternatives", text: "Every meaningful image, icon and chart has a text alternative (WCAG 1.1.1).", sources: ["WCAG"], when: { flags: ["accessibility", "government"] }, check: { type: "prohibited-pattern", params: { patterns: ["<img(?![^>]*\\balt=)[^>]*>"], message: "Image without alt text" }, appliesTo: ["**/*.tsx", "**/*.jsx", "**/*.html"] } },
@@ -144,11 +169,11 @@ export const CATALOG: CatalogRule[] = [
   { id: "ACC-G08", vertical: "DESIGN", topic: "accessibility", level: "BLOCK", title: "GIGW 3.0", text: "Government projects meet GIGW 3.0, including bilingual content and an accessibility statement.", sources: ["GIGW"], when: { flags: ["government"] } },
 
   // ---------------- VAPT ----------------
-  { id: "VAPT-G01", vertical: "TESTING", topic: "vapt", level: "BLOCK", title: "Written VAPT scope", text: "URLs, builds, APIs, environments and roles in scope are agreed with the client before testing.", when: { domains: ["BFSI", "MUTUAL_FUNDS"] } },
-  { id: "VAPT-G02", vertical: "TESTING", topic: "vapt", level: "BLOCK", title: "Own scans first", text: "SAST, dependency, secrets and DAST scans run before handing a build to the auditor, with no Critical or High finding open.", when: { domains: ["BFSI", "MUTUAL_FUNDS"] } },
-  { id: "VAPT-G03", vertical: "TESTING", topic: "vapt", level: "NON_WAIVABLE", title: "No Critical or High at go-live", text: "No Critical or High VAPT finding is open at go-live.", sources: ["RBI-CB-2026", "IRDAI-2026", "SEBI-CSCRF"], when: { domains: ["BFSI", "MUTUAL_FUNDS"] } },
+  { id: "VAPT-G01", vertical: "TESTING", topic: "vapt", level: "BLOCK", title: "Written VAPT scope", text: "URLs, builds, APIs, environments and roles in scope are agreed with the client before testing.", when: { domains: FINANCE_DOMAINS } },
+  { id: "VAPT-G02", vertical: "TESTING", topic: "vapt", level: "BLOCK", title: "Own scans first", text: "SAST, dependency, secrets and DAST scans run before handing a build to the auditor, with no Critical or High finding open.", when: { domains: FINANCE_DOMAINS } },
+  { id: "VAPT-G03", vertical: "TESTING", topic: "vapt", level: "NON_WAIVABLE", title: "No Critical or High at go-live", text: "No Critical or High VAPT finding is open at go-live.", sources: ["RBI-CB-2026", "IRDAI-2026", "SEBI-CSCRF"], when: { domains: FINANCE_DOMAINS } },
   { id: "VAPT-G04", vertical: "TESTING", topic: "vapt", level: "BLOCK", title: "Frequency by regulator", text: "Commercial banks: VA every 6 months, PT every 12 months, plus before and after go-live and after changes. Insurers: grey or white box PT every 6 months by a CERT-In empanelled auditor.", sources: ["RBI-CB-2026", "IRDAI-2026"], when: { domains: ["BFSI"] } },
-  { id: "VAPT-G05", vertical: "TESTING", topic: "vapt", level: "BLOCK", title: "Fix timelines", text: "Critical within 7 days, High within 15, Medium within 30, Low within 90 or accepted in writing; retest every fix.", when: { domains: ["BFSI", "MUTUAL_FUNDS"] } },
+  { id: "VAPT-G05", vertical: "TESTING", topic: "vapt", level: "BLOCK", title: "Fix timelines", text: "Critical within 7 days, High within 15, Medium within 30, Low within 90 or accepted in writing; retest every fix.", when: { domains: FINANCE_DOMAINS } },
 
   // ---------------- Existing and client production ----------------
   { id: "PROD-G01", vertical: "TECHNOLOGY", topic: "existing-production", level: "BLOCK", title: "No breaking changes", text: "No breaking change to existing APIs, database schemas or contracts without an approved change request.", when: { flags: ["existingProduction"] } },

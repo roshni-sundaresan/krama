@@ -50,7 +50,7 @@ export function IntakeForm({ action, values = {}, submit, lockCode = false, lock
           <span className="tiny muted" style={{ fontWeight: 400 }}>The Tech Architect confirms the domain at stack selection.</span>
         </label>
         <label className="f">
-          Type of regulated entity
+          Type of regulated entity <span className="tiny muted" style={{ fontWeight: 400 }}>(financial domains only)</span>
           <select name="entityType" className="input" defaultValue={values.entityType ?? ""}>
             <option value="">Not regulated / not known</option>
             {ENTITY_TYPES.map((e) => <option key={e} value={e}>{ENTITY_LABELS[e]}</option>)}

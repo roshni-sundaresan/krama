@@ -1,10 +1,40 @@
 import { z } from "zod";
 
 /** Project domains (BRD-DOM-01). */
-export const DOMAINS = ["BFSI", "MUTUAL_FUNDS", "GENERAL"] as const;
+export const DOMAINS = [
+  "BFSI", "MUTUAL_FUNDS", "INSURANCE", "CAPITAL_MARKETS", "FINTECH",
+  "HEALTHCARE", "GOVERNMENT", "EDUCATION", "RETAIL_ECOMMERCE", "TELECOM",
+  "MANUFACTURING", "REAL_ESTATE", "AUTOMOTIVE", "TRAVEL_HOSPITALITY", "MEDIA_ENTERTAINMENT", "ENERGY_UTILITIES", "LOGISTICS",
+  "GENERAL",
+] as const;
 export const DomainSchema = z.enum(DOMAINS);
 export type Domain = z.infer<typeof DomainSchema>;
-export const DOMAIN_LABELS: Record<Domain, string> = { BFSI: "BFSI", MUTUAL_FUNDS: "Mutual Funds", GENERAL: "General" };
+export const DOMAIN_LABELS: Record<Domain, string> = {
+  BFSI: "BFSI (banks, NBFCs, payments)",
+  MUTUAL_FUNDS: "Mutual Funds",
+  INSURANCE: "Insurance",
+  CAPITAL_MARKETS: "Capital Markets and Broking",
+  FINTECH: "Fintech and Lending",
+  HEALTHCARE: "Healthcare and Pharma",
+  GOVERNMENT: "Government and Public Sector",
+  EDUCATION: "Education and EdTech",
+  RETAIL_ECOMMERCE: "Retail and E-commerce",
+  TELECOM: "Telecom",
+  MANUFACTURING: "Manufacturing",
+  REAL_ESTATE: "Real Estate and Construction",
+  AUTOMOTIVE: "Automotive",
+  TRAVEL_HOSPITALITY: "Travel and Hospitality",
+  MEDIA_ENTERTAINMENT: "Media and Entertainment",
+  ENERGY_UTILITIES: "Energy and Utilities",
+  LOGISTICS: "Logistics and Supply Chain",
+  GENERAL: "General (other)",
+};
+/** Regulated financial domains: they share the finance security baseline (logs, incident reporting, VAPT, ASVS Level 2). */
+export const FINANCE_DOMAINS: Domain[] = ["BFSI", "MUTUAL_FUNDS", "INSURANCE", "CAPITAL_MARKETS", "FINTECH"];
+/** Domains that verify to OWASP ASVS Level 2 (sensitive data); every other domain uses Level 1. */
+export const ASVS_L2_DOMAINS: Domain[] = [...FINANCE_DOMAINS, "HEALTHCARE", "GOVERNMENT", "TELECOM"];
+/** The regulated-entity question applies only to financial domains. */
+export const hasEntityType = (d: string) => (FINANCE_DOMAINS as string[]).includes(d);
 
 /** BFSI client entity type decides which regulation applies. */
 export const ENTITY_TYPES = ["COMMERCIAL_BANK", "NBFC_OTHER_BANK", "PAYMENT_OPERATOR", "INSURER", "AMC", "OTHER"] as const;

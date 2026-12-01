@@ -1,4 +1,4 @@
-import { DOMAINS, DOMAIN_LABELS, ENTITY_LABELS, ENTITY_TYPES, VERTICAL_LABELS, type Vertical } from "@krama/shared";
+import { DOMAINS, DOMAIN_LABELS, ENTITY_LABELS, ENTITY_TYPES, VERTICAL_LABELS, type Vertical, hasEntityType } from "@krama/shared";
 import { outOfScope } from "@/components/scope";
 import { addMember, packDecision, regeneratePack, selectStack } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
@@ -37,7 +37,7 @@ export default async function StackPage({ params, searchParams }: { params: Prom
   const entity = one(sp.entityType) ?? p.entityType ?? "";
   const preview = architect && brdApproved
     ? await api<{ rules: PackRule[]; regulations: { id: string; name: string; version: string }[]; checklist: StackDef["checklist"] }>(
-        `/projects/${id}/packs/preview?stackKey=${pick}&domain=${domain}${domain !== "GENERAL" && entity ? `&entityType=${entity}` : ""}`,
+        `/projects/${id}/packs/preview?stackKey=${pick}&domain=${domain}${hasEntityType(domain) && entity ? `&entityType=${entity}` : ""}`,
       ).catch(() => null)
     : null;
   const current = packsRes.packs.find((pk) => pk.status !== "SUPERSEDED") ?? packsRes.packs[0];

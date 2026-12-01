@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import type { Prisma, Project } from "@prisma/client";
-import { can, FSD_REVIEW_ROLES, pagesInScope, PHASE_LABELS, PHASES, type CreateProjectInput, type Phase } from "@krama/shared";
+import { can, FSD_REVIEW_ROLES, hasEntityType, pagesInScope, PHASE_LABELS, PHASES, type CreateProjectInput, type Phase } from "@krama/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import type { AuthUser } from "../common/auth-user.js";
@@ -182,7 +182,7 @@ export class ProjectsService {
       data: {
         tenantId: user.tenantId,
         ...input,
-        entityType: input.domain === "GENERAL" ? null : (input.entityType ?? null),
+        entityType: hasEntityType(input.domain) ? (input.entityType ?? null) : null,
         createdById: user.id,
         members: { create: { tenantId: user.tenantId, userId: user.id, addedById: user.id } },
       },
