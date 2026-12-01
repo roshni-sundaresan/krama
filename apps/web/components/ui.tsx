@@ -36,7 +36,7 @@ export const LEVEL_LABEL: Record<string, string> = { NON_WAIVABLE: "Non-waivable
 export interface PipeStep { phase: string; label: string; state: "done" | "active" | "waiting" | "locked" | "later"; status: string }
 
 export function Pipeline({ steps, projectId }: { steps: PipeStep[]; projectId: string }) {
-  const href: Record<string, string> = { INTAKE: "intake", BRD: "brd", CLIENT_SIGNOFF: "audit", STACK: "stack", DEVELOPMENT: "development" };
+  const href: Record<string, string> = { INTAKE: "intake", BRD: "brd", CLIENT_SIGNOFF: "audit", FSD: "fsd", DESIGN: "design", API_SPEC: "api-spec", STACK: "stack", DEVELOPMENT: "development", TESTING: "testing" };
   return (
     <div className="pipe">
       {steps.map((s) => {

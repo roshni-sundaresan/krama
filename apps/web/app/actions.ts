@@ -367,3 +367,186 @@ export async function signoffFsd(projectId: string, docId: string, fd: FormData)
     post(`/fsd/${docId}/signoff`, { signedByName: str(fd, "signedByName"), signedByEmail: str(fd, "signedByEmail"), signedOn: str(fd, "signedOn"), note: str(fd, "note") || undefined }),
   );
 }
+
+// ---------- shared review helpers for later phases ----------
+const decisionOf = (fd: FormData) => ({ decision: str(fd, "decision") === "CHANGES" ? ("CHANGES" as const) : ("APPROVE" as const), note: str(fd, "note") || undefined });
+const signoffOf = (fd: FormData) => ({ signedByName: str(fd, "signedByName"), signedByEmail: str(fd, "signedByEmail"), signedOn: str(fd, "signedOn"), note: str(fd, "note") || undefined });
+
+// ---------- UI/UX design ----------
+const designBack = (projectId: string) => `/projects/${projectId}/design`;
+
+export async function startDesign(projectId: string) {
+  await mutate(designBack(projectId), "Design hand-off started from the signed-off FSD", () => post(`/projects/${projectId}/design/start`));
+}
+
+export async function saveDesignScreen(projectId: string, docId: string, dsnId: string, fd: FormData) {
+  const ready = str(fd, "intent") === "ready";
+  await mutate(`${designBack(projectId)}#${dsnId}`, ready ? `${dsnId} marked ready` : `${dsnId} saved`, () =>
+    patch(`/design/${docId}/screens/${dsnId}`, {
+      link: str(fd, "link"), prototypeLink: str(fd, "prototypeLink"),
+      states: { empty: bool(fd, "st_empty"), loading: bool(fd, "st_loading"), error: bool(fd, "st_error"), success: bool(fd, "st_success") },
+      tokensOnly: bool(fd, "tokensOnly"), a11yNotes: str(fd, "a11yNotes"), ...(ready ? { ready: true } : {}),
+    }),
+  );
+}
+
+export async function saveDesignSettings(projectId: string, docId: string, fd: FormData) {
+  await mutate(designBack(projectId), "Design system link saved", () => patch(`/design/${docId}/settings`, { designSystem: str(fd, "designSystem") }));
+}
+
+export async function submitDesign(projectId: string, docId: string) {
+  await mutate(designBack(projectId), "Design sent to the UI/UX Lead for approval", () => post(`/design/${docId}/submit`));
+}
+
+export async function decideDesign(projectId: string, docId: string, fd: FormData) {
+  const d = decisionOf(fd);
+  await mutate(designBack(projectId), d.decision === "APPROVE" ? "Design approved" : "Changes requested", () => post(`/design/${docId}/decision`, d));
+}
+
+export async function signoffDesign(projectId: string, docId: string, fd: FormData) {
+  await mutate(designBack(projectId), "Client sign-off on the design recorded", () => post(`/design/${docId}/signoff`, signoffOf(fd)));
+}
+
+// ---------- API specification ----------
+const apiBack = (projectId: string) => `/projects/${projectId}/api-spec`;
+
+/** Fields are one per line: name | type | yes/no | VAL-id */
+function apiFields(fd: FormData, k: string) {
+  return linesOf(fd, k).map((l) => {
+    const [name = "", type = "string", req = "", val = ""] = l.split("|").map((x) => x.trim());
+    return { name, type: type.toLowerCase(), required: /^(y|yes|true|required)$/i.test(req), ...(val ? { validationId: val.toUpperCase() } : {}) };
+  });
+}
+/** Errors are one per line: status | CODE | message */
+function apiErrors(fd: FormData) {
+  return linesOf(fd, "errors").map((l) => {
+    const [status = "", code = "", ...msg] = l.split("|").map((x) => x.trim());
+    return { status: Number(status), code, message: msg.join(" | ") };
+  });
+}
+
+export async function draftApiSpecAction(projectId: string) {
+  await mutate(apiBack(projectId), "API specification drafted from the signed-off FSD", () => post(`/projects/${projectId}/api-spec/draft`));
+}
+
+export async function saveApiEndpoint(projectId: string, docId: string, epId: string, fd: FormData) {
+  const confirm = str(fd, "intent") === "confirm";
+  await mutate(`${apiBack(projectId)}#${epId}`, confirm ? `${epId} confirmed` : `${epId} saved`, () =>
+    patch(`/api-spec/${docId}/endpoints/${epId}`, {
+      method: str(fd, "method"), path: str(fd, "path"), summary: str(fd, "summary"), functionIds: listOf(fd, "functionIds").map((x) => x.toUpperCase()),
+      roles: listOf(fd, "roles"), request: apiFields(fd, "request"), response: apiFields(fd, "response"), errors: apiErrors(fd), ...(confirm ? { confirmed: true } : {}),
+    }),
+  );
+}
+
+export async function addApiEndpoint(projectId: string, docId: string, fd: FormData) {
+  await mutate(apiBack(projectId), "Endpoint added", () => post(`/api-spec/${docId}/endpoints`, { method: str(fd, "method"), path: str(fd, "path"), summary: str(fd, "summary"), functionIds: listOf(fd, "functionIds").map((x) => x.toUpperCase()) }));
+}
+
+export async function removeApiEndpoint(projectId: string, docId: string, epId: string) {
+  await mutate(apiBack(projectId), `${epId} removed`, () => api(`/api-spec/${docId}/endpoints/${epId}`, { method: "DELETE" }));
+}
+
+export async function confirmAllApi(projectId: string, docId: string) {
+  await mutate(apiBack(projectId), "All endpoints confirmed", () => post(`/api-spec/${docId}/endpoints/confirm-all`));
+}
+
+export async function saveApiSettings(projectId: string, docId: string, fd: FormData) {
+  await mutate(apiBack(projectId), "Base URL and authentication saved", () => patch(`/api-spec/${docId}/settings`, { baseUrl: str(fd, "baseUrl"), auth: str(fd, "auth") }));
+}
+
+export async function submitApiSpec(projectId: string, docId: string) {
+  await mutate(apiBack(projectId), "API specification sent to the Tech Architect for approval", () => post(`/api-spec/${docId}/submit`));
+}
+
+export async function decideApiSpec(projectId: string, docId: string, fd: FormData) {
+  const d = decisionOf(fd);
+  await mutate(apiBack(projectId), d.decision === "APPROVE" ? "API specification approved" : "Changes requested", () => post(`/api-spec/${docId}/decision`, d));
+}
+
+// ---------- test cases ----------
+const testsBack = (projectId: string, q = "") => `/projects/${projectId}/test-cases${q}`;
+
+export async function generateTestCasesAction(projectId: string) {
+  await mutate(testsBack(projectId), "Test cases generated", () => post(`/projects/${projectId}/test-cases/generate`));
+}
+
+export async function saveTestCase(projectId: string, docId: string, tcId: string, q: string, fd: FormData) {
+  const confirm = str(fd, "intent") === "confirm";
+  await mutate(`${testsBack(projectId, q)}#${tcId}`, confirm ? `${tcId} confirmed` : `${tcId} saved`, () =>
+    patch(`/test-cases/${docId}/cases/${tcId}`, {
+      title: str(fd, "title"), type: str(fd, "type"), priority: str(fd, "priority"), traces: listOf(fd, "traces").map((x) => x.toUpperCase()),
+      preconditions: str(fd, "preconditions"), steps: linesOf(fd, "steps"), expected: str(fd, "expected"), ...(confirm ? { confirmed: true } : {}),
+    }),
+  );
+}
+
+export async function addTestCase(projectId: string, docId: string, fd: FormData) {
+  await mutate(testsBack(projectId), "Test case added", () =>
+    post(`/test-cases/${docId}/cases`, { title: str(fd, "title"), type: str(fd, "type"), priority: str(fd, "priority"), traces: listOf(fd, "traces").map((x) => x.toUpperCase()), preconditions: str(fd, "preconditions"), steps: linesOf(fd, "steps"), expected: str(fd, "expected") }),
+  );
+}
+
+export async function removeTestCase(projectId: string, docId: string, tcId: string, q: string) {
+  await mutate(testsBack(projectId, q), `${tcId} removed`, () => api(`/test-cases/${docId}/cases/${tcId}`, { method: "DELETE" }));
+}
+
+export async function confirmAllTests(projectId: string, docId: string) {
+  await mutate(testsBack(projectId), "All test cases confirmed", () => post(`/test-cases/${docId}/cases/confirm-all`));
+}
+
+export async function submitTestCases(projectId: string, docId: string) {
+  await mutate(testsBack(projectId), "Test cases sent to the Lead Tester for approval", () => post(`/test-cases/${docId}/submit`));
+}
+
+export async function decideTestCases(projectId: string, docId: string, fd: FormData) {
+  const d = decisionOf(fd);
+  await mutate(testsBack(projectId), d.decision === "APPROVE" ? "Test cases approved; rounds can start" : "Changes requested", () => post(`/test-cases/${docId}/decision`, d));
+}
+
+// ---------- testing tracker ----------
+const testingBack = (projectId: string, roundId?: string) => `/projects/${projectId}/testing${roundId ? `?round=${roundId}` : ""}`;
+
+export async function startRound(projectId: string, fd: FormData) {
+  await mutate(testingBack(projectId), "Round started", () => post(`/projects/${projectId}/testing/rounds`, { kind: str(fd, "kind"), build: str(fd, "build"), defectLink: str(fd, "defectLink") || undefined }));
+}
+
+/** One form for the whole round: status_TC-001, defect_TC-001, note_TC-001 ... Only changed rows are sent. */
+export async function saveRoundResults(projectId: string, roundId: string, fd: FormData) {
+  const results: { tcId: string; status: string; defectRef?: string; note?: string }[] = [];
+  for (const [k, v] of fd.entries()) {
+    if (!k.startsWith("status_")) continue;
+    const tcId = k.slice(7);
+    const status = String(v);
+    const prev = str(fd, `prev_${tcId}`);
+    const defectRef = str(fd, `defect_${tcId}`);
+    const note = str(fd, `note_${tcId}`);
+    if (status === prev && defectRef === str(fd, `prevd_${tcId}`) && note === str(fd, `prevn_${tcId}`)) continue;
+    results.push({ tcId, status, ...(defectRef ? { defectRef } : {}), ...(note ? { note } : {}) });
+  }
+  await mutate(testingBack(projectId, roundId), results.length ? `${results.length} result${results.length === 1 ? "" : "s"} saved` : "No changes to save", async () => {
+    if (results.length) await patch(`/testing/rounds/${roundId}/results`, { results });
+  });
+}
+
+export async function closeRound(projectId: string, roundId: string) {
+  await mutate(testingBack(projectId, roundId), "Round closed", () => post(`/testing/rounds/${roundId}/close`));
+}
+
+export async function addVapt(projectId: string, fd: FormData) {
+  await mutate(`${testingBack(projectId)}#vapt`, "VAPT finding recorded", () =>
+    post(`/projects/${projectId}/testing/vapt`, { title: str(fd, "title"), severity: str(fd, "severity"), status: str(fd, "status") || "OPEN", reference: str(fd, "reference") || undefined }),
+  );
+}
+
+export async function updateVapt(projectId: string, vaptId: string, fd: FormData) {
+  await mutate(`${testingBack(projectId)}#vapt`, "VAPT finding updated", () => patch(`/testing/vapt/${vaptId}`, { status: str(fd, "status"), note: str(fd, "note") || undefined }));
+}
+
+export async function giveQcSignoff(projectId: string, fd: FormData) {
+  await mutate(testingBack(projectId), "QC sign-off given; the build can go to the client", () => post(`/projects/${projectId}/testing/qc-signoff`, { note: str(fd, "note") || undefined }));
+}
+
+export async function revokeQc(projectId: string, qcId: string, fd: FormData) {
+  await mutate(testingBack(projectId), "QC sign-off revoked", () => post(`/testing/qc/${qcId}/revoke`, { note: str(fd, "note") }));
+}

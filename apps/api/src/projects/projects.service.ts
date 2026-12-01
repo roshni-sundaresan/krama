@@ -15,7 +15,7 @@ export interface PipelineStep {
 
 type ProjectWithState = Project & {
   documents: { type: string; status: string; version: number }[];
-  signoffs: { withdrawnAt: Date | null }[];
+  signoffs: { withdrawnAt: Date | null; document?: { type: string } | null }[];
   packs: { status: string; version: number }[];
 };
 
@@ -24,11 +24,22 @@ const latest = <T extends { version: number }>(xs: T[]) => xs.reduce<T | undefin
 /** Gate state per phase, computed from records (projects overview, FSD section 4). */
 export function pipelineOf(p: ProjectWithState): PipelineStep[] {
   const brd = latest(p.documents.filter((d) => d.type === "BRD"));
-  const signedOff = p.signoffs.some((s) => !s.withdrawnAt);
+  const signedOff = brd?.status === "CLIENT_SIGNED_OFF" || p.signoffs.some((x) => !x.withdrawnAt && x.document?.type === "BRD");
   const brdApproved = brd?.status === "APPROVED" || brd?.status === "CLIENT_SIGNED_OFF";
   const pack = latest(p.packs);
   const packApproved = p.packs.some((x) => x.status === "APPROVED");
   const s = (phase: Phase, state: StepState, status: string): PipelineStep => ({ phase, label: PHASE_LABELS[phase], state, status });
+  const of = (type: string) => latest(p.documents.filter((d) => d.type === type && d.status !== "SUPERSEDED"));
+  const [fsd, design, api, tests] = [of("FSD"), of("UIUX_DESIGN"), of("API_SPEC"), of("TEST_CASES")];
+  const fsdSigned = fsd?.status === "CLIENT_SIGNED_OFF";
+  const docStep = (phase: Phase, d: { status: string } | undefined, open: boolean, reviewLabel: string, startLabel: string): PipelineStep => {
+    if (!open) return s(phase, "locked", "Locked");
+    if (!d) return s(phase, "active", startLabel);
+    if (d.status === "APPROVED") return s(phase, "done", "Approved");
+    if (d.status === "CLIENT_SIGNED_OFF") return s(phase, "done", "Signed off");
+    if (d.status === "IN_REVIEW") return s(phase, "waiting", reviewLabel);
+    return s(phase, "active", d.status === "CHANGES_REQUESTED" ? "Changes requested" : "Draft");
+  };
   const brdStatus: Record<string, [StepState, string]> = {
     DRAFTING: ["active", "Drafting"],
     DRAFT: ["active", "Draft"],
@@ -41,9 +52,9 @@ export function pipelineOf(p: ProjectWithState): PipelineStep[] {
     s("INTAKE", brd ? "done" : "active", brd ? "Done" : "In progress"),
     brd ? s("BRD", ...(brdStatus[brd.status] ?? ["active", brd.status])) : s("BRD", "locked", "Not started"),
     signedOff ? s("CLIENT_SIGNOFF", "done", "Signed off") : brdApproved ? s("CLIENT_SIGNOFF", "waiting", "Sign-off check") : s("CLIENT_SIGNOFF", "locked", "Locked"),
-    s("FSD", signedOff ? "later" : "locked", signedOff ? "Next release" : "Locked"),
-    s("DESIGN", signedOff ? "later" : "locked", signedOff ? "Next release" : "Locked"),
-    s("API_SPEC", signedOff ? "later" : "locked", signedOff ? "Next release" : "Locked"),
+    docStep("FSD", fsd, signedOff, "Reviews and BA Lead", "Draft FSD"),
+    docStep("DESIGN", design, fsdSigned, "UI/UX Lead approval", "Start design"),
+    docStep("API_SPEC", api, fsdSigned, "Tech Architect approval", "Draft API spec"),
     packApproved
       ? s("STACK", "done", "Pack approved")
       : pack?.status === "SUBMITTED"
@@ -52,12 +63,12 @@ export function pipelineOf(p: ProjectWithState): PipelineStep[] {
           ? s("STACK", "active", p.stackKey ? "Stack selected" : "Select stack")
           : s("STACK", "locked", "Locked"),
     s("DEVELOPMENT", packApproved ? "active" : "locked", packApproved ? "In progress" : "Locked"),
-    s("TESTING", "later", "Next release"),
+    tests?.status === "APPROVED" ? s("TESTING", "active", "Rounds and QC") : docStep("TESTING", tests, fsdSigned, "Lead Tester approval", "Generate test cases"),
   ];
 }
 
 export function currentPhase(steps: PipelineStep[]): Phase {
-  const order = PHASES.filter((ph) => ph !== "FSD" && ph !== "DESIGN" && ph !== "API_SPEC" && ph !== "TESTING");
+  const order = PHASES.filter((ph) => ph !== "FSD" && ph !== "DESIGN" && ph !== "API_SPEC");
   let cur: Phase = "INTAKE";
   for (const ph of order) {
     const st = steps.find((x) => x.phase === ph);
@@ -68,7 +79,7 @@ export function currentPhase(steps: PipelineStep[]): Phase {
 
 const STATE_INCLUDE = {
   documents: { select: { type: true, status: true, version: true } },
-  signoffs: { select: { withdrawnAt: true } },
+  signoffs: { select: { withdrawnAt: true, document: { select: { type: true } } } },
   packs: { select: { status: true, version: true } },
 } satisfies Prisma.ProjectInclude;
 

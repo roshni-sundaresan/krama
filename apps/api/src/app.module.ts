@@ -15,6 +15,10 @@ import { PacksModule } from "./packs/packs.module.js";
 import { DevModule } from "./dev/dev.module.js";
 import { GuardrailsModule } from "./guardrails/guardrails.module.js";
 import { FsdModule } from "./fsd/fsd.module.js";
+import { DesignModule } from "./design/design.module.js";
+import { ApiSpecModule } from "./apispec/apispec.module.js";
+import { TestCasesModule } from "./testcases/testcases.module.js";
+import { TestingModule } from "./testing/testing.module.js";
 
 @Global()
 @Module({ providers: [{ provide: APP_CONFIG, useFactory: () => loadConfig() }], exports: [APP_CONFIG] })
@@ -39,7 +43,11 @@ class HealthController {
 }
 
 @Module({
-  imports: [ConfigModule, PrismaModule, AuditModule, AuthModule, StorageModule, TemporalModule, AccessModule, ProjectsModule, SourcesModule, BrdModule, FsdModule, GuardrailsModule, PacksModule, DevModule],
+  imports: [ConfigModule, PrismaModule, AuditModule, AuthModule, StorageModule, TemporalModule, AccessModule, ProjectsModule, SourcesModule, BrdModule, FsdModule,
+    DesignModule,
+    ApiSpecModule,
+    TestCasesModule,
+    TestingModule, GuardrailsModule, PacksModule, DevModule],
   controllers: [HealthController],
 })
 export class AppModule {}

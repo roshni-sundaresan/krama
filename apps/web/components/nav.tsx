@@ -40,8 +40,8 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
       label: "Specification",
       items: [
         { key: "fsd", label: "FSD", role: "BA", href: p("fsd") },
-        { key: "design", label: "UI/UX", role: "Next release", later: true },
-        { key: "api", label: "API", role: "Next release", later: true },
+        { key: "design", label: "UI/UX design", role: "UI/UX Lead", href: p("design") },
+        { key: "api-spec", label: "API specification", role: "Tech Architect", href: p("api-spec") },
       ],
     },
     {
@@ -54,8 +54,8 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
     {
       label: "Quality",
       items: [
-        { key: "testgen", label: "Test case generator", role: "Next release", later: true },
-        { key: "testing", label: "Testing tracker", role: "Next release", later: true },
+        { key: "test-cases", label: "Test case generator", role: "Lead Tester", href: p("test-cases") },
+        { key: "testing", label: "Testing tracker", role: "Lead Tester", href: p("testing") },
       ],
     },
     { label: "Admin", items: [{ key: "guardrails", label: "Guardrail management", role: "Tech Architect · leads", href: "/guardrails" }, { key: "access", label: "Access administration", role: "Super Admin", href: "/access" }] },

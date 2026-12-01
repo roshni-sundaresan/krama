@@ -7,3 +7,7 @@ export * from "./masking.js";
 export * from "./ba-checks.js";
 export * from "./messages.js";
 export * from "./fsd.js";
+export * from "./design.js";
+export * from "./apispec.js";
+export * from "./testcases.js";
+export * from "./testing.js";

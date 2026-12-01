@@ -113,6 +113,8 @@ enum DocumentType {
   BRD
   FSD
   API_SPEC
+  UIUX_DESIGN
+  TEST_CASES
 }
 
 enum DocStatus {
@@ -640,4 +642,60 @@ model DocumentReview {
   createdAt  DateTime @default(now())
 
   @@index([tenantId, documentId])
+}
+
+/// A test round against an approved test-case set: optional happy flow, then Round 1, 2, ...
+model TestRound {
+  id          String    @id @default(cuid())
+  tenantId    String
+  projectId   String
+  documentId  String // TEST_CASES document
+  docVersion  Int
+  kind        String // HAPPY_FLOW | ROUND
+  number      Int // 0 for happy flow
+  name        String
+  build       String
+  defectLink  String?
+  status      String    @default("OPEN") // OPEN | CLOSED
+  results     Json      @default("{}") // { "TC-001": { status, note, defectRef, by, at } }
+  createdById String
+  createdAt   DateTime  @default(now())
+  closedAt    DateTime?
+
+  @@index([tenantId, projectId])
+}
+
+/// VAPT finding tracked to closure before QC sign-off.
+model VaptFinding {
+  id          String   @id @default(cuid())
+  tenantId    String
+  projectId   String
+  title       String
+  severity    String // CRITICAL | HIGH | MEDIUM | LOW
+  status      String   @default("OPEN") // OPEN | FIXED | RETESTED | ACCEPTED
+  reference   String?
+  note        String?
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([tenantId, projectId])
+}
+
+/// Internal QC sign-off on a build; can be revoked with a reason.
+model QcSignoff {
+  id          String    @id @default(cuid())
+  tenantId    String
+  projectId   String
+  roundId     String
+  build       String
+  note        String?
+  summary     Json      @default("{}")
+  signedById  String
+  createdAt   DateTime  @default(now())
+  revokedAt   DateTime?
+  revokedById String?
+  revokeNote  String?
+
+  @@index([tenantId, projectId])
 }
