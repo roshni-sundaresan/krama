@@ -42,8 +42,13 @@ export class FsdService {
     private readonly projects: ProjectsService,
   ) {}
 
+  /**
+   * The BRD the FSD is built from: the latest drafted BRD, whatever its approval status. The FSD is drafted
+   * hand in hand with the BRD; only its approval waits for the BRD's approval, and its client sign-off for the
+   * BRD's sign-off.
+   */
   private signedOffBrd(projectId: string) {
-    return this.prisma.document.findFirst({ where: { projectId, type: "BRD", status: "CLIENT_SIGNED_OFF" }, orderBy: { version: "desc" } });
+    return this.prisma.document.findFirst({ where: { projectId, type: "BRD", status: { notIn: ["DRAFTING", "SUPERSEDED"] } }, orderBy: { version: "desc" } });
   }
 
   private latest(projectId: string) {
@@ -79,7 +84,8 @@ export class FsdService {
     const brd = await this.signedOffBrd(projectId);
     const doc = await this.latest(projectId);
     const versions = await this.prisma.document.findMany({ where: { projectId, type: "FSD" }, orderBy: { version: "desc" }, select: { id: true, version: true, status: true, createdAt: true } });
-    if (!doc) return { project, brd: brd ? { id: brd.id, version: brd.version } : null, document: null, findings: [], traceability: [], reviews: [], signoff: null, versions };
+    const brdInfo = brd ? { id: brd.id, version: brd.version, status: brd.status } : null;
+    if (!doc) return { project, brd: brdInfo, document: null, findings: [], traceability: [], reviews: [], signoff: null, versions };
     const c = fsdContent(doc);
     const codes = brd ? await this.frCodes(brd.id) : [];
     const [reviews, signoff] = await Promise.all([
@@ -93,7 +99,8 @@ export class FsdService {
     });
     return {
       project,
-      brd: brd ? { id: brd.id, version: brd.version } : null,
+      brd: brdInfo,
+      brdNewer: !!brd && brd.version > c.brdVersion,
       document: { ...doc, content: c },
       findings: runFsdRuleChecks(c, codes),
       traceability: fsdTraceability(c, codes),
@@ -108,8 +115,14 @@ export class FsdService {
   async startDraft(user: AuthUser, projectId: string) {
     const project = await this.projects.getOrThrow(user, projectId);
     assertInScope(project, "fsd", "The FSD");
+    return this.draftFrom(projectId, user.tenantId, user.id, project);
+  }
+
+  /** Drafts (or redrafts) the FSD from the latest BRD. Also called when the BRD draft finishes. */
+  async draftFrom(projectId: string, tenantId: string, actorId: string, project: { name: string; integrations: string | null }) {
+    const user = { tenantId, id: actorId };
     const brd = await this.signedOffBrd(projectId);
-    if (!brd) throw new ConflictException("The FSD starts once the client has signed off the BRD");
+    if (!brd) throw new ConflictException("Draft the BRD first; the FSD is drafted from it");
     const prev = await this.latest(projectId);
     if (prev && ["IN_REVIEW", "APPROVED", "CLIENT_SIGNED_OFF"].includes(prev.status))
       throw new ConflictException(`FSD v${prev.version} is ${prev.status.toLowerCase().replace(/_/g, " ")}; a new draft cannot start now`);
@@ -130,7 +143,6 @@ export class FsdService {
           generation: { provider: "krama-rules", model: "fsd-from-brd", brdVersion: brd.version, generatedAt: new Date().toISOString(), startedBy: user.id },
         },
       });
-      await tx.project.update({ where: { id: projectId }, data: { phase: "FSD" } });
       return d;
     });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.drafted", entityType: "document", entityId: doc.id, projectId, data: { version, brdVersion: brd.version, functions: content.functions.length } });
@@ -241,6 +253,8 @@ export class FsdService {
     if (doc.status !== "IN_REVIEW") throw new ConflictException("Only an FSD in review can be decided");
     if (input.decision === "CHANGES" && !input.note?.trim()) throw new BadRequestException("Say what needs to change");
     if (input.decision === "APPROVE") {
+      const brd = await this.prisma.document.findFirst({ where: { projectId: doc.projectId, type: "BRD", status: { in: ["APPROVED", "CLIENT_SIGNED_OFF"] } } });
+      if (!brd) throw new ConflictException("Approve the BRD first; the FSD is approved after the BRD it is built from");
       const reviews = await this.prisma.documentReview.findMany({ where: { documentId, version: doc.version }, orderBy: { createdAt: "desc" } });
       const missing = FSD_REVIEW_ROLES.filter((r: FsdReviewRole) => reviews.find((x) => x.role === r)?.verdict !== "OK");
       if (missing.length) throw new ConflictException(`Waiting for an OK from: ${missing.map((r) => FSD_REVIEW_LABELS[r].split(" (")[0]).join(", ")}`);
@@ -258,6 +272,8 @@ export class FsdService {
   async recordSignoff(user: AuthUser, documentId: string, input: SignoffInput) {
     const doc = await this.docForUser(user, documentId);
     if (doc.status !== "APPROVED") throw new ConflictException("Client sign-off can be recorded only for an approved FSD");
+    const brdSigned = await this.prisma.document.findFirst({ where: { projectId: doc.projectId, type: "BRD", status: "CLIENT_SIGNED_OFF" } });
+    if (!brdSigned) throw new ConflictException("Record the client's sign-off on the BRD first (they can sign both the same day)");
     const s = await this.prisma.$transaction(async (tx) => {
       const row = await tx.clientSignoff.create({ data: { tenantId: user.tenantId, projectId: doc.projectId, documentId, ...input, recordedById: user.id } });
       await tx.document.update({ where: { id: documentId }, data: { status: "CLIENT_SIGNED_OFF" } });

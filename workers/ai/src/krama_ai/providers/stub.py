@@ -23,10 +23,20 @@ NFR_CUE = re.compile(
 )
 CONSTRAINT_CUE = re.compile(r"\b(only|within|budget|deadline|must not|cannot|on-prem\w*|region|in india)\b", re.I)
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+# Requirements written as list items or action statements ("Provide ...", "Let a BA ...", "Users can ...").
+LIST_ITEM = re.compile(r"^\s*(?:[-*\u2022\u25aa\u25cf\u2013]|\(?\d{1,3}[.)]|[a-z][.)])\s+")
+ACTION_START = re.compile(
+    r"^(?:provide|allow|let|enable|generate|show|display|send|create|add|upload|download|approve|track|record|capture|"
+    r"notify|support|manage|view|search|export|import|integrate|calculate|validate|verify|assign|schedule|give|"
+    r"restrict|trace|measure|reuse|take|store|mask|log|configure|select|submit|review|publish|check|compare|"
+    r"report|alert|block|prevent|ensure|maintain|update|delete|archive|retain|encrypt|sync|map|link|route)\b",
+    re.I,
+)
+CAN_CUE = re.compile(r"\b(?:can|is able to|are able to|lets?|allows?|enables?)\b", re.I)
 TRANSCRIPT_PREFIX = re.compile(r"^\[(\d{1,2}:\d{2}:\d{2})\]\s*([^:]{1,60}):\s*")
 ACTOR_CUE = re.compile(
     r"\b(customer|applicant|borrower|investor|branch|officer|manager|admin\w*|agent|ops|operations|user|"
-    r"underwriter|approver|maker|checker|employee|dealer)s?\b",
+    r"underwriter|approver|maker|checker|employee|dealer|ba|tester|developer|designer|lead|architect|reviewer|student|patient|member)s?\b",
     re.I,
 )
 VAGUE = re.compile(
@@ -140,17 +150,25 @@ def extract_requirements(payload: dict[str, Any]) -> dict[str, Any]:
             if m:
                 location = f"{m.group(1)} ({m.group(2).strip()})"
                 line = line[m.end() :]
+            is_item = bool(LIST_ITEM.match(line))
+            line = LIST_ITEM.sub("", line)
             for sentence in SENTENCE_SPLIT.split(line):
-                sentence = sentence.strip(" -*\t")
+                sentence = sentence.strip(" -*\t\u2022")
                 key = sentence.lower()
-                if len(sentence) < 12 or not REQUIREMENT_CUE.search(sentence) or key in seen:
+                if len(sentence) < 12 or key in seen:
+                    continue
+                cue_m = REQUIREMENT_CUE.search(sentence)
+                # Without a "must/shall/should" cue, accept action statements and "X can Y" capabilities,
+                # and list items of a reasonable length (scope and objective bullets).
+                action = bool(ACTION_START.match(sentence)) or (bool(ACTOR_CUE.search(sentence)) and bool(CAN_CUE.search(sentence)))
+                if not cue_m and not action and not (is_item and len(sentence) >= 25 and len(sentence.split()) >= 5):
                     continue
                 seen.add(key)
-                cue = REQUIREMENT_CUE.search(sentence).group(1).lower()  # type: ignore[union-attr]
+                cue = cue_m.group(1).lower() if cue_m else ""
                 priority = (
                     "MUST"
                     if cue in {"must", "shall", "required", "require", "requires", "has to", "have to"}
-                    else ("SHOULD" if cue == "should" else "COULD")
+                    else ("SHOULD" if cue in {"should", ""} else "COULD")
                 )
                 kind = (
                     "NON_FUNCTIONAL"

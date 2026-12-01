@@ -143,5 +143,5 @@ export class FsdController {
   }
 }
 
-@Module({ controllers: [FsdController], providers: [FsdService] })
+@Module({ controllers: [FsdController], providers: [FsdService], exports: [FsdService] })
 export class FsdModule {}

@@ -1,3 +1,5 @@
+import { FsdService } from "../fsd/fsd.service.js";
+import { pagesInScope } from "@krama/shared";
 import { assertInScope } from "../common/stage-docs.js";
 import { BadRequestException, ConflictException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { Document as Doc, Prisma, Project } from "@prisma/client";
@@ -51,6 +53,7 @@ export class BrdService {
     private readonly storage: StorageService,
     private readonly projects: ProjectsService,
     private readonly sources: SourcesService,
+    private readonly fsd: FsdService,
   ) {}
 
   private async latest(projectId: string) {
@@ -159,12 +162,32 @@ export class BrdService {
         await this.prisma.workflowRun.update({ where: { id: runId }, data: { status: "COMPLETED", stage: "COMPLETED", finishedAt: new Date() } });
         await usage(event.usage);
         await this.audit.record({ ...base, actorType: "worker", action: "brd.generated", entityType: "document", entityId: documentId, data: generation });
+        await this.draftFsdAlongside(documentId, run.startedById);
         break;
       }
       case "failed":
         await this.prisma.workflowRun.update({ where: { id: runId }, data: { status: "FAILED", error: event.error, finishedAt: new Date() } });
         await this.prisma.document.update({ where: { id: documentId }, data: { status: "DRAFT" } });
         break;
+    }
+  }
+
+  /**
+   * The FSD is drafted hand in hand with the BRD: when a BRD draft finishes, Krama drafts (or refreshes) the FSD
+   * from it, unless the BA has already started confirming the current FSD. Never fails the BRD run.
+   */
+  private async draftFsdAlongside(brdId: string, actorId: string | null) {
+    try {
+      const brd = await this.prisma.document.findUniqueOrThrow({ where: { id: brdId } });
+      const project = await this.prisma.project.findUniqueOrThrow({ where: { id: brd.projectId } });
+      if (!pagesInScope(project).includes("fsd")) return;
+      const fsd = await this.prisma.document.findFirst({ where: { projectId: brd.projectId, type: "FSD" }, orderBy: { version: "desc" } });
+      const c = fsd?.content as { brdVersion?: number; functions?: { confirmed?: boolean }[] } | undefined;
+      const untouched = !!fsd && ["DRAFT", "CHANGES_REQUESTED"].includes(fsd.status) && !(c?.functions ?? []).some((f) => f.confirmed);
+      if (fsd && !(untouched && (c?.brdVersion ?? 0) <= brd.version)) return;
+      await this.fsd.draftFrom(brd.projectId, brd.tenantId, actorId ?? brd.createdById, project);
+    } catch (e) {
+      console.warn(`FSD draft alongside BRD ${brdId} skipped: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 

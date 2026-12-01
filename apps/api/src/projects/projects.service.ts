@@ -94,7 +94,7 @@ export function pipelineOf(p: ProjectWithState): PipelineStep[] {
     s("INTAKE", brd ? "done" : "active", brd ? "Done" : "In progress"),
     brd ? s("BRD", ...(brdStatus[brd.status] ?? ["active", brd.status])) : s("BRD", "locked", "Not started"),
     signedOff ? s("CLIENT_SIGNOFF", "done", "Signed off") : brdApproved ? s("CLIENT_SIGNOFF", "waiting", "Sign-off check") : s("CLIENT_SIGNOFF", "locked", "Locked"),
-    docStep("FSD", fsd, signedOff, "Reviews and BA Lead", "Draft FSD"),
+    docStep("FSD", fsd, !!brd && brd.status !== "DRAFTING", "Reviews and BA Lead", "Draft FSD"),
     docStep("DESIGN", design, fsdSigned, "UI/UX Lead approval", "Start design"),
     docStep("API_SPEC", api, fsdSigned, "Tech Architect approval", "Draft API spec"),
     packApproved

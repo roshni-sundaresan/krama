@@ -23,7 +23,8 @@ interface Finding { ruleId: string; level: "BLOCK" | "WARN"; title: string; deta
 interface Review { role: string; label: string; verdict: "OK" | "CHANGES" | null; note: string | null; reviewer: string | null; at: string | null }
 interface Workspace {
   project: { id: string; name: string; clientSignoffOwner: string };
-  brd: { id: string; version: number } | null;
+  brd: { id: string; version: number; status?: string } | null;
+  brdNewer?: boolean;
   document: { id: string; version: number; status: string; reviewNote: string | null; content: FsdContent } | null;
   findings: Finding[];
   traceability: { brdId: string; functions: string[]; screens: string[] }[];
@@ -56,14 +57,14 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
           {brd ? (
             <>
               <h2>Ready to draft the FSD</h2>
-              <p className="muted" style={{ margin: 0 }}>Krama drafts one function and one screen for each approved requirement in BRD v{brd.version}, carries the integrations and NFRs over, and marks everything for a BA to confirm.</p>
+              <p className="muted" style={{ margin: 0 }}>The FSD is drafted hand in hand with the BRD. Krama drafts one function and one screen for each functional requirement in BRD v{brd.version}, carries the integrations and NFRs over, and marks everything for a BA to confirm. You can redraft whenever the BRD changes. The FSD is approved after the BRD.</p>
               {can(user, "fsd.draft") && <form action={draftFsdAction.bind(null, id)}><button className="btn primary">Draft FSD from BRD v{brd.version}</button></form>}
             </>
           ) : (
             <>
-              <h2>The FSD starts after the client signs off the BRD</h2>
-              <p className="muted" style={{ margin: 0 }}>Get the BRD approved by the BA Lead and record the client&apos;s sign-off first.</p>
-              <Link className="btn" href={`/projects/${id}/audit`} style={{ alignSelf: "flex-start" }}>Open Deep Audit & approval</Link>
+              <h2>The FSD is drafted with the BRD</h2>
+              <p className="muted" style={{ margin: 0 }}>Start BRD drafting from the intake pack. When the BRD draft is ready, Krama drafts the FSD from it automatically.</p>
+              <Link className="btn" href={`/projects/${id}/intake`} style={{ alignSelf: "flex-start" }}>Open intake pack</Link>
             </>
           )}
         </section>
@@ -102,6 +103,13 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
       </PageHead>
       <p className="muted" style={{ margin: "-10px 0 0" }}>Built from BRD v{c.brdVersion}. {c.functions.length} functions · {c.screens.length} screens · {c.validations.length} validations · {c.integrations.length} integrations.</p>
       <Flash searchParams={searchParams} />
+      {ws.brdNewer && can(user, "fsd.draft") && (doc.status === "DRAFT" || doc.status === "CHANGES_REQUESTED") && (
+        <form action={draftFsdAction.bind(null, id)} className="notice warn between" style={{ gap: 8 }}>
+          <span>BRD v{brd?.version} is newer than the BRD this FSD was drafted from (v{doc.content.brdVersion}). Redraft to bring in the latest requirements; functions you have confirmed are replaced, so do this before confirming.</span>
+          <button className="btn sm">Redraft from BRD v{brd?.version}</button>
+        </form>
+      )}
+      {brd && !["APPROVED", "CLIENT_SIGNED_OFF"].includes(brd.status ?? "") && <div className="notice">Drafted alongside BRD v{brd.version}, which is still with the BA team. Reviews can start now; the BA Lead approves the FSD once the BRD is approved.</div>}
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
       {editable && unconfirmed > 0 && <div className="notice warn">{unconfirmed} AI-drafted function{unconfirmed === 1 ? "" : "s"} still need a BA to confirm {unconfirmed === 1 ? "it" : "them"} (FSD-G13).</div>}
 

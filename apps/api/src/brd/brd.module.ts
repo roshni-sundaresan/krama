@@ -1,4 +1,7 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Module, Param, Patch, Post, Query, Res, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import { FsdModule } from "../fsd/fsd.module.js";
+import { FsdService } from "../fsd/fsd.service.js";
+import AdmZip from "adm-zip";
+import { BadRequestException, Body, Controller, Get, HttpCode, Module, NotFoundException, Param, Patch, Post, Query, Res, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiBearerAuth, ApiConsumes, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
@@ -30,7 +33,29 @@ const WithdrawSchema = z.object({ note: z.string().min(5).max(1000) });
 @ApiBearerAuth()
 @Controller()
 export class BrdController {
-  constructor(private readonly brd: BrdService) {}
+  constructor(
+    private readonly brd: BrdService,
+    private readonly fsd: FsdService,
+  ) {}
+
+  /** BRD and FSD together in one ZIP (Word or PDF), drafted from the same intake documents. */
+  @Get("projects/:projectId/documents/bundle")
+  async bundle(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Query("format") format: string | undefined, @Res() res: Response) {
+    const f = format === "pdf" ? "pdf" : "docx";
+    const ws = (await this.brd.workspace(user, projectId)) as { project: { code: string }; document: { id: string; version: number } | null };
+    if (!ws.document) throw new NotFoundException("Draft the BRD first");
+    const fws = (await this.fsd.workspace(user, projectId)) as { document: { id: string } | null };
+    const zip = new AdmZip();
+    const brdFile = await this.brd.export(user, ws.document.id, f);
+    zip.addFile(brdFile.name, brdFile.body);
+    if (fws.document) {
+      const fsdFile = await this.fsd.export(user, fws.document.id, f);
+      zip.addFile(fsdFile.name, fsdFile.body);
+    }
+    res.setHeader("content-type", "application/zip");
+    res.setHeader("content-disposition", `attachment; filename="${ws.project.code}_BRD_FSD_v${ws.document.version}_${f}.zip"`);
+    res.send(zip.toBuffer());
+  }
 
   @Get("projects/:projectId/brd")
   workspace(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string) {
@@ -127,5 +152,5 @@ export class InternalRunsController {
   }
 }
 
-@Module({ imports: [SourcesModule], controllers: [BrdController, InternalRunsController], providers: [BrdService] })
+@Module({ imports: [SourcesModule, FsdModule], controllers: [BrdController, InternalRunsController], providers: [BrdService] })
 export class BrdModule {}

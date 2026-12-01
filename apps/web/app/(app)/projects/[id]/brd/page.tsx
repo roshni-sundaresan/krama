@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { outOfScope } from "@/components/scope";
 import { BRD_SECTIONS, LENS_LABELS, runBrdRuleChecks, type RuleFinding } from "@krama/shared";
-import { confirmAllRequirements, findingAction, startDraft, statementAction, submitBrd, updateRequirement } from "@/app/actions";
+import { confirmAllRequirements, findingAction, startDraft, statementAction, submitBrd, updateRequirement, draftFsdAction } from "@/app/actions";
 import { AutoRefresh } from "@/components/nav";
-import { DownloadMenu, wordPdf } from "@/components/menu";
+import { DownloadMenu } from "@/components/menu";
 import { Chip, Empty, Flash, NotFound, PageHead, one, type SP, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
 import { fmtDate, human } from "@/lib/format";
@@ -22,7 +22,11 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
   const blocked = await outOfScope(id, "brd");
   if (blocked) return blocked;
   const user = await requireUser();
-  const ws = await load<Workspace>(`/projects/${id}/brd`);
+  const [ws, fws] = await Promise.all([
+    load<Workspace>(`/projects/${id}/brd`),
+    load<{ document: { id: string; version: number; status: string; content: { brdVersion: number; functions: unknown[]; screens: unknown[] } } | null; brdNewer?: boolean }>(`/projects/${id}/fsd`).catch(() => null),
+  ]);
+  const fsd = fws?.document ?? null;
   if (!ws) return <NotFound />;
   const { project: p, document: doc, requirements, findings, sources, run } = ws;
   const editor = can(user, "brd.draft");
@@ -107,7 +111,17 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           </span>
         }
       >
-        <DownloadMenu label="Export" items={[...wordPdf(`/documents/${doc.id}/export`), { label: "Markdown", hint: ".md", path: `/documents/${doc.id}/export?format=md` }]} />
+        <DownloadMenu label="Download" items={[
+          { label: "BRD · Word", hint: ".docx", path: `/documents/${doc.id}/export?format=docx` },
+          { label: "BRD · PDF", hint: ".pdf", path: `/documents/${doc.id}/export?format=pdf` },
+          { label: "BRD · Markdown", hint: ".md", path: `/documents/${doc.id}/export?format=md` },
+          ...(fsd ? [
+            { label: "FSD · Word", hint: ".docx", path: `/fsd/${fsd.id}/export?format=docx` },
+            { label: "FSD · PDF", hint: ".pdf", path: `/fsd/${fsd.id}/export?format=pdf` },
+            { label: "BRD + FSD · Word", hint: ".zip", path: `/projects/${id}/documents/bundle?format=docx` },
+            { label: "BRD + FSD · PDF", hint: ".zip", path: `/projects/${id}/documents/bundle?format=pdf` },
+          ] : []),
+        ]} />
         {editable && can(user, "brd.submit") && (
           <form action={submitBrd.bind(null, id, doc.id)}>
             <button className="btn primary">Run Deep Audit & submit</button>
@@ -116,6 +130,17 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
         {!editable && <Link href={`/projects/${id}/audit`} className="btn primary">Deep Audit & approval</Link>}
       </PageHead>
       <Flash searchParams={searchParams} />
+      {(fsd ? (
+        <div className="notice ok between" style={{ gap: 8 }}>
+          <span>FSD v{fsd.version} is drafted alongside this BRD ({fsd.content.functions.length} functions, {fsd.content.screens.length} screens, from BRD v{fsd.content.brdVersion}).{fws?.brdNewer ? " The BRD has changed since; redraft it from the FSD page." : ""} Download both from <b>Download</b>.</span>
+          <Link href={`/projects/${id}/fsd`} className="btn sm">Open FSD</Link>
+        </div>
+      ) : can(user, "fsd.draft") ? (
+        <form action={draftFsdAction.bind(null, id)} className="notice warn between" style={{ gap: 8 }}>
+          <span>No FSD yet. Krama drafts it from this BRD so both move forward together.</span>
+          <button className="btn sm primary">Draft FSD now</button>
+        </form>
+      ) : null)}
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>BA Lead comments:</b> {doc.reviewNote}</div>}
       {doc.unconfirmed > 0 && editable && <div className="notice warn">{doc.unconfirmed} AI-drafted statement{doc.unconfirmed === 1 ? "" : "s"} still need a BA to confirm, edit or remove {doc.unconfirmed === 1 ? "it" : "them"} before submission (BA-G10).</div>}
 

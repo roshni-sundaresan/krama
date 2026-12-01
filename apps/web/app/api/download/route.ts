@@ -8,6 +8,7 @@ const ALLOWED = [
   /^\/projects\/[\w-]+\/sources\/[\w-]+\/file$/,
   /^\/library\/download\?[\w=&%.-]*$/,
   /^\/fsd\/[\w-]+\/export(\?format=(docx|pdf|md))?$/,
+  /^\/projects\/[\w-]+\/documents\/bundle\?format=(docx|pdf)$/,
   /^\/design\/[\w-]+\/export(\?format=(docx|pdf|md))?$/,
   /^\/brand-brief\/[\w-]+\/export(\?format=(docx|pdf|md))?$/,
   /^\/api-spec\/[\w-]+\/export(\?format=(docx|pdf|md|openapi))?$/,
