@@ -31,7 +31,7 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
 
   const canAll = !!user.canAll;
   const groups: { label: string; items: Item[] }[] = [
-    { label: "Overview", items: [{ key: "projects", label: canAll ? "All projects" : "My projects", href: "/projects" }, { key: "library", label: "Blueprints & guardrails", href: "/library" }, { key: "overview", label: "Project overview", href: projectId ? `/projects/${projectId}` : undefined }, { key: "chat", label: "Krama chat", href: p("chat") }, { key: "team", label: "Project team", href: p("team") }, { key: "memory", label: "Krama memory", href: "/memory" }] },
+    { label: "Overview", items: [{ key: "projects", label: canAll ? "All projects" : "My projects", href: "/projects" }, { key: "library", label: "Blueprints & guardrails", href: "/library" }, { key: "overview", label: "Project overview", href: projectId ? `/projects/${projectId}` : undefined }, { key: "team", label: "Project team", href: p("team") }, { key: "memory", label: "Krama memory", href: "/memory" }] },
     {
       label: "Requirements",
       items: [
@@ -70,7 +70,7 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
   // With a project open, show only the phases that are part of its engagement type.
   const scope = project ? (pagesInScope(project) as string[]) : null;
   const shown = groups
-    .map((g) => ({ ...g, items: g.items.filter((it) => (it.key === "team" || it.key === "overview" || it.key === "chat" ? !!project : it.key === "documents" ? !!scope?.includes("brd") : !PROJECT_KEYS.has(it.key) || (scope ? scope.includes(it.key) : it.key !== "brand-brief"))) }))
+    .map((g) => ({ ...g, items: g.items.filter((it) => (it.key === "team" || it.key === "overview" ? !!project : it.key === "documents" ? !!scope?.includes("brd") : !PROJECT_KEYS.has(it.key) || (scope ? scope.includes(it.key) : it.key !== "brand-brief"))) }))
     .filter((g) => g.items.length > 0);
 
   const active = (it: Item) =>

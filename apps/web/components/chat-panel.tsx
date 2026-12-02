@@ -79,8 +79,8 @@ const PAGE_HINT: Record<ChatPage, string> = {
 };
 
 /**
- * Krama chat on a document page (BRD, FSD, UI/UX, API specification, test cases): the same conversation as the
- * project's Krama chat, aware of the page, so instructions and change requests are given where the work happens.
+ * Krama chat, in the section below each document page (BRD, FSD, UI/UX, API specification, test cases). One
+ * conversation per project, aware of the page, so instructions and change requests are given where the work happens.
  */
 export async function ChatPanel({ projectId, page, path }: { projectId: string; page: ChatPage; path: string }) {
   const [thread, mem] = await Promise.all([
@@ -89,7 +89,6 @@ export async function ChatPanel({ projectId, page, path }: { projectId: string; 
   ]);
   if (!thread) return null;
   const back = `${path}#krama-chat`;
-  const recent = thread.messages.slice(-8);
   const pending = thread.messages.flatMap((m) => m.meta.actions ?? []).filter((a) => a.status === "PROPOSED").length;
   return (
     <section id="krama-chat" className="card col" style={{ gap: 12, padding: 0 }}>
@@ -97,12 +96,11 @@ export async function ChatPanel({ projectId, page, path }: { projectId: string; 
         <h2 style={{ margin: 0 }}>Krama chat {pending > 0 && <Chip tone="warn">{pending} to approve</Chip>}</h2>
         <span className="row tiny" style={{ gap: 10 }}>
           <span className="muted">{thread.engine.provider !== "rules" ? `${thread.engine.providerLabel} · ${thread.engine.model}` : "No AI key"}</span>
-          <Link href={`/projects/${projectId}/chat`}>Full chat{thread.messages.length > recent.length ? ` (${thread.messages.length} messages)` : ""}</Link>
           <Link href="/memory">Memory</Link>
         </span>
       </div>
       <p className="tiny muted" style={{ margin: 0, padding: "0 20px" }}>{PAGE_HINT[page]} Nothing changes until you approve it; generated versions are always checked against the guardrails.</p>
-      <ChatMessages projectId={projectId} back={back} messages={recent} canEditOrg={!!mem?.canEditOrg} maxHeight="420px" />
+      <ChatMessages projectId={projectId} back={back} messages={thread.messages} canEditOrg={!!mem?.canEditOrg} maxHeight="420px" />
       <ChatComposer projectId={projectId} back={back} page={page} engine={thread.engine} />
     </section>
   );
