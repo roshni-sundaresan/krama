@@ -1,0 +1,109 @@
+// AI providers and per-task model choice. Each person saves their own API keys (one per provider) and chooses,
+// per Krama task, which provider and model to use. Without a key a task uses Krama's placeholder rules.
+
+export const AI_PROVIDERS = ["anthropic", "deepseek", "openai_compatible"] as const;
+export type AiProvider = (typeof AI_PROVIDERS)[number];
+
+export interface AiProviderInfo {
+  id: AiProvider;
+  label: string;
+  /** "anthropic" = Anthropic Messages API; "openai" = OpenAI-style chat completions (DeepSeek and compatible services). */
+  protocol: "anthropic" | "openai";
+  defaultBaseUrl: string | null;
+  defaultModel: string;
+  /** priceIn / priceOut: USD per million tokens (list price at the time of writing; used only for the estimate shown before a run). */
+  models: { id: string; label: string; priceIn: number; priceOut: number }[];
+  keyHint: string;
+  keyPattern: RegExp;
+  consoleUrl: string | null;
+}
+
+export const AI_PROVIDER_INFO: Record<AiProvider, AiProviderInfo> = {
+  anthropic: {
+    id: "anthropic", label: "Anthropic (Claude)", protocol: "anthropic", defaultBaseUrl: "https://api.anthropic.com",
+    defaultModel: "claude-sonnet-5-5",
+    models: [
+      { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (recommended)", priceIn: 2, priceOut: 10 },
+      { id: "claude-opus-5-5", label: "Claude Opus 5.5 (most thorough)", priceIn: 4, priceOut: 20 },
+      { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (fastest, lowest cost)", priceIn: 0.1, priceOut: 0.5 },
+    ],
+    keyHint: "sk-ant-…", keyPattern: /^sk-ant-[A-Za-z0-9_-]{20,}$/, consoleUrl: "console.anthropic.com",
+  },
+  deepseek: {
+    id: "deepseek", label: "DeepSeek", protocol: "openai", defaultBaseUrl: "https://api.deepseek.com",
+    defaultModel: "deepseek-v4-pro",
+    models: [
+      { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro (recommended)", priceIn: 1.32, priceOut: 3.96 },
+      { id: "deepseek-flash", label: "DeepSeek Flash (fastest, lowest cost)", priceIn: 0.3, priceOut: 1.2 },
+    ],
+    keyHint: "sk-…", keyPattern: /^sk-[A-Za-z0-9_-]{16,}$/, consoleUrl: "platform.deepseek.com",
+  },
+  openai_compatible: {
+    id: "openai_compatible", label: "Other (OpenAI-compatible API)", protocol: "openai", defaultBaseUrl: null,
+    defaultModel: "",
+    models: [],
+    keyHint: "API key", keyPattern: /^\S{16,}$/, consoleUrl: null,
+  },
+};
+
+/** Krama tasks that call a model. Each can use a different provider and model. */
+export const AI_CAPABILITIES = ["brd", "fsd", "audit", "design", "apispec", "testcases"] as const;
+export type AiCapability = (typeof AI_CAPABILITIES)[number];
+export const AI_CAPABILITY_LABELS: Record<AiCapability, string> = {
+  brd: "BRD drafting (requirements, lenses, 20 sections)",
+  fsd: "FSD drafting",
+  audit: "BRD Deep Audit",
+  design: "UI/UX design brief",
+  apispec: "API specification",
+  testcases: "Test case generation",
+};
+
+/** Model task name (Python worker) → capability. Keep in step with workers/ai/src/krama_ai/providers/router.py. */
+export const AI_TASK_CAPABILITY: Record<string, AiCapability> = {
+  extract_requirements: "brd", lens_findings: "brd", draft_brd: "brd",
+  draft_fsd: "fsd", deep_audit: "audit",
+  draft_design: "design", draft_api_spec: "apispec", draft_test_cases: "testcases",
+};
+
+/** What the person chose for one task. provider "rules" = Krama's placeholder rules (no model). */
+export interface AiRoute { provider: AiProvider | "rules"; model?: string }
+export type AiRouting = Partial<Record<AiCapability, AiRoute>>;
+
+/** The provider and model a task will use, given the person's saved keys and choices. Unset tasks use the first saved key. */
+export function resolveAiRoute(routing: AiRouting | null | undefined, keys: readonly AiProvider[], cap: AiCapability): { provider: AiProvider | "rules"; model: string | null; chosen: boolean } {
+  const r = routing?.[cap];
+  if (r?.provider === "rules") return { provider: "rules", model: null, chosen: true };
+  if (r && keys.includes(r.provider)) return { provider: r.provider, model: r.model || AI_PROVIDER_INFO[r.provider].defaultModel || null, chosen: true };
+  const first = AI_PROVIDERS.find((p) => keys.includes(p));
+  return first ? { provider: first, model: AI_PROVIDER_INFO[first].defaultModel || null, chosen: false } : { provider: "rules", model: null, chosen: false };
+}
+
+/** Model calls a task makes and the output each typically writes (tokens), for the estimate shown before a run. */
+const TASK_SHAPE: Record<AiCapability, { inputPasses: number; output: number }> = {
+  // extract, lenses, BRD sections, then the FSD: the documents are read about four times.
+  brd: { inputPasses: 4, output: 30_000 },
+  fsd: { inputPasses: 1, output: 12_000 },
+  audit: { inputPasses: 1, output: 6_000 },
+  design: { inputPasses: 1, output: 8_000 },
+  apispec: { inputPasses: 1, output: 12_000 },
+  testcases: { inputPasses: 1, output: 20_000 },
+};
+/** Fixed part of every call: instructions, guardrails and blueprints. */
+const PROMPT_OVERHEAD = 6_000;
+
+export interface AiEstimate {
+  inputTokens: number;
+  outputTokens: number;
+  /** null when the model's price is not known to Krama (typed-in model ids, OpenAI-compatible services). */
+  costUsd: number | null;
+}
+
+/** Rough token use and cost for one run: about 4 characters per token. Shown so the person can decide before tokens are spent. */
+export function estimateAiRun(cap: AiCapability, inputChars: number, provider: AiProvider, model: string | null): AiEstimate {
+  const shape = TASK_SHAPE[cap];
+  const inputTokens = Math.round((Math.ceil(inputChars / 4) + PROMPT_OVERHEAD) * shape.inputPasses);
+  const outputTokens = shape.output;
+  const m = AI_PROVIDER_INFO[provider].models.find((x) => x.id === model);
+  const costUsd = m ? Math.round(((inputTokens * m.priceIn + outputTokens * m.priceOut) / 1_000_000) * 100) / 100 : null;
+  return { inputTokens, outputTokens, costUsd };
+}

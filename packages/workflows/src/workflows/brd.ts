@@ -3,6 +3,8 @@ import {
   AI_TASK_QUEUE,
   PROMPT_VERSIONS,
   type AiActivities,
+  type AiTaskOutput,
+  type AiTaskWorkflowInput,
   type BrdDraftWorkflowInput,
   type DeepAuditOutput,
   type DeepAuditWorkflowInput,
@@ -93,4 +95,9 @@ export async function brdDraftWorkflow(input: BrdDraftWorkflowInput): Promise<vo
 export async function deepAuditWorkflow(input: DeepAuditWorkflowInput): Promise<DeepAuditOutput> {
   const { runId: _runId, ...payload } = input;
   return ai.deepAudit(payload);
+}
+
+/** A single model task (UI/UX brief, API specification, test cases). The API waits for the result. */
+export async function aiTaskWorkflow(input: AiTaskWorkflowInput): Promise<AiTaskOutput> {
+  return ai.runTask(input.input);
 }

@@ -73,6 +73,38 @@ SYSTEM = {
     '"validations":[{"id":"VAL-001","field":str,"rule":str,"message":str}],'
     '"integrations":[{"system":str,"purpose":str,"direction":"INBOUND|OUTBOUND|BOTH","data":str,"fallback":str}],'
     '"nonFunctional":[{"nfrId":"NFR-001","behaviour":str}],"openQuestions":[str]}}',
+    "draft_design": COMMON
+    + " You are a senior UI/UX designer. For every screen in input_data.screens (from the signed-off FSD in "
+    "input_data.fsd), write a design brief a designer can build in Figma: layout (regions and hierarchy), components "
+    "(from a standard design system), content (labels, help text, empty-state text), interactions, what each of the "
+    "empty, loading, error and success states shows, and accessibility notes (focus order, labels, contrast, "
+    "screen-reader text; WCAG 2.2 AA when project.accessibilityRequired or project.government). Apply the DESIGN "
+    "guardrails in input_data.guardrails (for example tokens only, all four states)." + DETAIL + " Schema: "
+    '{"screens":[{"scrId":"SCR-001","layout":str,"components":str,"content":str,"interactions":str,'
+    '"stateNotes":[str],"a11yNotes":str}]}',
+    "draft_api_spec": COMMON
+    + " You are a senior API architect. Write the REST API contract for the signed-off FSD in input_data.fsd. "
+    "Every function is served by at least one endpoint (functionIds); every integration has a contract (intId). "
+    "Use resource-oriented paths under /api/v1, the right HTTP method, the roles allowed, request and response "
+    "fields (type one of string, number, integer, boolean, date, date-time, object, array; validationId from the "
+    "FSD validations) and error responses (400, 401, 403, 404 or 409 where relevant, 5xx; 502/504 for partner "
+    "systems with the FSD fallback). Apply the TECHNOLOGY guardrails in input_data.guardrails (OWASP API Security "
+    "Top 10 and the domain's regulator rules)." + DETAIL + " Schema: "
+    '{"title":str,"baseUrl":str,"auth":str,"endpoints":[{"method":"GET|POST|PUT|PATCH|DELETE","path":str,'
+    '"summary":str,"functionIds":["FN-001"],"intId":"INT-001 or empty","roles":[str],'
+    '"request":[{"name":str,"type":str,"required":bool,"validationId":str,"note":str}],'
+    '"response":[{"name":str,"type":str,"required":bool}],"errors":[{"status":int,"code":str,"message":str}]}]}',
+    "draft_test_cases": COMMON
+    + " You are a senior QA lead. Write test cases from the signed-off requirements (input_data.requirements), "
+    "FSD (input_data.fsd) and, when present, the API specification (input_data.api). Cover every functional "
+    "requirement and FSD function with positive cases, every validation and exception path with negative and "
+    "validation cases, every endpoint with API cases, the security rules in input_data.securityRules, "
+    "accessibility when input_data.accessibilityRequired is true, and measurable non-functional requirements. "
+    "Each case traces to the ids it proves (FR, NFR, FN, SCR, VAL, MSG, INT, API or guardrail ids that exist in "
+    "the input), with preconditions, numbered steps and one observable expected result. Apply the TESTING "
+    "guardrails in input_data.guardrails." + DETAIL + " Schema: "
+    '{"cases":[{"title":str,"type":"FUNCTIONAL|NEGATIVE|VALIDATION|API|SECURITY|ACCESSIBILITY|PERFORMANCE|VISUAL",'
+    '"priority":"HIGH|MEDIUM|LOW","traces":[str],"preconditions":str,"steps":[str],"expected":str}]}',
     "deep_audit": "You are a Principal Enterprise Business Architect and Commercial Scope Auditor. "
     "Audit the BRD and return one JSON object valid against the Krama_BRD_Deep_Audit schema "
     "(readiness_assessment, adversarial_gap_matrix, sign_off_blocker_questions and the other required objects). "

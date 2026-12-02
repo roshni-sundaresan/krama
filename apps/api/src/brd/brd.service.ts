@@ -1,8 +1,5 @@
 import { FsdService } from "../fsd/fsd.service.js";
-import { GuardrailsService } from "../guardrails/guardrails.service.js";
-import { AiKeysService } from "../ai-keys/ai-keys.module.js";
-import { projectFlags } from "../packs/packs.service.js";
-import { composeRules } from "@krama/shared";
+import { AiRunService } from "../ai-run/ai-run.module.js";
 import { pagesInScope } from "@krama/shared";
 import { assertInScope } from "../common/stage-docs.js";
 import { BadRequestException, ConflictException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
@@ -18,7 +15,7 @@ import {
   type DocumentContent,
   type SignoffInput,
 } from "@krama/shared";
-import type { GuardrailBrief, ProjectContext, RunEvent, SourceInput } from "@krama/workflows";
+import type { ProjectContext, RunEvent, SourceInput } from "@krama/workflows";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import { TemporalService } from "../temporal/temporal.service.js";
@@ -58,27 +55,8 @@ export class BrdService {
     private readonly projects: ProjectsService,
     private readonly sources: SourcesService,
     private readonly fsd: FsdService,
-    private readonly guardrails: GuardrailsService,
-    private readonly aiKeys: AiKeysService,
+    private readonly ai: AiRunService,
   ) {}
-
-  /**
-   * The guardrails sent with every drafting call: all BA rules that apply to the project, plus the
-   * non-waivable and blocking rules of the other verticals (security, accessibility, regulation) that do not
-   * depend on the tech stack. The BA blueprints set the structure the model writes to.
-   */
-  async guardrailBrief(project: Project): Promise<GuardrailBrief> {
-    const flags = projectFlags(project);
-    const { rules: master } = await this.guardrails.masterRules(project.tenantId);
-    const rules = composeRules({ domain: project.domain, entityType: project.entityType, platforms: project.platforms, stackTopics: [], flags }, undefined, master)
-      .filter((r) => !r.when?.stackTopics && (r.vertical === "BA" || r.level !== "WARN"))
-      .slice(0, 120)
-      .map((r) => ({ id: r.id, title: r.title, text: r.text, level: r.level, vertical: r.vertical }));
-    const blueprints = (await this.guardrails.masterBlueprints(project.tenantId))
-      .filter((b) => b.vertical === "BA" && (!b.when?.flags || b.when.flags.some((f) => flags.includes(f))))
-      .map((b) => ({ title: b.title, sections: b.sections }));
-    return { rules, blueprints };
-  }
 
   private async latest(projectId: string) {
     return this.prisma.document.findFirst({ where: { projectId, type: "BRD" }, orderBy: { version: "desc" } });
@@ -97,7 +75,7 @@ export class BrdService {
 
   // ---------- drafting ----------
 
-  async startDraft(user: AuthUser, projectId: string) {
+  async startDraft(user: AuthUser, projectId: string, consent?: unknown) {
     const project = await this.projects.getOrThrow(user, projectId);
     assertInScope(project, "brd", "The BRD");
     const readiness = await this.sources.readiness(user, projectId);
@@ -113,6 +91,8 @@ export class BrdService {
     const prev = await this.latest(projectId);
     if (prev && ["DRAFTING", "IN_REVIEW", "APPROVED", "CLIENT_SIGNED_OFF"].includes(prev.status))
       throw new ConflictException(`BRD v${prev.version} is ${prev.status.toLowerCase().replace(/_/g, " ")}; a new draft cannot start now`);
+    // Intake and guardrails are checked first; only then does the person agree to spend tokens.
+    await this.ai.keys.assertConsent(user.id, "brd", consent);
 
     const items = await this.prisma.sourceItem.findMany({ where: { projectId, maskedText: { not: null } }, orderBy: { createdAt: "asc" } });
     const sourceInputs: SourceInput[] = items.map((i) => ({
@@ -136,7 +116,7 @@ export class BrdService {
     try {
       const wfId = await this.temporal.startBrdDraft({
         tenantId: user.tenantId, projectId, runId, version, project: projectContext(project), sources: sourceInputs,
-        requestedBy: user.id, guardrails: await this.guardrailBrief(project),
+        requestedBy: user.id, guardrails: await this.ai.guardrailBrief(project, "brd"),
       });
       await this.prisma.workflowRun.update({ where: { id: runId }, data: { temporalWorkflowId: wfId } });
     } catch (err) {
@@ -145,7 +125,7 @@ export class BrdService {
       throw err;
     }
     await this.prisma.project.update({ where: { id: projectId }, data: { phase: "BRD" } });
-    const engine = await this.aiKeys.engine(user.id);
+    const engine = await this.ai.keys.engine(user.id, "brd");
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.draft_started", entityType: "document", entityId: doc.id, projectId, data: { version, sources: items.length, engine: engine.provider, model: engine.model } });
     return { documentId: doc.id, runId, version, engine: engine.provider };
   }
@@ -227,7 +207,7 @@ export class BrdService {
     const project = await this.projects.getOrThrow(user, projectId);
     const doc = await this.latest(projectId);
     // Which engine a Generate by this person would use: Claude with their own key, or the placeholder rules.
-    const engine = await this.aiKeys.engine(user.id);
+    const engine = await this.ai.keys.engine(user.id, "brd");
     const sources = await this.prisma.sourceItem.findMany({ where: { projectId }, select: { id: true, title: true, kind: true, docType: true, version: true } });
     if (!doc) return { engine, project, document: null, requirements: [], findings: [], sources, run: null, audit: null, signoff: null, versions: [] };
     const [requirements, findings, run, audit, signoff, versions] = await Promise.all([
@@ -313,7 +293,7 @@ export class BrdService {
 
   // ---------- Deep Audit and submission ----------
 
-  async runAudit(user: AuthUser, documentId: string) {
+  async runAudit(user: AuthUser, documentId: string, consent?: unknown) {
     const doc = await this.docForUser(user, documentId);
     const project = await this.prisma.project.findUniqueOrThrow({ where: { id: doc.projectId } });
     const [reqs, findings] = await Promise.all([
@@ -326,10 +306,11 @@ export class BrdService {
       findings: findings.map((f) => ({ code: f.code, lens: f.lens, severity: f.severity, blocking: f.blocking, status: f.status, question: f.question })),
       document: doc.status === "DRAFTING" ? null : c,
     });
+    await this.ai.keys.assertConsent(user.id, "audit", consent);
     const runId = randomUUID();
     const { report } = await this.temporal.runDeepAudit({
       runId, tenantId: user.tenantId, projectId: doc.projectId, project: projectContext(project), version: doc.version, document: c,
-      requestedBy: user.id, guardrails: await this.guardrailBrief(project),
+      requestedBy: user.id, guardrails: await this.ai.guardrailBrief(project, "audit"),
       requirements: reqs.map((r) => ({ code: r.code, title: r.title, description: r.description, type: r.type, priority: r.priority, citations: r.citations as unknown as Citation[], acceptanceCriteria: r.acceptanceCriteria as unknown as AcceptanceCriterion[], confirmed: r.confirmed })),
       findings: findings.map((f) => ({ code: f.code, lens: f.lens, category: f.category, description: f.description, severity: f.severity, question: f.question, proposedDefault: f.proposedDefault, relatedRequirementCodes: f.relatedRequirementCodes, blocking: f.blocking, status: f.status, answer: f.answer })),
     });
@@ -343,12 +324,12 @@ export class BrdService {
     return audit;
   }
 
-  async submit(user: AuthUser, documentId: string) {
+  async submit(user: AuthUser, documentId: string, consent?: unknown) {
     const doc = await this.docForUser(user, documentId);
     this.assertEditable(doc);
     const n = unconfirmedCount(content(doc));
     if (n > 0) fail("MSG-GEN-03", HttpStatus.CONFLICT, { n });
-    const audit = await this.runAudit(user, documentId);
+    const audit = await this.runAudit(user, documentId, consent);
     if (audit.status === "BLOCKED_HIGH_RISK") {
       return { submitted: false, audit, ...msg("MSG-DOC-01", { n: audit.criticalCount }) };
     }

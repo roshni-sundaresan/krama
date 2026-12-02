@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AiRun } from "@/components/ai-run";
 import { Fragment } from "react";
 import { ActionsMenu } from "@/components/menu";
 import { BRAND_FLOW_LABELS, DOC_TAGS, DOC_TAG_LABELS, DOMAIN_LABELS, ENTITY_LABELS, INTAKE_DOCS, pagesInScope, PROJECT_TYPE_LABELS, type DocTag } from "@krama/shared";
@@ -50,9 +51,7 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
           (brd.document ? (
             <Link href={`/projects/${id}/brd`} className="btn primary">Open BRD</Link>
           ) : (
-            <form action={startDraft.bind(null, id)}>
-              <button className="btn primary" disabled={!readiness.ready} aria-disabled={!readiness.ready} title={readiness.ready ? undefined : "Clear the readiness items first"}>Generate BRD + FSD</button>
-            </form>
+            <AiRun projectId={id} task="brd" label="Generate BRD + FSD" action={startDraft.bind(null, id)} back={`/projects/${id}/intake`} searchParams={searchParams} disabled={!readiness.ready} title={readiness.ready ? undefined : "Clear the readiness items first"} />
           ))}
       </PageHead>
       <Flash searchParams={searchParams} />

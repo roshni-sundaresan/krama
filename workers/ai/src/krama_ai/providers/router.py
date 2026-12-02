@@ -1,4 +1,6 @@
-"""Chooses the provider per call: Claude with the requester's own API key when they saved one, else the default."""
+"""Chooses the provider per call from the requester's own choices: for each Krama task they pick a provider
+(Anthropic, DeepSeek or an OpenAI-compatible service) and a model on their profile. Without a key the default
+provider (the placeholder rules) is used."""
 
 from __future__ import annotations
 
@@ -6,17 +8,32 @@ import json
 import logging
 import threading
 import time
+import urllib.parse
 import urllib.request
 from typing import Any
 
 from krama_ai.gateway import ModelProvider, ModelRequest, ModelResponse
 from krama_ai.providers.anthropic import AnthropicProvider
+from krama_ai.providers.openai_compat import OpenAICompatProvider
 
 log = logging.getLogger(__name__)
 
+# Model task -> Krama capability. Keep in step with AI_TASK_CAPABILITY in packages/shared/src/ai.ts.
+TASK_CAPABILITY = {
+    "extract_requirements": "brd",
+    "lens_findings": "brd",
+    "draft_brd": "brd",
+    "draft_fsd": "fsd",
+    "deep_audit": "audit",
+    "draft_design": "design",
+    "draft_api_spec": "apispec",
+    "draft_test_cases": "testcases",
+}
+PROVIDER_NAMES = {"anthropic": "Anthropic", "deepseek": "DeepSeek", "openai_compatible": "OpenAI-compatible service"}
+
 
 class PerUserProvider:
-    """Looks up the requester's key through the API's internal endpoint (cached briefly, never logged)."""
+    """Looks up the requester's key and model through the API's internal endpoint (cached briefly, never logged)."""
 
     name = "per-user"
 
@@ -27,18 +44,20 @@ class PerUserProvider:
         self.api_url = (api_url or "").rstrip("/")
         self.internal_token = internal_token or ""
         self.ttl = ttl
-        self._cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
         self._lock = threading.Lock()
 
-    def _credentials(self, user_id: str) -> dict[str, Any]:
+    def _credentials(self, user_id: str, capability: str) -> dict[str, Any]:
+        key = (user_id, capability)
         with self._lock:
-            hit = self._cache.get(user_id)
+            hit = self._cache.get(key)
             if hit and hit[0] > time.monotonic():
                 return hit[1]
         if not self.api_url or not self.internal_token:
-            return {"provider": "stub"}
+            return {"provider": "rules"}
+        query = urllib.parse.urlencode({"capability": capability})
         req = urllib.request.Request(
-            f"{self.api_url}/api/internal/ai-credentials/{user_id}",
+            f"{self.api_url}/api/internal/ai-credentials/{urllib.parse.quote(user_id)}?{query}",
             headers={"x-krama-internal-token": self.internal_token},
         )
         try:
@@ -46,15 +65,26 @@ class PerUserProvider:
                 creds = json.loads(res.read().decode("utf-8"))
         except Exception as e:  # noqa: BLE001 - fall back to the default provider
             log.warning("could not read AI credentials for %s: %s", user_id, type(e).__name__)
-            creds = {"provider": "stub"}
+            creds = {"provider": "rules"}
         with self._lock:
-            self._cache[user_id] = (time.monotonic() + self.ttl, creds)
+            self._cache[key] = (time.monotonic() + self.ttl, creds)
         return creds
 
     def generate(self, request: ModelRequest) -> ModelResponse:
         user_id = str(request.payload.get("requestedBy") or "")
-        creds = self._credentials(user_id) if user_id else {"provider": "stub"}
-        if creds.get("provider") == "anthropic" and creds.get("apiKey"):
-            model = str(creds.get("model") or "claude-sonnet-4-5")
-            return AnthropicProvider(str(creds["apiKey"]), model).generate(request)
+        capability = TASK_CAPABILITY.get(request.task, "brd")
+        creds = self._credentials(user_id, capability) if user_id else {"provider": "rules"}
+        provider = creds.get("provider")
+        if creds.get("error"):
+            raise ValueError(str(creds["error"]))
+        if provider in PROVIDER_NAMES and creds.get("apiKey"):
+            model = str(creds.get("model") or "")
+            if not model:
+                raise ValueError("Choose a model for this task on your Krama profile.")
+            if creds.get("protocol") == "anthropic":
+                return AnthropicProvider(str(creds["apiKey"]), model).generate(request)
+            name = PROVIDER_NAMES[str(provider)]
+            return OpenAICompatProvider(name, str(creds.get("baseUrl") or ""), str(creds["apiKey"]), model).generate(
+                request
+            )
         return self.fallback.generate(request)

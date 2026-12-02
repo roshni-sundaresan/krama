@@ -24,6 +24,7 @@ class AnthropicProvider:
     name = "anthropic"
 
     def __init__(self, api_key: str, model: str, max_output_tokens: int = 32000, timeout: float = 1080) -> None:
+        # Shown in token usage and on generated documents.
         self.api_key = api_key
         self.model = model
         self.max_output_tokens = max_output_tokens

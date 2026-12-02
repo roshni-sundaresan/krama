@@ -21,7 +21,7 @@ import { DesignModule } from "./design/design.module.js";
 import { ApiSpecModule } from "./apispec/apispec.module.js";
 import { TestCasesModule } from "./testcases/testcases.module.js";
 import { TestingModule } from "./testing/testing.module.js";
-import { AiKeysModule } from "./ai-keys/ai-keys.module.js";
+import { AiRunModule } from "./ai-run/ai-run.module.js";
 
 @Global()
 @Module({ providers: [{ provide: APP_CONFIG, useFactory: () => loadConfig() }], exports: [APP_CONFIG] })
@@ -51,7 +51,7 @@ class HealthController {
     DesignModule,
     ApiSpecModule,
     TestCasesModule,
-    TestingModule, AiKeysModule, GuardrailsModule, PacksModule, DevModule],
+    TestingModule, AiRunModule, GuardrailsModule, PacksModule, DevModule],
   controllers: [HealthController],
 })
 export class AppModule {}

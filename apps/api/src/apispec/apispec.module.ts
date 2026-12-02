@@ -2,11 +2,12 @@ import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Injectabl
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import { z } from "zod";
-import { API_METHODS, API_TYPES, draftApiSpec, runApiRuleChecks, standardErrors, toOpenApi, type ApiEndpoint, type ApiSpecContent } from "@krama/shared";
+import { API_METHODS, API_TYPES, draftApiSpec, normaliseAiApiSpec, runApiRuleChecks, standardErrors, toOpenApi, type ApiEndpoint, type ApiSpecContent } from "@krama/shared";
 import { CurrentUser, RequirePermission, type AuthUser } from "../common/auth-user.js";
 import { ZodPipe } from "../common/zod.pipe.js";
 import { assertInScope, nextId, StageDocs } from "../common/stage-docs.js";
 import { footerText, renderFile, type FileFormat } from "../common/render.js";
+import { AiRunService } from "../ai-run/ai-run.module.js";
 
 const LABEL = "API specification";
 const Field = z.object({ name: z.string().trim().min(1).max(60), type: z.enum(API_TYPES), required: z.boolean(), validationId: z.string().max(20).optional(), note: z.string().max(300).optional() });
@@ -28,7 +29,7 @@ const DecideSchema = z.object({ decision: z.enum(["APPROVE", "CHANGES"]), note: 
 
 @Injectable()
 export class ApiSpecService {
-  constructor(private readonly s: StageDocs) {}
+  constructor(private readonly s: StageDocs, private readonly ai: AiRunService) {}
 
   private async checks(projectId: string, c: ApiSpecContent) {
     const fsd = await this.s.signedOffFsd(projectId);
@@ -52,13 +53,25 @@ export class ApiSpecService {
     return { ...base, document: { ...doc, content: c }, findings: await this.checks(projectId, c), approvedBy: await this.s.userName(doc.approvedById) };
   }
 
-  async start(user: AuthUser, projectId: string) {
+  async start(user: AuthUser, projectId: string, consent?: unknown) {
     const project = await this.s.projects.getOrThrow(user, projectId);
     assertInScope(project, "api-spec", "The API specification");
     const fsd = await this.s.signedOffFsd(projectId);
     if (!fsd) throw new BadRequestException("The API specification starts once the client has signed off the FSD");
-    const content = draftApiSpec(this.s.fsdContent(fsd), fsd.version, project.name);
-    return this.s.create(user, projectId, "API_SPEC", LABEL, content, { provider: "krama-rules", model: "api-from-fsd", fsdVersion: fsd.version }, "API_SPEC", "api.drafted");
+    await this.s.assertCanCreate(projectId, "API_SPEC", LABEL);
+    const fc = this.s.fsdContent(fsd);
+    const engine = await this.ai.keys.assertConsent(user.id, "apispec", consent);
+    let content = draftApiSpec(fc, fsd.version, project.name);
+    let generation: Record<string, unknown> = { provider: "krama-rules", model: "api-from-fsd", fsdVersion: fsd.version };
+    let aiError: string | undefined;
+    if (engine.provider !== "rules") {
+      const r = await this.ai.run(user, project, "apispec", "draft_api_spec", { fsdVersion: fsd.version, fsd: fc });
+      const ai = r.data ? normaliseAiApiSpec(r.data, { fsd: fc, fsdVersion: fsd.version, projectName: project.name }) : null;
+      if (ai) { content = ai; generation = { provider: engine.provider, model: engine.model, fsdVersion: fsd.version }; }
+      else aiError = r.error ?? "The model returned no usable endpoints";
+    }
+    const doc = await this.s.create(user, projectId, "API_SPEC", LABEL, content, { ...generation, ...(aiError ? { aiError } : {}) }, "API_SPEC", "api.drafted");
+    return { ...doc, aiError };
   }
 
   async updateEndpoint(user: AuthUser, id: string, epId: string, input: Partial<Omit<ApiEndpoint, "id" | "kind" | "aiDrafted">>) {
@@ -151,7 +164,7 @@ export class ApiSpecController {
 
   @Post("projects/:projectId/api-spec/draft")
   @RequirePermission("api.edit")
-  start(@CurrentUser() u: AuthUser, @Param("projectId") p: string) { return this.a.start(u, p); }
+  start(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Body() b: { confirmTokens?: boolean } | undefined) { return this.a.start(u, p, b?.confirmTokens); }
 
   @Patch("api-spec/:id/endpoints/:epId")
   @RequirePermission("api.edit")

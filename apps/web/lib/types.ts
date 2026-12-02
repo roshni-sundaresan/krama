@@ -33,7 +33,7 @@ export interface Gap {
   recommended_default_assumption: string; stakeholder_clarification_question: string;
 }
 /** Which engine a Generate by the signed-in person uses: Claude with their own key, or Krama's placeholder rules. */
-export interface AiEngine { provider: "anthropic" | "stub"; model: string | null; hint: string | null; updatedAt: string | null }
+export interface AiEngine { provider: string; providerLabel: string; model: string | null; hint: string | null }
 
 export interface Workspace {
   engine: AiEngine;

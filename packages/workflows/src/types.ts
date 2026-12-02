@@ -13,6 +13,9 @@ export const PROMPT_VERSIONS = {
   lensFindings: "lenses/2",
   draftBrd: "brd-20/2",
   draftFsd: "fsd/1",
+  draftDesign: "design/1",
+  draftApiSpec: "api-spec/1",
+  draftTestCases: "test-cases/1",
   deepAudit: "deep-audit/1",
 } as const;
 
@@ -153,12 +156,31 @@ export interface DeepAuditOutput {
   usage: TokenUsageRecord[];
 }
 
+/** One model task outside the BRD workflow (UI/UX design brief, API specification, test cases). */
+export type AiTaskName = "draft_design" | "draft_api_spec" | "draft_test_cases";
+export interface AiTaskInput extends AiCallContext {
+  task: AiTaskName;
+  tenantId: string;
+  projectId: string;
+  project: ProjectContext;
+  [key: string]: unknown;
+}
+export interface AiTaskOutput {
+  data: Record<string, unknown>;
+  usage: TokenUsageRecord[];
+}
+export interface AiTaskWorkflowInput {
+  runId: string;
+  input: AiTaskInput;
+}
+
 /** Activity names must match the Python `@activity.defn(name=...)` values. */
 export interface AiActivities {
   extractRequirements(input: ExtractRequirementsInput): Promise<ExtractRequirementsOutput>;
   lensFindings(input: LensFindingsInput): Promise<LensFindingsOutput>;
   draftBrd(input: DraftBrdInput): Promise<DraftBrdOutput>;
   draftFsd(input: DraftFsdInput): Promise<DraftFsdOutput>;
+  runTask(input: AiTaskInput): Promise<AiTaskOutput>;
   deepAudit(input: DeepAuditInput): Promise<DeepAuditOutput>;
 }
 

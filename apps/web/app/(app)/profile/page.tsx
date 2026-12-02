@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { PROJECT_TYPE_LABELS, ROLE_CAN, ROLE_LABELS, type ProjectType, type Role } from "@krama/shared";
-import { removeAiKey, saveAiKey, setTheme } from "@/app/actions";
+import { removeAiKey, saveAiKey, saveAiRouting, setTheme } from "@/app/actions";
 import { Chip, Empty, Flash, PageHead, type SP } from "@/components/ui";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
@@ -13,9 +13,10 @@ interface Profile {
   visibleProjects: number;
 }
 
-interface AiKeyStatus {
-  provider: "anthropic" | "stub"; model: string | null; hint: string | null; updatedAt: string | null;
-  models: { id: string; label: string }[]; defaultModel: string;
+interface AiStatus {
+  keys: { provider: string; label: string; hint: string; baseUrl: string | null; updatedAt: string }[];
+  routing: { capability: string; label: string; provider: string; model: string | null; chosen: boolean }[];
+  providers: { id: string; label: string; defaultModel: string; models: { id: string; label: string; priceIn: number; priceOut: number }[]; keyHint: string; consoleUrl: string | null; needsBaseUrl: boolean }[];
 }
 
 const THEMES = [
@@ -27,9 +28,9 @@ const THEMES = [
 /** The signed-in person's account, what they can do, their projects and their display preference. */
 export default async function ProfilePage({ searchParams }: { searchParams: SP }) {
   await requireUser();
-  const [pr, ai] = await Promise.all([api<Profile>("/profile"), api<AiKeyStatus>("/me/ai-key")]);
-  const model = ai.model ?? ai.defaultModel;
-  const knownModel = ai.models.some((m) => m.id === model);
+  const [pr, ai] = await Promise.all([api<Profile>("/profile"), api<AiStatus>("/me/ai")]);
+  const saved = new Set(ai.keys.map((k) => k.provider));
+  const providerLabel = new Map(ai.providers.map((x) => [x.id, x.label]));
   const u = pr.user;
   const theme = (await cookies()).get("krama-theme")?.value ?? "light";
   const superAdmin = u.roles.includes("SuperAdmin");
@@ -83,6 +84,41 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
               </table>
             )}
           </section>
+
+          <section className="card col" id="ai-tasks">
+            <h2>AI provider and model per task</h2>
+            <p className="small muted" style={{ margin: 0 }}>Choose which of your keys and which model each Krama step uses. Tasks left on the first option use your first saved key with its recommended model.</p>
+            {ai.keys.length === 0 ? (
+              <Empty>Add a key under AI keys first.</Empty>
+            ) : (
+              <form action={saveAiRouting.bind(null, ai.routing.map((r) => r.capability))} className="col" style={{ gap: 10 }}>
+                <datalist id="ai-models">
+                  {ai.providers.filter((x) => saved.has(x.id)).flatMap((x) => x.models.map((m) => <option key={m.id} value={m.id}>{x.label}: {m.label} · ${m.priceIn} in / ${m.priceOut} out per million tokens</option>))}
+                </datalist>
+                <table className="t">
+                  <thead><tr><th>Task</th><th>Provider</th><th>Model</th></tr></thead>
+                  <tbody>
+                    {ai.routing.map((r) => (
+                      <tr key={r.capability}>
+                        <td className="small">{r.label}{!r.chosen && <div className="tiny muted">Default</div>}</td>
+                        <td>
+                          <select name={`provider_${r.capability}`} className="input" defaultValue={r.provider} aria-label={`Provider for ${r.label}`}>
+                            {ai.keys.map((k) => <option key={k.provider} value={k.provider}>{providerLabel.get(k.provider) ?? k.provider}</option>)}
+                            <option value="rules">Placeholder rules (no tokens)</option>
+                          </select>
+                        </td>
+                        <td>
+                          <input name={`model_${r.capability}`} className="input" defaultValue={r.model ?? ""} list="ai-models" placeholder="Recommended model" aria-label={`Model for ${r.label}`} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="tiny muted" style={{ margin: 0 }}>Type any model id your provider offers, or pick a suggestion. Leave it empty for the provider&apos;s recommended model; a model from another provider is reset to the recommended one.</p>
+                <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Save choices</button>
+              </form>
+            )}
+          </section>
         </div>
 
         <div className="col" style={{ gap: 20 }}>
@@ -98,41 +134,36 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
           </section>
 
           <section className="card col" id="ai">
-            <div className="between">
-              <h2>AI drafting</h2>
-              {ai.provider === "anthropic" ? <Chip tone="ok">Claude · key ••••{ai.hint}</Chip> : <Chip tone="warn">No key: placeholder rules</Chip>}
-            </div>
+            <h2>AI keys</h2>
             <p className="small muted" style={{ margin: 0 }}>
-              Add your own Anthropic API key so Generate writes a full BRD and FSD from the project&apos;s documents, following the project&apos;s guardrails.
-              The key is used only for generations you start. It is stored encrypted and never shown again.
+              Add your own API key once, here. Krama uses it only for runs you start, always asks before spending tokens, and applies the project&apos;s guardrails.
+              Keys are stored encrypted and never shown again.
             </p>
+            {ai.keys.length === 0 && <div className="notice warn small">No key yet: every AI step uses Krama&apos;s placeholder rules, which only copy matching lines.</div>}
+            {ai.keys.map((k) => (
+              <form key={k.provider} action={removeAiKey.bind(null, k.provider)} className="between small" style={{ gap: 8, borderBottom: "1px solid var(--line)", paddingBottom: 8 }}>
+                <span className="col" style={{ gap: 0 }}><b>{k.label}</b><span className="tiny muted">Key ••••{k.hint}{k.baseUrl ? ` · ${k.baseUrl}` : ""} · saved {fmtDate(k.updatedAt)}</span></span>
+                <button className="btn sm">Remove</button>
+              </form>
+            ))}
             <form action={saveAiKey} className="col" style={{ gap: 8 }}>
               <label className="f">
-                {ai.provider === "anthropic" ? "Replace API key (leave empty to keep the saved one)" : "Anthropic API key"}
-                <input name="apiKey" type="password" className="input" autoComplete="off" spellCheck={false} placeholder="sk-ant-…" required={ai.provider !== "anthropic"} />
-              </label>
-              <label className="f">
-                Model
-                <select name="model" className="input" defaultValue={knownModel ? model : "other"}>
-                  {ai.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-                  <option value="other">Other model id…</option>
+                Provider
+                <select name="provider" className="input" defaultValue={ai.providers.find((x) => !saved.has(x.id))?.id ?? "anthropic"}>
+                  {ai.providers.map((x) => <option key={x.id} value={x.id}>{x.label}{saved.has(x.id) ? " (replace key)" : ""}</option>)}
                 </select>
               </label>
               <label className="f">
-                Other model id (only when Other is chosen)
-                <input name="customModel" className="input" defaultValue={knownModel ? "" : model} placeholder="claude-…" />
+                API key
+                <input name="apiKey" type="password" className="input" autoComplete="off" spellCheck={false} required placeholder="Paste the key (sk-ant-… for Anthropic, sk-… for DeepSeek)" />
               </label>
-              <div className="row" style={{ gap: 8 }}>
-                <button className="btn sm primary">{ai.provider === "anthropic" ? "Save" : "Save key"}</button>
-              </div>
+              <label className="f">
+                Base URL (only for Other, OpenAI-compatible)
+                <input name="baseUrl" type="url" className="input" placeholder="https://api.example.com/v1" />
+              </label>
+              <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Save key</button>
             </form>
-            {ai.provider === "anthropic" && (
-              <form action={removeAiKey} className="row" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-                <span className="tiny muted" style={{ flex: 1 }}>Saved {ai.updatedAt ? fmtDate(ai.updatedAt) : ""}. Usage is billed to your Anthropic account.</span>
-                <button className="btn sm">Remove key</button>
-              </form>
-            )}
-            <p className="tiny muted" style={{ margin: 0 }}>Get a key at console.anthropic.com → API keys. Personal data in documents is masked before it is sent.</p>
+            <p className="tiny muted" style={{ margin: 0 }}>Keys: {ai.providers.filter((x) => x.consoleUrl).map((x) => `${x.label} at ${x.consoleUrl}`).join("; ")}. Usage is billed to your own account with the provider. Personal data in documents is masked before it is sent.</p>
           </section>
 
           <section className="card col">

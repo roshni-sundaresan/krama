@@ -15,6 +15,7 @@ export interface DesignScreen {
   states: Record<DesignState, boolean>;
   tokensOnly: boolean; // colours, type and spacing from design tokens (DES-G01)
   a11yNotes: string; // focus order, labels, contrast, screen reader text
+  brief?: string; // AI-written design brief: layout, components, content, interactions and states
   ready: boolean; // designer marks it ready for hand-off
 }
 

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AiRun } from "@/components/ai-run";
 import { outOfScope } from "@/components/scope";
 import { testBasisLabel, TEST_PRIORITIES, TEST_TYPES, type TestCase, type TestCaseContent } from "@krama/shared";
 import { addTestCase, confirmAllTests, decideTestCases, generateTestCasesAction, removeTestCase, saveTestCase, submitTestCases } from "@/app/actions";
@@ -74,7 +75,7 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
               Krama writes test cases from BRD acceptance criteria, FSD functions and exceptions, validations{api ? ` and the API specification v${api.version}` : ""}. It also covers the security rules in your guardrails, plus accessibility when the project requires it. Every case is traced to the IDs it proves.
             </p>
             {!api && <p className="small" style={{ margin: 0 }}><Chip tone="warn">No approved API spec yet</Chip> API test cases are added when you regenerate after the Tech Architect approves it.</p>}
-            {can(user, "tests.edit") ? <form action={generateTestCasesAction.bind(null, id)}><button className="btn primary">Generate test cases</button></form> : <p className="small muted" style={{ margin: 0 }}>The Lead Tester or a tester generates these.</p>}
+            {can(user, "tests.edit") ? <AiRun projectId={id} task="testcases" label="Generate test cases" action={generateTestCasesAction.bind(null, id)} back={`/projects/${id}/test-cases`} searchParams={searchParams} /> : <p className="small muted" style={{ margin: 0 }}>The Lead Tester or a tester generates these.</p>}
           </section>
         ) : (
           <NotYet title="Test cases are generated after the client signs off the FSD" text="Get the FSD reviewed, approved by the BA Lead and signed off by the client first." href={`/projects/${id}/fsd`} linkLabel="Open FSD" />
@@ -109,7 +110,7 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
       {apiNewer && can(user, "tests.edit") && doc.status !== "IN_REVIEW" && (
         <div className="notice warn between">
           <span>API specification v{api.version} is approved, but these cases were not built from it. Regenerate to add its contract and auth tests (TST-G03). This creates v{doc.version + 1}{doc.status === "APPROVED" ? " for the Lead Tester to approve again; rounds already run keep their results" : ""}.</span>
-          <form action={generateTestCasesAction.bind(null, id)}><button className="btn sm">Regenerate</button></form>
+          <AiRun projectId={id} task="testcases" label="Regenerate" primary={false} action={generateTestCasesAction.bind(null, id)} back={`/projects/${id}/test-cases`} searchParams={searchParams} />
         </div>
       )}
 

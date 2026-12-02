@@ -1,4 +1,5 @@
 import { DESIGN_STATES, designBasisLabel, type DesignContent } from "@krama/shared";
+import { AiRun } from "@/components/ai-run";
 import { outOfScope } from "@/components/scope";
 import { addDesignScreen, decideDesign, saveDesignScreen, saveDesignSettings, signoffDesign, startDesign, submitDesign } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
@@ -41,7 +42,9 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
                 : `Krama creates one design entry for each screen in the ${basis.kind === "BRIEF" ? "brand brief" : "FSD"} v${basis.version} (${basis.screens} screens).`}{" "}
               For each screen the designer links the Figma frame, confirms every state and the tokens, and adds accessibility notes. The UI/UX Lead then approves it.
             </p>
-            {can(user, "design.edit") ? <form action={startDesign.bind(null, id)}><button className="btn primary">{basis.kind === "NONE" ? "Start design" : `Start from ${basis.kind === "BRIEF" ? "brand brief" : "FSD"} v${basis.version}`}</button></form> : <p className="small muted" style={{ margin: 0 }}>The UI/UX Lead or a designer starts this.</p>}
+            {can(user, "design.edit") ? (basis.kind === "FSD"
+              ? <AiRun projectId={id} task="design" label={`Start from FSD v${basis.version}`} action={startDesign.bind(null, id)} back={`/projects/${id}/design`} searchParams={searchParams} />
+              : <form action={startDesign.bind(null, id)}><button className="btn primary">{basis.kind === "NONE" ? "Start design" : `Start from brand brief v${basis.version}`}</button></form>) : <p className="small muted" style={{ margin: 0 }}>The UI/UX Lead or a designer starts this.</p>}
           </section>
         ) : (p as { projectType?: string }).projectType === "BRAND_REFRESH" ? (
           <NotYet title="Design starts after the client signs off the brand brief" text="Complete the brand brief, get it approved by the BA Lead and record the client's sign-off first." href={`/projects/${id}/brand-brief`} linkLabel="Open brand brief" />
@@ -100,6 +103,12 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
               <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                 {DESIGN_STATES.map((st) => <Chip key={st} tone={s.states[st] ? "ok" : "warn"}>{st}{s.states[st] ? " ✓" : ""}</Chip>)}
               </div>
+              {s.brief && (
+                <details className="small">
+                  <summary><b>AI design brief</b> <span className="tiny muted">(layout, components, content, states)</span></summary>
+                  <div style={{ whiteSpace: "pre-line", marginTop: 6 }}>{s.brief}</div>
+                </details>
+              )}
               <p className="small" style={{ margin: 0 }}><b>Accessibility:</b> {s.a11yNotes || <span className="muted">no notes yet</span>}</p>
               {editable && (
                 <details>

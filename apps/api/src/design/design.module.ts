@@ -2,12 +2,13 @@ import { BadRequestException, Body, Controller, Get, HttpCode, Injectable, Modul
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import { z } from "zod";
-import { DESIGN_STATES, designBasisLabel, draftDesign, isBrandLight, runDesignRuleChecks, SignoffSchema, type BrandBriefContent, type DesignContent, type DesignScreen, type FsdContent, type SignoffInput } from "@krama/shared";
+import { DESIGN_STATES, designBasisLabel, draftDesign, normaliseAiDesign, isBrandLight, runDesignRuleChecks, SignoffSchema, type BrandBriefContent, type DesignContent, type DesignScreen, type FsdContent, type SignoffInput } from "@krama/shared";
 import type { Project } from "@prisma/client";
 import { CurrentUser, RequirePermission, type AuthUser } from "../common/auth-user.js";
 import { ZodPipe } from "../common/zod.pipe.js";
 import { assertInScope, StageDocs } from "../common/stage-docs.js";
 import { footerText, renderFile, type FileFormat } from "../common/render.js";
+import { AiRunService } from "../ai-run/ai-run.module.js";
 
 const LABEL = "UI/UX design";
 const url = z.string().trim().max(500).refine((v) => v === "" || /^https?:\/\//i.test(v), "Links must start with http:// or https://");
@@ -25,7 +26,7 @@ const DecideSchema = z.object({ decision: z.enum(["APPROVE", "CHANGES"]), note: 
 
 @Injectable()
 export class DesignService {
-  constructor(private readonly s: StageDocs) {}
+  constructor(private readonly s: StageDocs, private readonly ai: AiRunService) {}
 
   /**
    * What the design is built from: the signed-off FSD (full flow), the signed-off brand brief (brand refresh,
@@ -58,14 +59,30 @@ export class DesignService {
     return { ...base, document: { ...doc, content: c }, findings: await this.checks(projectId, c), signoff: await this.s.signoffOf(doc.id), approvedBy: await this.s.userName(doc.approvedById) };
   }
 
-  async start(user: AuthUser, projectId: string) {
+  async start(user: AuthUser, projectId: string, consent?: unknown) {
     const project = await this.s.projects.getOrThrow(user, projectId);
     assertInScope(project, "design", "UI/UX design");
     const b = await this.basis(project);
     if (b?.kind === "NONE") await this.s.assertIntakeReady(projectId);
     if (!b) throw new BadRequestException(isBrandLight(project) ? "UI/UX design starts once the client has signed off the brand brief" : "UI/UX design starts once the client has signed off the FSD");
+    await this.s.assertCanCreate(projectId, "UIUX_DESIGN", LABEL);
     const content = draftDesign({ screens: b.screens } as unknown as FsdContent, b.version ?? 0);
-    return this.s.create(user, projectId, "UIUX_DESIGN", LABEL, { ...content, basis: b.kind }, { provider: "krama-rules", model: `design-from-${b.kind.toLowerCase()}`, basisVersion: b.version ?? null }, "DESIGN", "design.started");
+    let generation: Record<string, unknown> = { provider: "krama-rules", model: `design-from-${b.kind.toLowerCase()}`, basisVersion: b.version ?? null };
+    let aiError: string | undefined;
+    let out: typeof content = content;
+    // With an FSD to work from, the model writes a design brief and accessibility notes per screen (Design guardrails applied).
+    if (b.kind === "FSD" && content.screens.length) {
+      const engine = await this.ai.keys.assertConsent(user.id, "design", consent);
+      if (engine.provider !== "rules") {
+        const fsd = (await this.s.signedOffFsd(projectId))!;
+        const r = await this.ai.run(user, project, "design", "draft_design", { fsdVersion: fsd.version, fsd: this.s.fsdContent(fsd), screens: content.screens.map((x) => ({ scrId: x.scrId, title: x.title, functionIds: x.functionIds })) });
+        const ai = r.data ? normaliseAiDesign(r.data, content) : null;
+        if (ai) { out = ai; generation = { provider: engine.provider, model: engine.model, basisVersion: b.version ?? null }; }
+        else aiError = r.error ?? "The model returned no usable design brief";
+      }
+    }
+    const doc = await this.s.create(user, projectId, "UIUX_DESIGN", LABEL, { ...out, basis: b.kind }, { ...generation, ...(aiError ? { aiError } : {}) }, "DESIGN", "design.started");
+    return { ...doc, aiError };
   }
 
   async addScreen(user: AuthUser, id: string, input: { title: string; ref?: string }) {
@@ -146,7 +163,7 @@ export class DesignController {
 
   @Post("projects/:projectId/design/start")
   @RequirePermission("design.edit")
-  start(@CurrentUser() u: AuthUser, @Param("projectId") p: string) { return this.d.start(u, p); }
+  start(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Body() b: { confirmTokens?: boolean } | undefined) { return this.d.start(u, p, b?.confirmTokens); }
 
   @Patch("design/:id/screens/:dsnId")
   @RequirePermission("design.edit")

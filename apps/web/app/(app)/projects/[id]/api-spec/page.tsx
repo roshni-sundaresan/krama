@@ -1,4 +1,5 @@
 import { API_METHODS, type ApiField, type ApiSpecContent } from "@krama/shared";
+import { AiRun } from "@/components/ai-run";
 import { outOfScope } from "@/components/scope";
 import { addApiEndpoint, confirmAllApi, decideApiSpec, draftApiSpecAction, removeApiEndpoint, saveApiEndpoint, saveApiSettings, submitApiSpec } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
@@ -50,7 +51,7 @@ export default async function ApiSpecPage({ params, searchParams }: { params: Pr
           <section className="card col" style={{ maxWidth: 760 }}>
             <h2>Ready to draft the API specification</h2>
             <p className="muted" style={{ margin: 0 }}>Krama drafts one endpoint for each FSD function, with its fields taken from the linked screens. It also drafts one contract for each integration, plus standard error responses. You confirm each endpoint. The result exports as OpenAPI 3.1.</p>
-            {can(user, "api.edit") ? <form action={draftApiSpecAction.bind(null, id)}><button className="btn primary">Draft from FSD v{fsd.version}</button></form> : <p className="small muted" style={{ margin: 0 }}>The Tech Architect or a developer starts this.</p>}
+            {can(user, "api.edit") ? <AiRun projectId={id} task="apispec" label={`Draft from FSD v${fsd.version}`} action={draftApiSpecAction.bind(null, id)} back={`/projects/${id}/api-spec`} searchParams={searchParams} /> : <p className="small muted" style={{ margin: 0 }}>The Tech Architect or a developer starts this.</p>}
           </section>
         ) : (
           <NotYet title="The API specification starts after the client signs off the FSD" text="Get the FSD reviewed, approved by the BA Lead and signed off by the client first." href={`/projects/${id}/fsd`} linkLabel="Open FSD" />

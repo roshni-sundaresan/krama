@@ -505,7 +505,15 @@ def draft_fsd(payload: dict[str, Any]) -> dict[str, Any]:
     return {"fsd": None}
 
 
+def no_model(payload: dict[str, Any]) -> dict[str, Any]:
+    """Tasks only a real model can do; the API keeps its rule-based draft."""
+    return {}
+
+
 HANDLERS = {
+    "draft_design": no_model,
+    "draft_api_spec": no_model,
+    "draft_test_cases": no_model,
     "extract_requirements": extract_requirements,
     "lens_findings": lens_findings,
     "draft_brd": draft_brd,

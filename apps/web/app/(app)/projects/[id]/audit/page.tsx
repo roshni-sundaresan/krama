@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AiRun } from "@/components/ai-run";
 import { outOfScope } from "@/components/scope";
 import { decideBrd, recordSignoff, runAudit, withdrawSignoff } from "@/app/actions";
 import { Chip, Empty, Flash, NotFound, PageHead, type SP, type Tone } from "@/components/ui";
@@ -49,7 +50,7 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
         <Link href={`/projects/${id}/brd`} className="btn">Back to BRD</Link>
         {audit && <a className="btn" href={`/api/audit/${id}`}>Download audit (JSON)</a>}
         {can(user, "brd.submit") && (doc.status === "DRAFT" || doc.status === "CHANGES_REQUESTED") && (
-          <form action={runAudit.bind(null, id, doc.id)}><button className="btn">Run Deep Audit only</button></form>
+          <AiRun projectId={id} task="audit" label="Run Deep Audit only" primary={false} action={runAudit.bind(null, id, doc.id)} back={`/projects/${id}/audit`} searchParams={searchParams} />
         )}
       </PageHead>
       <Flash searchParams={searchParams} />

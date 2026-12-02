@@ -70,11 +70,17 @@ export class StageDocs {
   }
 
   /** New version from a generator; an editable previous version is superseded. */
-  async create(user: AuthUser, projectId: string, type: DocumentType, label: string, content: unknown, generation: Record<string, unknown>, phase: Phase | null, action: string, opts: { reviseApproved?: boolean } = {}) {
+  /** Throws when a new version cannot start now. Checked before any model call so no tokens are spent for nothing. */
+  async assertCanCreate(projectId: string, type: DocumentType, label: string, opts: { reviseApproved?: boolean } = {}) {
     const prev = await this.latest(projectId, type);
     const locked = opts.reviseApproved ? ["IN_REVIEW"] : ["IN_REVIEW", "APPROVED", "CLIENT_SIGNED_OFF"];
     if (prev && locked.includes(prev.status))
       throw new ConflictException(`${label} v${prev.version} is ${lower(prev.status)}; a new version cannot start now`);
+    return prev;
+  }
+
+  async create(user: AuthUser, projectId: string, type: DocumentType, label: string, content: unknown, generation: Record<string, unknown>, phase: Phase | null, action: string, opts: { reviseApproved?: boolean } = {}) {
+    const prev = await this.assertCanCreate(projectId, type, label, opts);
     const version = (prev?.version ?? 0) + 1;
     const doc = await this.prisma.$transaction(async (tx) => {
       // An approved version stays in force (rounds keep using it) until its revision is approved.

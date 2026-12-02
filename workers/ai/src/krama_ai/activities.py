@@ -43,6 +43,17 @@ def _valid_citations(citations: list[dict[str, Any]], known: set[str]) -> list[d
     return [c for c in citations if str(c.get("sourceItemId")) in known and c.get("quote")]
 
 
+def _clean(value: Any) -> Any:
+    """Output scan on every string the model returned."""
+    if isinstance(value, str):
+        return scrub(value)
+    if isinstance(value, list):
+        return [_clean(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _clean(v) for k, v in value.items()}
+    return value
+
+
 class AiActivities:
     def __init__(self, gateway: ModelGateway) -> None:
         self.gateway = gateway
@@ -107,16 +118,16 @@ class AiActivities:
         if not isinstance(fsd, dict):
             return {"fsd": None, "usage": usage}
 
-        def clean(value: Any) -> Any:
-            if isinstance(value, str):
-                return scrub(value)
-            if isinstance(value, list):
-                return [clean(v) for v in value]
-            if isinstance(value, dict):
-                return {k: clean(v) for k, v in value.items()}
-            return value
+        return {"fsd": _clean(fsd), "usage": usage}
 
-        return {"fsd": clean(fsd), "usage": usage}
+    @activity.defn(name="runTask")
+    def run_task(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """One model task for a later phase (UI/UX brief, API specification, test cases). The API normalises it."""
+        task = str(payload.get("task", ""))
+        if task not in {"draft_design", "draft_api_spec", "draft_test_cases"}:
+            raise ValueError(f"unknown task {task!r}")
+        data, usage = self._call(task, {k: v for k, v in payload.items() if k != "task"})
+        return {"data": _clean(data), "usage": usage}
 
     @activity.defn(name="deepAudit")
     def deep_audit(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -131,4 +142,11 @@ class AiActivities:
         return {"report": report, "usage": usage}
 
     def all(self) -> list[Any]:
-        return [self.extract_requirements, self.lens_findings, self.draft_brd, self.draft_fsd, self.deep_audit]
+        return [
+            self.extract_requirements,
+            self.lens_findings,
+            self.draft_brd,
+            self.draft_fsd,
+            self.run_task,
+            self.deep_audit,
+        ]

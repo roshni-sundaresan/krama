@@ -21,7 +21,9 @@ def test_no_requester_uses_fallback():
 def test_requester_with_key_uses_anthropic_stream():
     p = PerUserProvider(StubProvider(), "http://api", "t" * 20)
     creds = io.BytesIO(
-        json.dumps({"provider": "anthropic", "apiKey": "sk-ant-x", "model": "claude-sonnet-4-5"}).encode()
+        json.dumps(
+            {"provider": "anthropic", "protocol": "anthropic", "apiKey": "sk-ant-x", "model": "claude-sonnet-5-5"}
+        ).encode()
     )
     stream = [
         b'data: {"type":"message_start","message":{"usage":{"input_tokens":120}}}\n',
@@ -49,7 +51,61 @@ def test_requester_with_key_uses_anthropic_stream():
 
     with mock.patch("urllib.request.urlopen", fake_urlopen):
         out = p.generate(_req({"requestedBy": "u1"}))
-    assert out.provider == "anthropic" and out.model_id == "claude-sonnet-4-5"
+    assert out.provider == "anthropic" and out.model_id == "claude-sonnet-5-5"
     assert out.data == {"fsd": {"title": "T"}}
     assert out.input_tokens == 120 and out.output_tokens == 9
-    assert calls[0].endswith("/api/internal/ai-credentials/u1") and calls[1] == anth.API_URL
+    assert "/api/internal/ai-credentials/u1?capability=fsd" in calls[0] and calls[1] == anth.API_URL
+
+
+def test_deepseek_route_uses_openai_style_stream():
+    p = PerUserProvider(StubProvider(), "http://api", "t" * 20)
+    creds = {
+        "provider": "deepseek",
+        "protocol": "openai",
+        "baseUrl": "https://api.deepseek.com",
+        "apiKey": "sk-deep",
+        "model": "deepseek-v4-pro",
+    }
+    stream = [
+        b'data: {"choices":[{"delta":{"content":"{\\"cases\\": []}"}}]}\n',
+        b'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":7}}\n',
+        b"data: [DONE]\n",
+    ]
+    seen = {}
+
+    class Resp(list):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        if "ai-credentials" in req.full_url:
+            assert "capability=testcases" in req.full_url
+            return mock.MagicMock(__enter__=lambda s: io.BytesIO(json.dumps(creds).encode()), __exit__=lambda *a: False)
+        seen["url"] = req.full_url
+        seen["auth"] = req.headers["Authorization"]
+        seen["body"] = json.loads(req.data)
+        return Resp(stream)
+
+    req = ModelRequest(task="draft_test_cases", tier="sonnet", system="s", prompt="p", payload={"requestedBy": "u2"})
+    with mock.patch("urllib.request.urlopen", fake_urlopen):
+        out = p.generate(req)
+    assert seen["url"] == "https://api.deepseek.com/chat/completions"
+    assert seen["auth"] == "Bearer sk-deep"
+    assert seen["body"]["model"] == "deepseek-v4-pro" and seen["body"]["response_format"] == {"type": "json_object"}
+    assert out.provider == "DeepSeek" and out.data == {"cases": []}
+    assert out.input_tokens == 50 and out.output_tokens == 7
+
+
+def test_rules_choice_uses_fallback():
+    p = PerUserProvider(StubProvider(), "http://api", "t" * 20)
+    with mock.patch(
+        "urllib.request.urlopen",
+        lambda req, timeout=None: mock.MagicMock(
+            __enter__=lambda s: io.BytesIO(b'{"provider":"rules"}'), __exit__=lambda *a: False
+        ),
+    ):
+        out = p.generate(_req({"requestedBy": "u3"}))
+    assert out.provider == "stub"

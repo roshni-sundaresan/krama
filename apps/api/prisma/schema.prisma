@@ -217,18 +217,32 @@ model User {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
-  /// Personal Anthropic API key for AI drafting, AES-256-GCM encrypted; never returned by the API.
-  aiApiKeyEnc    String?
-  /// Last four characters, shown so the person can tell which key is saved.
-  aiKeyHint      String?
-  /// Claude model id for this person's AI drafting, for example claude-sonnet-4-5.
-  aiModel        String?
-  aiKeyUpdatedAt DateTime?
+  /// Per-task provider and model choice, for example {"brd":{"provider":"anthropic","model":"claude-sonnet-5-5"}}.
+  aiRouting Json?
 
   memberships ProjectMember[]
+  aiKeys      UserAiKey[]
 
   @@unique([tenantId, email])
   @@index([tenantId])
+}
+
+/// A person's own API key for one AI provider (Anthropic, DeepSeek or an OpenAI-compatible service).
+/// The key is AES-256-GCM encrypted and never returned by the API.
+model UserAiKey {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider  String
+  keyEnc    String
+  /// Last four characters, shown so the person can tell which key is saved.
+  hint      String
+  /// Only for OpenAI-compatible services.
+  baseUrl   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, provider])
 }
 
 model ProjectMember {

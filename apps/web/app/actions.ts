@@ -25,6 +25,13 @@ async function mutate(back: string, ok: string | ((result: unknown) => string), 
 }
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
+/** The person ticked "use my tokens" on the confirmation card (see components/ai-run.tsx). */
+const consentOf = (fd?: FormData) => ({ confirmTokens: fd?.get("confirmTokens") === "yes" });
+/** Notice after a model-backed generation: says when the model failed and the rules were used instead. */
+const aiDone = (what: string) => (r: unknown) => {
+  const e = (r as { aiError?: string } | null)?.aiError;
+  return e ? `${what} with the placeholder rules: the AI step failed (${e})` : `${what}`;
+};
 const bool = (fd: FormData, k: string) => fd.get(k) === "on" || fd.get(k) === "true";
 
 // ---------- auth ----------
@@ -110,13 +117,13 @@ export async function confirmMasking(projectId: string, sourceId: string) {
 }
 
 // ---------- BRD ----------
-export async function startDraft(projectId: string) {
+export async function startDraft(projectId: string, fd?: FormData) {
   await mutate(
     `/projects/${projectId}/brd`,
-    (r) => ((r as { engine?: string })?.engine === "anthropic"
-      ? "Claude is writing the BRD and FSD from the masked intake pack. This can take a few minutes."
-      : "Krama is drafting the BRD and FSD with the placeholder rules. Add your Anthropic API key on your profile for a full AI draft."),
-    () => post(`/projects/${projectId}/brd/draft`),
+    (r) => ((r as { engine?: string })?.engine && (r as { engine?: string }).engine !== "rules"
+      ? "The AI is writing the BRD and FSD from the masked intake pack. This can take a few minutes."
+      : "Krama is drafting the BRD and FSD with the placeholder rules. Add your AI key on your profile for a full AI draft."),
+    () => post(`/projects/${projectId}/brd/draft`, consentOf(fd)),
   );
 }
 
@@ -147,11 +154,11 @@ export async function findingAction(projectId: string, findingId: string, back: 
   await mutate(back, "Question updated", () => post(`/findings/${findingId}`, { action: str(fd, "op"), answer: str(fd, "answer") || undefined }));
 }
 
-export async function submitBrd(projectId: string, documentId: string) {
+export async function submitBrd(projectId: string, documentId: string, fd?: FormData) {
   let error: string | undefined;
   let result: { submitted: boolean; message?: string } | undefined;
   try {
-    result = await post<{ submitted: boolean; message?: string }>(`/documents/${documentId}/submit`);
+    result = await post<{ submitted: boolean; message?: string }>(`/documents/${documentId}/submit`, consentOf(fd));
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
@@ -161,8 +168,8 @@ export async function submitBrd(projectId: string, documentId: string) {
   redirect(`/projects/${projectId}/audit?ok=${encodeURIComponent("Deep Audit passed the gate. BRD submitted to the BA Lead")}`);
 }
 
-export async function runAudit(projectId: string, documentId: string) {
-  await mutate(`/projects/${projectId}/audit`, "Deep Audit finished", () => post(`/documents/${documentId}/audit`));
+export async function runAudit(projectId: string, documentId: string, fd?: FormData) {
+  await mutate(`/projects/${projectId}/audit`, "Deep Audit finished", () => post(`/documents/${documentId}/audit`, consentOf(fd)));
 }
 
 export async function decideBrd(projectId: string, documentId: string, fd: FormData) {
@@ -394,8 +401,8 @@ const signoffOf = (fd: FormData) => ({ signedByName: str(fd, "signedByName"), si
 // ---------- UI/UX design ----------
 const designBack = (projectId: string) => `/projects/${projectId}/design`;
 
-export async function startDesign(projectId: string) {
-  await mutate(designBack(projectId), "Design hand-off started from the signed-off FSD", () => post(`/projects/${projectId}/design/start`));
+export async function startDesign(projectId: string, fd?: FormData) {
+  await mutate(designBack(projectId), aiDone("Design hand-off started"), () => post(`/projects/${projectId}/design/start`, consentOf(fd)));
 }
 
 export async function saveDesignScreen(projectId: string, docId: string, dsnId: string, fd: FormData) {
@@ -444,8 +451,8 @@ function apiErrors(fd: FormData) {
   });
 }
 
-export async function draftApiSpecAction(projectId: string) {
-  await mutate(apiBack(projectId), "API specification drafted from the signed-off FSD", () => post(`/projects/${projectId}/api-spec/draft`));
+export async function draftApiSpecAction(projectId: string, fd?: FormData) {
+  await mutate(apiBack(projectId), aiDone("API specification drafted from the signed-off FSD"), () => post(`/projects/${projectId}/api-spec/draft`, consentOf(fd)));
 }
 
 export async function saveApiEndpoint(projectId: string, docId: string, epId: string, fd: FormData) {
@@ -486,8 +493,8 @@ export async function decideApiSpec(projectId: string, docId: string, fd: FormDa
 // ---------- test cases ----------
 const testsBack = (projectId: string, q = "") => `/projects/${projectId}/test-cases${q}`;
 
-export async function generateTestCasesAction(projectId: string) {
-  await mutate(testsBack(projectId), "Test cases generated", () => post(`/projects/${projectId}/test-cases/generate`));
+export async function generateTestCasesAction(projectId: string, fd?: FormData) {
+  await mutate(testsBack(projectId), aiDone("Test cases generated"), () => post(`/projects/${projectId}/test-cases/generate`, consentOf(fd)));
 }
 
 export async function saveTestCase(projectId: string, docId: string, tcId: string, q: string, fd: FormData) {
@@ -663,17 +670,21 @@ export async function deleteProject(projectId: string, fd: FormData) {
 
 // ---------- profile ----------
 export async function saveAiKey(fd: FormData) {
-  const apiKey = str(fd, "apiKey");
-  const model = str(fd, "model") === "other" ? str(fd, "customModel") : str(fd, "model");
+  const provider = str(fd, "provider");
   await mutate(
     "/profile#ai",
-    (r) => (apiKey ? ((r as { verified?: boolean })?.verified ? "API key saved and checked with Anthropic" : "API key saved. Krama could not reach Anthropic to check it; it will be checked on the first Generate.") : "Model saved"),
-    () => api("/me/ai-key", { method: "PUT", body: JSON.stringify({ apiKey: apiKey || undefined, model: model || undefined }) }),
+    (r) => ((r as { verified?: boolean })?.verified ? "API key saved and checked with the provider" : "API key saved. Krama could not reach the provider to check it; it is checked on the first run."),
+    () => api("/me/ai/keys", { method: "PUT", body: JSON.stringify({ provider, apiKey: str(fd, "apiKey"), baseUrl: str(fd, "baseUrl") || undefined }) }),
   );
 }
 
-export async function removeAiKey() {
-  await mutate("/profile#ai", "API key removed. Generate now uses the placeholder rules.", () => api("/me/ai-key", { method: "DELETE" }));
+export async function removeAiKey(provider: string) {
+  await mutate("/profile#ai", "API key removed. Tasks that used it now use the next saved key, or the placeholder rules.", () => api(`/me/ai/keys/${encodeURIComponent(provider)}`, { method: "DELETE" }));
+}
+
+export async function saveAiRouting(capabilities: string[], fd: FormData) {
+  const routing = Object.fromEntries(capabilities.map((c) => [c, { provider: str(fd, `provider_${c}`), model: str(fd, `model_${c}`) }]));
+  await mutate("/profile#ai-tasks", "Model choices saved", () => api("/me/ai/routing", { method: "PUT", body: JSON.stringify({ routing }) }));
 }
 
 export async function setTheme(fd: FormData) {

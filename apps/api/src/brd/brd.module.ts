@@ -1,5 +1,3 @@
-import { GuardrailsModule } from "../guardrails/guardrails.module.js";
-import { AiKeysModule } from "../ai-keys/ai-keys.module.js";
 import { FsdModule } from "../fsd/fsd.module.js";
 import { FsdService } from "../fsd/fsd.service.js";
 import AdmZip from "adm-zip";
@@ -66,8 +64,8 @@ export class BrdController {
 
   @Post("projects/:projectId/brd/draft")
   @RequirePermission("brd.draft")
-  draft(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string) {
-    return this.brd.startDraft(user, projectId);
+  draft(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Body() body: { confirmTokens?: boolean } | undefined) {
+    return this.brd.startDraft(user, projectId, body?.confirmTokens);
   }
 
   @Patch("requirements/:id")
@@ -97,15 +95,15 @@ export class BrdController {
   /** Lenses-only preview: runs the Deep Audit without submitting. */
   @Post("documents/:id/audit")
   @RequirePermission("brd.draft")
-  audit(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-    return this.brd.runAudit(user, id);
+  audit(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: { confirmTokens?: boolean } | undefined) {
+    return this.brd.runAudit(user, id, body?.confirmTokens);
   }
 
   @Post("documents/:id/submit")
   @HttpCode(200)
   @RequirePermission("brd.submit")
-  submit(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-    return this.brd.submit(user, id);
+  submit(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: { confirmTokens?: boolean } | undefined) {
+    return this.brd.submit(user, id, body?.confirmTokens);
   }
 
   @Post("documents/:id/decision")
@@ -154,5 +152,5 @@ export class InternalRunsController {
   }
 }
 
-@Module({ imports: [SourcesModule, FsdModule, GuardrailsModule, AiKeysModule], controllers: [BrdController, InternalRunsController], providers: [BrdService] })
+@Module({ imports: [SourcesModule, FsdModule], controllers: [BrdController, InternalRunsController], providers: [BrdService] })
 export class BrdModule {}

@@ -35,6 +35,9 @@ const ai: AiActivities = {
   async draftFsd(input) {
     return { fsd: { title: `FSD from BRD v${input.brdVersion}`, functions: [{ id: "FN-001", title: "Login", brdIds: ["FR-001"] }] }, usage: [] };
   },
+  async runTask(input) {
+    return { data: { task: input.task, cases: [] }, usage: [] };
+  },
   async deepAudit() {
     return { report: { readiness_assessment: { status: "NEEDS_CLARIFICATION", confidence_score: 70, estimation_risk_level: "MEDIUM", executive_summary: "ok" }, adversarial_gap_matrix: [], sign_off_blocker_questions: [] }, usage: [] };
   },
@@ -81,6 +84,14 @@ describe.skipIf(skip)("BRD workflows", () => {
     failExtract = false;
     expect(events.at(-1)?.type).toBe("failed");
   }, 60_000);
+
+  it("runs a single AI task and returns its data", async () => {
+    const out = await env.client.workflow.execute("aiTaskWorkflow", {
+      taskQueue: ORCHESTRATION_TASK_QUEUE, workflowId: "t4",
+      args: [{ runId: "x1", input: { task: "draft_test_cases", tenantId: "t", projectId: "p", project } }],
+    });
+    expect(out.data.task).toBe("draft_test_cases");
+  });
 
   it("returns the Deep Audit report", async () => {
     const out = await env.client.workflow.execute("deepAuditWorkflow", {

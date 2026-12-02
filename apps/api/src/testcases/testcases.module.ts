@@ -12,6 +12,7 @@ import {
   composeRules,
   findStack,
   generateTestCases,
+  normaliseAiTestCases,
   runTestCaseChecks,
   TEST_PRIORITIES,
   TEST_TYPES,
@@ -26,6 +27,7 @@ import { ZodPipe } from "../common/zod.pipe.js";
 import { assertInScope, nextId, StageDocs } from "../common/stage-docs.js";
 import { footerText, renderFile, type FileFormat } from "../common/render.js";
 import { projectFlags } from "../packs/packs.service.js";
+import { AiRunService } from "../ai-run/ai-run.module.js";
 
 const LABEL = "Test cases";
 const lines = z.array(z.string().trim().min(1).max(1000)).max(40);
@@ -60,7 +62,7 @@ export function securityRulesFor(p: Project) {
 
 @Injectable()
 export class TestCasesService {
-  constructor(private readonly s: StageDocs) {}
+  constructor(private readonly s: StageDocs, private readonly ai: AiRunService) {}
 
   private async context(projectId: string, apiVersion?: number) {
     const [fsd, project, frCodes] = await Promise.all([this.s.signedOffFsd(projectId), this.s.prisma.project.findUniqueOrThrow({ where: { id: projectId } }), this.s.frCodes(projectId)]);
@@ -104,7 +106,7 @@ export class TestCasesService {
     return { ...base, document: { ...doc, content: c }, findings: await this.checks(projectId, c), approvedBy: await this.s.userName(doc.approvedById) };
   }
 
-  async generate(user: AuthUser, projectId: string) {
+  async generate(user: AuthUser, projectId: string, consent?: unknown) {
     const proj = await this.s.projects.getOrThrow(user, projectId);
     assertInScope(proj, "test-cases", "Testing");
     const a11y = proj.accessibilityRequired || proj.government;
@@ -124,16 +126,29 @@ export class TestCasesService {
     const reqs = brd ? await this.s.prisma.requirement.findMany({ where: { documentId: brd.id }, orderBy: { code: "asc" } }) : [];
     const apiDoc = await this.s.approved(projectId, "API_SPEC");
     const project = await this.s.prisma.project.findUniqueOrThrow({ where: { id: projectId } });
-    const content = generateTestCases({
-      requirements: reqs.map((r) => ({ code: r.code, title: r.title, description: r.description, type: r.type, acceptanceCriteria: r.acceptanceCriteria as unknown as { given: string; when: string; then: string }[] })),
-      fsd: this.s.fsdContent(fsd),
-      fsdVersion: fsd.version,
-      api: apiDoc ? (apiDoc.content as unknown as ApiSpecContent) : null,
-      apiVersion: apiDoc?.version,
-      accessibilityRequired: project.accessibilityRequired || project.government,
-      securityRules: securityRulesFor(project).rules,
-    });
-    return this.s.create(user, projectId, "TEST_CASES", LABEL, content, { provider: "krama-rules", model: "tests-from-brd-fsd-api", fsdVersion: fsd.version, apiVersion: apiDoc?.version ?? null }, "TESTING", "tests.generated", { reviseApproved: true });
+    await this.s.assertCanCreate(projectId, "TEST_CASES", LABEL, { reviseApproved: true });
+    const requirements = reqs.map((r) => ({ code: r.code, title: r.title, description: r.description, type: r.type, acceptanceCriteria: r.acceptanceCriteria as unknown as { given: string; when: string; then: string }[] }));
+    const fc = this.s.fsdContent(fsd);
+    const api = apiDoc ? (apiDoc.content as unknown as ApiSpecContent) : null;
+    const security = securityRulesFor(project).rules;
+    const accessibilityRequired = project.accessibilityRequired || project.government;
+    // The FSD sign-off, API spec and guardrails are checked first; only then does the tester agree to spend tokens.
+    const engine = await this.ai.keys.assertConsent(user.id, "testcases", consent);
+    let content = generateTestCases({ requirements, fsd: fc, fsdVersion: fsd.version, api, apiVersion: apiDoc?.version, accessibilityRequired, securityRules: security });
+    let generation: Record<string, unknown> = { provider: "krama-rules", model: "tests-from-brd-fsd-api", fsdVersion: fsd.version, apiVersion: apiDoc?.version ?? null };
+    let aiError: string | undefined;
+    if (engine.provider !== "rules") {
+      const r = await this.ai.run(user, project, "testcases", "draft_test_cases", { fsdVersion: fsd.version, requirements, fsd: fc, api, accessibilityRequired, securityRules: security });
+      const knownIds = new Set<string>([
+        ...requirements.map((x) => x.code), ...fc.functions.map((x) => x.id), ...fc.screens.map((x) => x.id), ...fc.validations.flatMap((x) => [x.id, x.messageId]),
+        ...fc.integrations.map((x) => x.id), ...(api?.endpoints.map((x) => x.id) ?? []), ...security.map((x) => x.id),
+      ]);
+      const ai = r.data ? normaliseAiTestCases(r.data, { fsdVersion: fsd.version, apiVersion: apiDoc?.version, knownIds }) : null;
+      if (ai) { content = ai; generation = { provider: engine.provider, model: engine.model, fsdVersion: fsd.version, apiVersion: apiDoc?.version ?? null }; }
+      else aiError = r.error ?? "The model returned no usable test cases";
+    }
+    const doc = await this.s.create(user, projectId, "TEST_CASES", LABEL, content, { ...generation, ...(aiError ? { aiError } : {}) }, "TESTING", "tests.generated", { reviseApproved: true });
+    return { ...doc, aiError };
   }
 
   async updateCase(user: AuthUser, id: string, tcId: string, input: Partial<Omit<TestCase, "id" | "aiDrafted">>) {
@@ -239,7 +254,7 @@ export class TestCasesController {
 
   @Post("projects/:projectId/test-cases/generate")
   @RequirePermission("tests.edit")
-  generate(@CurrentUser() u: AuthUser, @Param("projectId") p: string) { return this.t.generate(u, p); }
+  generate(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Body() b: { confirmTokens?: boolean } | undefined) { return this.t.generate(u, p, b?.confirmTokens); }
 
   @Patch("test-cases/:id/cases/:tcId")
   @RequirePermission("tests.edit")

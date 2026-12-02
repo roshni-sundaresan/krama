@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AiRun } from "@/components/ai-run";
 import { outOfScope } from "@/components/scope";
 import { BRD_SECTIONS, LENS_LABELS, runBrdRuleChecks, type RuleFinding } from "@krama/shared";
 import { confirmAllRequirements, findingAction, startDraft, statementAction, submitBrd, updateRequirement, draftFsdAction } from "@/app/actions";
@@ -30,9 +31,9 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
   if (!ws) return <NotFound />;
   const { project: p, document: doc, requirements, findings, sources, run, engine } = ws;
   const editor = can(user, "brd.draft");
-  const engineNote = engine?.provider === "anthropic"
-    ? <>Generate uses <b>Claude</b> ({engine.model}) with your API key ••••{engine.hint}, and applies this project&apos;s guardrails.</>
-    : <>Generate uses Krama&apos;s <b>placeholder rules</b>, which only copy matching lines. For a full BRD and FSD, <Link href="/profile#ai">add your Anthropic API key</Link>.</>;
+  const engineNote = engine && engine.provider !== "rules"
+    ? <>Generate uses <b>{engine.providerLabel}</b> ({engine.model}) with your API key ••••{engine.hint}, applies this project&apos;s guardrails, and asks before spending tokens.</>
+    : <>Generate uses Krama&apos;s <b>placeholder rules</b>, which only copy matching lines. For a full BRD and FSD, <Link href="/profile#ai">add your AI key</Link> (Anthropic, DeepSeek or another provider).</>;
 
   if (!doc || doc.status === "DRAFTING" || doc.content.sections.length === 0) {
     const drafting = doc?.status === "DRAFTING" || run?.status === "RUNNING";
@@ -53,7 +54,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
               <h2>Drafting did not finish</h2>
               <div className="notice err">{run.error ?? "The AI step failed."} Nothing was lost; try again.</div>
               <p className="small muted" style={{ margin: 0 }}>{engineNote}</p>
-              {editor && <form action={startDraft.bind(null, id)}><button className="btn primary">Try again</button></form>}
+              {editor && <AiRun projectId={id} task="brd" label="Try again" action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} />}
             </>
           ) : (
             <>
@@ -61,7 +62,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
               <p className="muted" style={{ margin: 0 }}>Upload the SOW and requirement documents to the Intake pack and clear its readiness check, then generate the BRD and FSD together.</p>
               <p className="small muted" style={{ margin: 0 }}>{engineNote}</p>
               <div className="row" style={{ gap: 8 }}>
-                {editor && <form action={startDraft.bind(null, id)}><button className="btn primary">Generate BRD + FSD</button></form>}
+                {editor && <AiRun projectId={id} task="brd" label="Generate BRD + FSD" action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} />}
                 <Link className="btn" href={`/projects/${id}/intake`}>Open intake pack</Link>
               </div>
             </>
@@ -131,14 +132,10 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           ] : []),
         ]} />
         {editable && (
-          <form action={startDraft.bind(null, id)}>
-            <button className="btn" title="Writes a new BRD and FSD version from the intake pack; this draft is replaced">Regenerate BRD + FSD</button>
-          </form>
+          <AiRun projectId={id} task="brd" label="Regenerate BRD + FSD" primary={false} action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} title="Writes a new BRD and FSD version from the intake pack; this draft is replaced" />
         )}
         {editable && can(user, "brd.submit") && (
-          <form action={submitBrd.bind(null, id, doc.id)}>
-            <button className="btn primary">Run Deep Audit & submit</button>
-          </form>
+          <AiRun projectId={id} task="audit" label="Run Deep Audit & submit" action={submitBrd.bind(null, id, doc.id)} back={`/projects/${id}/brd`} searchParams={searchParams} />
         )}
         {!editable && <Link href={`/projects/${id}/audit`} className="btn primary">Deep Audit & approval</Link>}
       </PageHead>
@@ -156,7 +153,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
       ) : null)}
       {editable && (
         <div className="notice between" style={{ gap: 8 }}>
-          <span className="small">{engineNote} This version: {doc.generation?.provider === "anthropic" ? `Claude (${doc.generation.model})` : "placeholder rules"}.</span>
+          <span className="small">{engineNote} This version: {doc.generation?.provider && doc.generation.provider !== "stub" && doc.generation.provider !== "krama-rules" ? `${doc.generation.provider} (${doc.generation.model})` : "placeholder rules"}.</span>
         </div>
       )}
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>BA Lead comments:</b> {doc.reviewNote}</div>}

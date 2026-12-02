@@ -1,5 +1,5 @@
 import { Client, Connection } from "@temporalio/client";
-import { ORCHESTRATION_TASK_QUEUE, type BrdDraftWorkflowInput, type DeepAuditOutput, type DeepAuditWorkflowInput } from "./types.js";
+import { ORCHESTRATION_TASK_QUEUE, type AiTaskOutput, type AiTaskWorkflowInput, type BrdDraftWorkflowInput, type DeepAuditOutput, type DeepAuditWorkflowInput } from "./types.js";
 
 export type { Client as TemporalClient } from "@temporalio/client";
 
@@ -30,5 +30,15 @@ export async function runDeepAuditWorkflow(client: Client, input: DeepAuditWorkf
     workflowId: `deep-audit-${input.runId}`,
     args: [input],
     workflowExecutionTimeout: "15 minutes",
+  });
+}
+
+/** Runs one model task and waits for its result. */
+export async function runAiTaskWorkflow(client: Client, input: AiTaskWorkflowInput): Promise<AiTaskOutput> {
+  return client.workflow.execute("aiTaskWorkflow", {
+    taskQueue: ORCHESTRATION_TASK_QUEUE,
+    workflowId: `ai-task-${input.runId}`,
+    args: [input],
+    workflowExecutionTimeout: "25 minutes",
   });
 }

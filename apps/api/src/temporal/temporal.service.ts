@@ -1,7 +1,10 @@
 import { Global, Inject, Injectable, Module, ServiceUnavailableException, type OnModuleDestroy } from "@nestjs/common";
 import {
   createTemporalClient,
+  runAiTaskWorkflow,
   runDeepAuditWorkflow,
+  type AiTaskOutput,
+  type AiTaskWorkflowInput,
   startBrdDraftWorkflow,
   type BrdDraftWorkflowInput,
   type DeepAuditOutput,
@@ -31,6 +34,10 @@ export class TemporalService implements OnModuleDestroy {
 
   async startBrdDraft(input: BrdDraftWorkflowInput): Promise<string> {
     return startBrdDraftWorkflow(await this.getClient(), input);
+  }
+
+  async runAiTask(input: AiTaskWorkflowInput): Promise<AiTaskOutput> {
+    return runAiTaskWorkflow(await this.getClient(), input);
   }
 
   async runDeepAudit(input: DeepAuditWorkflowInput): Promise<DeepAuditOutput> {
