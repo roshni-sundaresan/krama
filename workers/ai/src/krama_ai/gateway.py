@@ -21,6 +21,7 @@ TASK_TIERS: dict[str, Tier] = {
     "extract_requirements": "sonnet",
     "lens_findings": "sonnet",
     "draft_brd": "sonnet",
+    "draft_fsd": "sonnet",
     "deep_audit": "opus",
 }
 

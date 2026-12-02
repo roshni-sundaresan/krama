@@ -100,6 +100,24 @@ class AiActivities:
                 st["aiSuggested"] = not st["citations"] or bool(st.get("aiSuggested"))
         return {"document": document, "usage": usage}
 
+    @activity.defn(name="draftFsd")
+    def draft_fsd(self, payload: dict[str, Any]) -> dict[str, Any]:
+        data, usage = self._call("draft_fsd", payload)
+        fsd = data.get("fsd")
+        if not isinstance(fsd, dict):
+            return {"fsd": None, "usage": usage}
+
+        def clean(value: Any) -> Any:
+            if isinstance(value, str):
+                return scrub(value)
+            if isinstance(value, list):
+                return [clean(v) for v in value]
+            if isinstance(value, dict):
+                return {k: clean(v) for k, v in value.items()}
+            return value
+
+        return {"fsd": clean(fsd), "usage": usage}
+
     @activity.defn(name="deepAudit")
     def deep_audit(self, payload: dict[str, Any]) -> dict[str, Any]:
         data, usage = self._call("deep_audit", payload)
@@ -113,4 +131,4 @@ class AiActivities:
         return {"report": report, "usage": usage}
 
     def all(self) -> list[Any]:
-        return [self.extract_requirements, self.lens_findings, self.draft_brd, self.deep_audit]
+        return [self.extract_requirements, self.lens_findings, self.draft_brd, self.draft_fsd, self.deep_audit]

@@ -92,7 +92,9 @@ services:
     env_file: ../.env
     environment:
       TEMPORAL_ADDRESS: temporal:7233
-    depends_on: [temporal]
+      # Reads the requester's personal Anthropic key (INTERNAL_API_TOKEN comes from .env).
+      KRAMA_API_URL: http://api:4000
+    depends_on: [temporal, api]
 
 volumes:
   pgdata:

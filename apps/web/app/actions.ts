@@ -111,7 +111,13 @@ export async function confirmMasking(projectId: string, sourceId: string) {
 
 // ---------- BRD ----------
 export async function startDraft(projectId: string) {
-  await mutate(`/projects/${projectId}/brd`, "Krama is drafting the BRD from the masked intake pack", () => post(`/projects/${projectId}/brd/draft`));
+  await mutate(
+    `/projects/${projectId}/brd`,
+    (r) => ((r as { engine?: string })?.engine === "anthropic"
+      ? "Claude is writing the BRD and FSD from the masked intake pack. This can take a few minutes."
+      : "Krama is drafting the BRD and FSD with the placeholder rules. Add your Anthropic API key on your profile for a full AI draft."),
+    () => post(`/projects/${projectId}/brd/draft`),
+  );
 }
 
 export async function updateRequirement(projectId: string, requirementId: string, back: string, fd: FormData) {
@@ -656,6 +662,20 @@ export async function deleteProject(projectId: string, fd: FormData) {
 }
 
 // ---------- profile ----------
+export async function saveAiKey(fd: FormData) {
+  const apiKey = str(fd, "apiKey");
+  const model = str(fd, "model") === "other" ? str(fd, "customModel") : str(fd, "model");
+  await mutate(
+    "/profile#ai",
+    (r) => (apiKey ? ((r as { verified?: boolean })?.verified ? "API key saved and checked with Anthropic" : "API key saved. Krama could not reach Anthropic to check it; it will be checked on the first Generate.") : "Model saved"),
+    () => api("/me/ai-key", { method: "PUT", body: JSON.stringify({ apiKey: apiKey || undefined, model: model || undefined }) }),
+  );
+}
+
+export async function removeAiKey() {
+  await mutate("/profile#ai", "API key removed. Generate now uses the placeholder rules.", () => api("/me/ai-key", { method: "DELETE" }));
+}
+
 export async function setTheme(fd: FormData) {
   const t = str(fd, "theme");
   const theme = t === "dark" || t === "system" ? t : "light";

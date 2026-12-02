@@ -51,7 +51,7 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
             <Link href={`/projects/${id}/brd`} className="btn primary">Open BRD</Link>
           ) : (
             <form action={startDraft.bind(null, id)}>
-              <button className="btn primary" disabled={!readiness.ready} aria-disabled={!readiness.ready} title={readiness.ready ? undefined : "Clear the readiness items first"}>Start BRD drafting</button>
+              <button className="btn primary" disabled={!readiness.ready} aria-disabled={!readiness.ready} title={readiness.ready ? undefined : "Clear the readiness items first"}>Generate BRD + FSD</button>
             </form>
           ))}
       </PageHead>

@@ -160,7 +160,9 @@ def extract_requirements(payload: dict[str, Any]) -> dict[str, Any]:
                 cue_m = REQUIREMENT_CUE.search(sentence)
                 # Without a "must/shall/should" cue, accept action statements and "X can Y" capabilities,
                 # and list items of a reasonable length (scope and objective bullets).
-                action = bool(ACTION_START.match(sentence)) or (bool(ACTOR_CUE.search(sentence)) and bool(CAN_CUE.search(sentence)))
+                action = bool(ACTION_START.match(sentence)) or (
+                    bool(ACTOR_CUE.search(sentence)) and bool(CAN_CUE.search(sentence))
+                )
                 if not cue_m and not action and not (is_item and len(sentence) >= 25 and len(sentence.split()) >= 5):
                     continue
                 seen.add(key)
@@ -498,10 +500,16 @@ def deep_audit(payload: dict[str, Any]) -> dict[str, Any]:
     return {"report": report}
 
 
+def draft_fsd(payload: dict[str, Any]) -> dict[str, Any]:
+    """The placeholder rules cannot write an FSD; the API drafts it from the BRD by rule instead."""
+    return {"fsd": None}
+
+
 HANDLERS = {
     "extract_requirements": extract_requirements,
     "lens_findings": lens_findings,
     "draft_brd": draft_brd,
+    "draft_fsd": draft_fsd,
     "deep_audit": deep_audit,
 }
 

@@ -32,6 +32,9 @@ const ai: AiActivities = {
   async draftBrd(input) {
     return { document: { title: `BRD v${input.version}`, sections: [] }, usage: [] };
   },
+  async draftFsd(input) {
+    return { fsd: { title: `FSD from BRD v${input.brdVersion}`, functions: [{ id: "FN-001", title: "Login", brdIds: ["FR-001"] }] }, usage: [] };
+  },
   async deepAudit() {
     return { report: { readiness_assessment: { status: "NEEDS_CLARIFICATION", confidence_score: 70, estimation_risk_level: "MEDIUM", executive_summary: "ok" }, adversarial_gap_matrix: [], sign_off_blocker_questions: [] }, usage: [] };
   },
@@ -57,13 +60,15 @@ describe.skipIf(skip)("BRD workflows", () => {
     await env?.teardown();
   });
 
-  it("drafts requirements, lens findings and the BRD in order", async () => {
+  it("drafts requirements, lens findings, the BRD and the FSD in order", async () => {
     events.length = 0;
     await env.client.workflow.execute("brdDraftWorkflow", {
       taskQueue: ORCHESTRATION_TASK_QUEUE, workflowId: "t1",
       args: [{ tenantId: "t", projectId: "p", runId: "r1", version: 1, project, sources: [{ id: "s1", title: "MOM", kind: "UPLOAD", docType: "MOM", version: "1", text: "Users must log in." }] }],
     });
-    expect(events.map((e) => e.type)).toEqual(["stage", "requirements", "stage", "findings", "stage", "document"]);
+    expect(events.map((e) => e.type)).toEqual(["stage", "requirements", "stage", "findings", "stage", "stage", "document"]);
+    const doc = events.at(-1) as Extract<RunEvent, { type: "document" }>;
+    expect(doc.fsd?.title).toBe("FSD from BRD v1");
   });
 
   it("records a failure event when the AI step fails", async () => {

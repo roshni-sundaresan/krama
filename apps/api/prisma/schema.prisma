@@ -217,6 +217,14 @@ model User {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
+  /// Personal Anthropic API key for AI drafting, AES-256-GCM encrypted; never returned by the API.
+  aiApiKeyEnc    String?
+  /// Last four characters, shown so the person can tell which key is saved.
+  aiKeyHint      String?
+  /// Claude model id for this person's AI drafting, for example claude-sonnet-4-5.
+  aiModel        String?
+  aiKeyUpdatedAt DateTime?
+
   memberships ProjectMember[]
 
   @@unique([tenantId, email])

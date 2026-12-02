@@ -186,3 +186,71 @@ export function fsdTraceability(c: FsdContent, frCodes: string[]): { brdId: stri
     return { brdId: code, functions: fns, screens: scr };
   });
 }
+
+// ---------- FSD written by the model (Claude) ----------
+
+const str = (v: unknown, max = 2000): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+const strs = (v: unknown, max = 40): string[] => (Array.isArray(v) ? v.map((x) => str(x)).filter(Boolean).slice(0, max) : []);
+const DIRECTIONS = new Set(["INBOUND", "OUTBOUND", "BOTH"]);
+
+/**
+ * Turns an FSD written by the model into Krama's FSD structure. Ids are renumbered, references are kept only when
+ * they point at real requirements, functions or validations, and every function is marked AI-drafted and unconfirmed
+ * so a BA reviews it (the same rule as the BRD). Returns null when the model gave no usable functions.
+ */
+export function normaliseAiFsd(
+  raw: Record<string, unknown>,
+  ctx: { projectName: string; brdVersion: number; requirements: BrdRequirementInput[] },
+): FsdContent | null {
+  const fr = new Set(ctx.requirements.filter((r) => r.type === "FUNCTIONAL").map((r) => r.code));
+  const nfr = new Set(ctx.requirements.filter((r) => r.type === "NON_FUNCTIONAL").map((r) => r.code));
+  const list = (k: string) => (Array.isArray(raw[k]) ? (raw[k] as Record<string, unknown>[]).filter((x) => x && typeof x === "object") : []);
+
+  const fnIds = new Map<string, string>();
+  const functions: FsdFunction[] = list("functions").slice(0, 200).map((f, i) => {
+    const id = `FN-${pad(i + 1)}`;
+    if (str(f.id)) fnIds.set(str(f.id), id);
+    const brdIds = strs(f.brdIds).filter((c) => fr.has(c));
+    return {
+      id, title: str(f.title, 200) || `Function ${i + 1}`, brdIds, technical: brdIds.length === 0,
+      trigger: str(f.trigger), steps: strs(f.steps, 30), rules: strs(f.rules, 30), outcome: str(f.outcome),
+      exceptions: strs(f.exceptions, 20), roles: strs(f.roles, 20), aiDrafted: true, confirmed: false,
+    };
+  });
+  if (functions.length === 0) return null;
+
+  const valIds = new Map<string, string>();
+  const validations: FsdValidation[] = list("validations").slice(0, 300).map((v, i) => {
+    const id = `VAL-${pad(i + 1)}`;
+    if (str(v.id)) valIds.set(str(v.id), id);
+    return { id, field: str(v.field, 200), rule: str(v.rule), messageId: `MSG-${pad(i + 1)}`, message: str(v.message, 400) };
+  }).filter((v) => v.field && v.rule);
+
+  const screens: FsdScreen[] = list("screens").slice(0, 150).map((sc, i) => ({
+    id: `SCR-${pad(i + 1)}`,
+    title: str(sc.title, 200) || `Screen ${i + 1}`,
+    functionIds: strs(sc.functionIds).map((x) => fnIds.get(x) ?? x).filter((x) => functions.some((f) => f.id === x)),
+    fields: (Array.isArray(sc.fields) ? (sc.fields as Record<string, unknown>[]) : []).slice(0, 60).map((fd) => ({
+      name: str(fd?.name, 120), type: str(fd?.type, 60) || "text", length: str(fd?.length, 40) || undefined,
+      mandatory: Boolean(fd?.mandatory), validationId: valIds.get(str(fd?.validationId)) ?? undefined,
+    })).filter((fd) => fd.name),
+    states: strs(sc.states, 10).length ? strs(sc.states, 10) : ["empty", "loading", "error", "success"],
+  }));
+
+  const integrations: FsdIntegration[] = list("integrations").slice(0, 50).map((it, i) => ({
+    id: `INT-${pad(i + 1)}`, system: str(it.system, 120) || `System ${i + 1}`, purpose: str(it.purpose) || "To be confirmed",
+    direction: (DIRECTIONS.has(str(it.direction).toUpperCase()) ? str(it.direction).toUpperCase() : "BOTH") as FsdIntegration["direction"],
+    data: str(it.data) || "To be confirmed", fallback: str(it.fallback) || "To be confirmed",
+  }));
+
+  const nonFunctional = list("nonFunctional").map((n) => ({ nfrId: str(n.nfrId, 40), behaviour: str(n.behaviour) })).filter((n) => n.behaviour && (nfr.has(n.nfrId) || !n.nfrId));
+  for (const r of ctx.requirements) if (r.type === "NON_FUNCTIONAL" && !nonFunctional.some((n) => n.nfrId === r.code)) nonFunctional.push({ nfrId: r.code, behaviour: sentence(r.description) });
+
+  return {
+    title: str(raw.title, 200) || `${ctx.projectName} — Functional Specification`,
+    brdVersion: ctx.brdVersion,
+    overview: str(raw.overview, 4000) || `How the system behaves to meet each approved requirement of BRD v${ctx.brdVersion}.`,
+    functions, screens, validations, integrations, nonFunctional,
+    openQuestions: strs(raw.openQuestions, 60),
+  };
+}

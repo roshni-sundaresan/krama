@@ -72,12 +72,14 @@ def test_deep_audit_blocks_on_blocking_open_question():
 def test_extracts_action_statements_and_list_items_without_must_words():
     from krama_ai.providers.stub import extract_requirements
 
-    text = "\n".join([
-        "Provide one orchestration layer for every capability.",
-        "- Give testers a test case generator by platform and test type.",
-        "The BA can upload documents and tag them.",
-        "Krama is an AI-first engineering platform.",
-    ])
+    text = "\n".join(
+        [
+            "Provide one orchestration layer for every capability.",
+            "- Give testers a test case generator by platform and test type.",
+            "The BA can upload documents and tag them.",
+            "Krama is an AI-first engineering platform.",
+        ]
+    )
     reqs = extract_requirements({"sources": [{"id": "s1", "text": text}]})["requirements"]
     titles = [r["description"] for r in reqs]
     assert len([r for r in reqs if r["type"] == "FUNCTIONAL"]) == 3

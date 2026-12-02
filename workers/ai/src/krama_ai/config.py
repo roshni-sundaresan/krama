@@ -32,6 +32,9 @@ class Settings:
         }
     )
     max_output_tokens: int = 8000
+    # Krama API, used to read the requester's personal Anthropic key (internal token).
+    api_url: str | None = None
+    internal_token: str | None = field(default=None, repr=False)
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -47,5 +50,7 @@ class Settings:
                 "sonnet": os.getenv("BEDROCK_MODEL_SONNET", base.model_ids["sonnet"]),
                 "opus": os.getenv("BEDROCK_MODEL_OPUS", base.model_ids["opus"]),
             },
+            api_url=os.getenv("KRAMA_API_URL"),
+            internal_token=os.getenv("INTERNAL_API_TOKEN"),
             max_output_tokens=int(os.getenv("BEDROCK_MAX_OUTPUT_TOKENS", str(base.max_output_tokens))),
         )

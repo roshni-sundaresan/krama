@@ -3,6 +3,7 @@ import { BadRequestException, ConflictException, ForbiddenException, HttpStatus,
 import type { Document as Doc, Prisma } from "@prisma/client";
 import {
   draftFsd,
+  normaliseAiFsd,
   fsdTraceability,
   FSD_REVIEW_LABELS,
   FSD_REVIEW_ROLES,
@@ -119,7 +120,10 @@ export class FsdService {
   }
 
   /** Drafts (or redrafts) the FSD from the latest BRD. Also called when the BRD draft finishes. */
-  async draftFrom(projectId: string, tenantId: string, actorId: string, project: { name: string; integrations: string | null }) {
+  async draftFrom(
+    projectId: string, tenantId: string, actorId: string, project: { name: string; integrations: string | null },
+    ai?: { content: Record<string, unknown>; model: string; provider: string },
+  ) {
     const user = { tenantId, id: actorId };
     const brd = await this.signedOffBrd(projectId);
     if (!brd) throw new ConflictException("Draft the BRD first; the FSD is drafted from it");
@@ -127,12 +131,10 @@ export class FsdService {
     if (prev && ["IN_REVIEW", "APPROVED", "CLIENT_SIGNED_OFF"].includes(prev.status))
       throw new ConflictException(`FSD v${prev.version} is ${prev.status.toLowerCase().replace(/_/g, " ")}; a new draft cannot start now`);
     const reqs = await this.prisma.requirement.findMany({ where: { documentId: brd.id }, orderBy: { code: "asc" } });
-    const content = draftFsd({
-      projectName: project.name,
-      brdVersion: brd.version,
-      integrations: project.integrations,
-      requirements: reqs.map((r) => ({ code: r.code, title: r.title, description: r.description, type: r.type, acceptanceCriteria: r.acceptanceCriteria as unknown as { given: string; when: string; then: string }[] })),
-    });
+    const requirements = reqs.map((r) => ({ code: r.code, title: r.title, description: r.description, type: r.type, acceptanceCriteria: r.acceptanceCriteria as unknown as { given: string; when: string; then: string }[] }));
+    // Prefer the FSD Claude wrote alongside the BRD; fall back to the rule-based draft from the BRD.
+    const fromAi = ai ? normaliseAiFsd(ai.content, { projectName: project.name, brdVersion: brd.version, requirements }) : null;
+    const content = fromAi ?? draftFsd({ projectName: project.name, brdVersion: brd.version, integrations: project.integrations, requirements });
     const version = (prev?.version ?? 0) + 1;
     const doc = await this.prisma.$transaction(async (tx) => {
       if (prev && EDITABLE.has(prev.status)) await tx.document.update({ where: { id: prev.id }, data: { status: "SUPERSEDED" } });
@@ -140,7 +142,9 @@ export class FsdService {
         data: {
           tenantId: user.tenantId, projectId, type: "FSD", version, status: "DRAFT", createdById: user.id,
           content: content as unknown as Prisma.InputJsonValue,
-          generation: { provider: "krama-rules", model: "fsd-from-brd", brdVersion: brd.version, generatedAt: new Date().toISOString(), startedBy: user.id },
+          generation: fromAi
+            ? { provider: ai!.provider, model: ai!.model, brdVersion: brd.version, generatedAt: new Date().toISOString(), startedBy: user.id }
+            : { provider: "krama-rules", model: "fsd-from-brd", brdVersion: brd.version, generatedAt: new Date().toISOString(), startedBy: user.id },
         },
       });
       return d;

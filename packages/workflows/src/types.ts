@@ -9,9 +9,10 @@ export const AI_TASK_QUEUE = "ai";
 
 /** Prompt template versions recorded with every generated item (BRD-DG-07). */
 export const PROMPT_VERSIONS = {
-  extractRequirements: "extract-req/2",
-  lensFindings: "lenses/1",
-  draftBrd: "brd-20/1",
+  extractRequirements: "extract-req/3",
+  lensFindings: "lenses/2",
+  draftBrd: "brd-20/2",
+  draftFsd: "fsd/1",
   deepAudit: "deep-audit/1",
 } as const;
 
@@ -39,6 +40,19 @@ export interface ProjectContext {
   regulations: string | null;
 }
 
+/** Guardrails and blueprints that apply to the project, sent with every drafting call so the model follows them. */
+export interface GuardrailBrief {
+  rules: { id: string; title: string; text: string; level: string; vertical: string }[];
+  blueprints: { title: string; sections: { heading: string; items: string[] }[] }[];
+}
+
+/** Sent with every AI call: who asked (their own API key is used when they have one) and the project's guardrails. */
+export interface AiCallContext {
+  /** User id of the person who started the run. The AI worker fetches their model key with the internal token. */
+  requestedBy?: string;
+  guardrails?: GuardrailBrief;
+}
+
 export interface TokenUsageRecord {
   provider: string;
   modelId: string;
@@ -51,7 +65,7 @@ export interface TokenUsageRecord {
 
 // ---- AI activities (Python, task queue "ai") ----
 
-export interface ExtractRequirementsInput {
+export interface ExtractRequirementsInput extends AiCallContext {
   tenantId: string;
   projectId: string;
   project: ProjectContext;
@@ -62,7 +76,7 @@ export interface ExtractRequirementsOutput {
   usage: TokenUsageRecord[];
 }
 
-export interface LensFindingsInput {
+export interface LensFindingsInput extends AiCallContext {
   tenantId: string;
   projectId: string;
   project: ProjectContext;
@@ -74,7 +88,7 @@ export interface LensFindingsOutput {
   usage: TokenUsageRecord[];
 }
 
-export interface DraftBrdInput {
+export interface DraftBrdInput extends AiCallContext {
   tenantId: string;
   projectId: string;
   project: ProjectContext;
@@ -88,7 +102,22 @@ export interface DraftBrdOutput {
   usage: TokenUsageRecord[];
 }
 
-export interface DeepAuditInput {
+export interface DraftFsdInput extends AiCallContext {
+  tenantId: string;
+  projectId: string;
+  project: ProjectContext;
+  brdVersion: number;
+  requirements: ExtractedRequirement[];
+  document: DocumentContent;
+  sources: SourceInput[];
+}
+/** fsd is null when the provider cannot write an FSD (the placeholder rules); the API then drafts it from the BRD by rule. */
+export interface DraftFsdOutput {
+  fsd: Record<string, unknown> | null;
+  usage: TokenUsageRecord[];
+}
+
+export interface DeepAuditInput extends AiCallContext {
   tenantId: string;
   projectId: string;
   project: ProjectContext;
@@ -129,6 +158,7 @@ export interface AiActivities {
   extractRequirements(input: ExtractRequirementsInput): Promise<ExtractRequirementsOutput>;
   lensFindings(input: LensFindingsInput): Promise<LensFindingsOutput>;
   draftBrd(input: DraftBrdInput): Promise<DraftBrdOutput>;
+  draftFsd(input: DraftFsdInput): Promise<DraftFsdOutput>;
   deepAudit(input: DeepAuditInput): Promise<DeepAuditOutput>;
 }
 
@@ -138,7 +168,16 @@ export type RunEvent =
   | { type: "stage"; stage: string; note?: string }
   | { type: "requirements"; requirements: ExtractedRequirement[]; usage: TokenUsageRecord[] }
   | { type: "findings"; findings: LensFinding[]; usage: TokenUsageRecord[] }
-  | { type: "document"; document: DocumentContent; usage: TokenUsageRecord[]; promptVersions: Record<string, string> }
+  | {
+      type: "document";
+      document: DocumentContent;
+      usage: TokenUsageRecord[];
+      promptVersions: Record<string, string>;
+      /** FSD written by the model alongside the BRD; null or absent means draft it by rule from the BRD. */
+      fsd?: Record<string, unknown> | null;
+      fsdUsage?: TokenUsageRecord[];
+      fsdError?: string;
+    }
   | { type: "failed"; error: string };
 
 export interface OrchestrationActivities {
@@ -147,7 +186,7 @@ export interface OrchestrationActivities {
 
 // ---- Workflows ----
 
-export interface BrdDraftWorkflowInput {
+export interface BrdDraftWorkflowInput extends AiCallContext {
   tenantId: string;
   projectId: string;
   runId: string;

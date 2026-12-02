@@ -28,8 +28,11 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
   ]);
   const fsd = fws?.document ?? null;
   if (!ws) return <NotFound />;
-  const { project: p, document: doc, requirements, findings, sources, run } = ws;
+  const { project: p, document: doc, requirements, findings, sources, run, engine } = ws;
   const editor = can(user, "brd.draft");
+  const engineNote = engine?.provider === "anthropic"
+    ? <>Generate uses <b>Claude</b> ({engine.model}) with your API key ••••{engine.hint}, and applies this project&apos;s guardrails.</>
+    : <>Generate uses Krama&apos;s <b>placeholder rules</b>, which only copy matching lines. For a full BRD and FSD, <Link href="/profile#ai">add your Anthropic API key</Link>.</>;
 
   if (!doc || doc.status === "DRAFTING" || doc.content.sections.length === 0) {
     const drafting = doc?.status === "DRAFTING" || run?.status === "RUNNING";
@@ -41,21 +44,26 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           {drafting ? (
             <>
               <AutoRefresh />
-              <h2>Krama is drafting the BRD</h2>
-              <p className="muted" style={{ margin: 0 }}>Reading the masked intake pack, extracting requirements with their sources, checking the six lenses and writing the 20 sections. This page updates by itself.</p>
+              <h2>Krama is writing the BRD and FSD</h2>
+              <p className="muted" style={{ margin: 0 }}>Reading the masked intake pack, extracting requirements with their sources, checking the six lenses, writing the 20 BRD sections and then the FSD. With Claude this takes a few minutes. This page updates by itself.</p>
               <Chip tone="info">Stage: {human(run?.stage ?? "STARTED")}</Chip>
             </>
           ) : run?.status === "FAILED" ? (
             <>
               <h2>Drafting did not finish</h2>
               <div className="notice err">{run.error ?? "The AI step failed."} Nothing was lost; try again.</div>
+              <p className="small muted" style={{ margin: 0 }}>{engineNote}</p>
               {editor && <form action={startDraft.bind(null, id)}><button className="btn primary">Try again</button></form>}
             </>
           ) : (
             <>
               <h2>No BRD yet</h2>
-              <p className="muted" style={{ margin: 0 }}>Clear the intake readiness check, then start drafting from the Intake pack.</p>
-              <Link className="btn" href={`/projects/${id}/intake`} style={{ alignSelf: "flex-start" }}>Open intake pack</Link>
+              <p className="muted" style={{ margin: 0 }}>Upload the SOW and requirement documents to the Intake pack and clear its readiness check, then generate the BRD and FSD together.</p>
+              <p className="small muted" style={{ margin: 0 }}>{engineNote}</p>
+              <div className="row" style={{ gap: 8 }}>
+                {editor && <form action={startDraft.bind(null, id)}><button className="btn primary">Generate BRD + FSD</button></form>}
+                <Link className="btn" href={`/projects/${id}/intake`}>Open intake pack</Link>
+              </div>
             </>
           )}
         </section>
@@ -122,6 +130,11 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
             { label: "BRD + FSD · PDF", hint: ".zip", path: `/projects/${id}/documents/bundle?format=pdf` },
           ] : []),
         ]} />
+        {editable && (
+          <form action={startDraft.bind(null, id)}>
+            <button className="btn" title="Writes a new BRD and FSD version from the intake pack; this draft is replaced">Regenerate BRD + FSD</button>
+          </form>
+        )}
         {editable && can(user, "brd.submit") && (
           <form action={submitBrd.bind(null, id, doc.id)}>
             <button className="btn primary">Run Deep Audit & submit</button>
@@ -141,6 +154,11 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           <button className="btn sm primary">Draft FSD now</button>
         </form>
       ) : null)}
+      {editable && (
+        <div className="notice between" style={{ gap: 8 }}>
+          <span className="small">{engineNote} This version: {doc.generation?.provider === "anthropic" ? `Claude (${doc.generation.model})` : "placeholder rules"}.</span>
+        </div>
+      )}
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>BA Lead comments:</b> {doc.reviewNote}</div>}
       {doc.unconfirmed > 0 && editable && <div className="notice warn">{doc.unconfirmed} AI-drafted statement{doc.unconfirmed === 1 ? "" : "s"} still need a BA to confirm, edit or remove {doc.unconfirmed === 1 ? "it" : "them"} before submission (BA-G10).</div>}
 

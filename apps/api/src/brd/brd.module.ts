@@ -1,3 +1,5 @@
+import { GuardrailsModule } from "../guardrails/guardrails.module.js";
+import { AiKeysModule } from "../ai-keys/ai-keys.module.js";
 import { FsdModule } from "../fsd/fsd.module.js";
 import { FsdService } from "../fsd/fsd.service.js";
 import AdmZip from "adm-zip";
@@ -152,5 +154,5 @@ export class InternalRunsController {
   }
 }
 
-@Module({ imports: [SourcesModule, FsdModule], controllers: [BrdController, InternalRunsController], providers: [BrdService] })
+@Module({ imports: [SourcesModule, FsdModule, GuardrailsModule, AiKeysModule], controllers: [BrdController, InternalRunsController], providers: [BrdService] })
 export class BrdModule {}

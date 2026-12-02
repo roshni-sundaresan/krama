@@ -57,6 +57,9 @@ const EnvSchema = z.object({
   /** Link used in emails. */
   APP_URL: z.string().default("http://localhost:3000"),
 
+  /** Encrypts personal AI API keys at rest. Falls back to API_JWT_SECRET; set its own value in production. */
+  AI_KEY_SECRET: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(16, "AI_KEY_SECRET must be at least 16 chars").optional()),
+
   /** Shared secret for worker → API callbacks. */
   INTERNAL_API_TOKEN: z.string().min(16, "INTERNAL_API_TOKEN must be at least 16 chars"),
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { draftFsd, fsdTraceability, runFsdRuleChecks } from "../src/fsd.js";
+import { draftFsd, fsdTraceability, normaliseAiFsd, runFsdRuleChecks } from "../src/fsd.js";
 
 const reqs = [
   { code: "FR-001", title: "Reset password with OTP", description: "The customer resets the password with an OTP.", type: "FUNCTIONAL" as const, acceptanceCriteria: [{ given: "a registered customer", when: "they request an OTP", then: "an OTP is sent within 30 seconds" }] },
@@ -38,5 +38,32 @@ describe("runFsdRuleChecks", () => {
   it("flags an approved requirement with no function", () => {
     const c = draftFsd({ projectName: "Demo", brdVersion: 1, requirements: reqs });
     expect(runFsdRuleChecks(c, ["FR-001", "FR-002", "FR-003"]).find((f) => f.ruleId === "FSD-G01")?.refs).toEqual(["FR-003"]);
+  });
+});
+
+describe("normaliseAiFsd", () => {
+  const requirements = [
+    { code: "FR-001", title: "Apply", description: "Customer applies online", type: "FUNCTIONAL" as const, acceptanceCriteria: [] },
+    { code: "NFR-001", title: "Uptime", description: "99.5% availability", type: "NON_FUNCTIONAL" as const, acceptanceCriteria: [] },
+  ];
+  it("renumbers ids, keeps only real references and marks everything for BA review", () => {
+    const c = normaliseAiFsd(
+      {
+        overview: "Online applications",
+        functions: [{ id: "F1", title: "Submit application", brdIds: ["FR-001", "FR-999"], steps: ["Fill", "Submit"], roles: ["Customer"] }],
+        screens: [{ title: "Application form", functionIds: ["F1"], fields: [{ name: "PAN", type: "text", mandatory: true, validationId: "V9" }] }],
+        validations: [{ id: "V9", field: "PAN", rule: "10 characters", message: "Enter a valid PAN" }],
+        integrations: [{ system: "CKYC", direction: "outbound" }],
+      },
+      { projectName: "LOS", brdVersion: 2, requirements },
+    )!;
+    expect(c.functions[0]).toMatchObject({ id: "FN-001", brdIds: ["FR-001"], aiDrafted: true, confirmed: false });
+    expect(c.screens[0]).toMatchObject({ id: "SCR-001", functionIds: ["FN-001"] });
+    expect(c.screens[0]!.fields[0]!.validationId).toBe("VAL-001");
+    expect(c.integrations[0]!.direction).toBe("OUTBOUND");
+    expect(c.nonFunctional).toEqual([{ nfrId: "NFR-001", behaviour: "99.5% availability" }]);
+  });
+  it("returns null when there are no functions", () => {
+    expect(normaliseAiFsd({ functions: [] }, { projectName: "X", brdVersion: 1, requirements })).toBeNull();
   });
 });

@@ -7,18 +7,20 @@ import {
   type DeepAuditOutput,
   type DeepAuditWorkflowInput,
   type OrchestrationActivities,
+  type TokenUsageRecord,
 } from "../types.js";
 
 // Model calls: bounded retries with backoff. Bad input fails fast.
 const ai = proxyActivities<AiActivities>({
   taskQueue: AI_TASK_QUEUE,
-  startToCloseTimeout: "10 minutes",
+  // A long document written by Claude can take several minutes.
+  startToCloseTimeout: "20 minutes",
   retry: {
     maximumAttempts: 3,
     initialInterval: "5 seconds",
     backoffCoefficient: 2,
     maximumInterval: "1 minute",
-    nonRetryableErrorTypes: ["ValueError", "ValidationError"],
+    nonRetryableErrorTypes: ["ValueError", "ValidationError", "AnthropicKeyError"],
   },
 });
 
@@ -33,7 +35,7 @@ const orch = proxyActivities<OrchestrationActivities>({
  * Human steps (confirm, submit, Deep Audit, approve, client sign-off) happen in the API afterwards.
  */
 export async function brdDraftWorkflow(input: BrdDraftWorkflowInput): Promise<void> {
-  const base = { tenantId: input.tenantId, projectId: input.projectId, project: input.project };
+  const base = { tenantId: input.tenantId, projectId: input.projectId, project: input.project, requestedBy: input.requestedBy, guardrails: input.guardrails };
   try {
     await orch.recordRunEvent(input.runId, { type: "stage", stage: "EXTRACTING" });
     const extracted = await ai.extractRequirements({ ...base, sources: input.sources });
@@ -51,14 +53,37 @@ export async function brdDraftWorkflow(input: BrdDraftWorkflowInput): Promise<vo
       findings: lens.findings,
       sources: input.sources,
     });
+    // The FSD is written hand in hand with the BRD. If it fails, the BRD still lands and the API drafts the FSD by rule.
+    await orch.recordRunEvent(input.runId, { type: "stage", stage: "DRAFTING_FSD" });
+    let fsd: Record<string, unknown> | null = null;
+    let fsdUsage: TokenUsageRecord[] = [];
+    let fsdError: string | undefined;
+    try {
+      const out = await ai.draftFsd({
+        ...base,
+        brdVersion: input.version,
+        requirements: extracted.requirements,
+        document: draft.document,
+        sources: input.sources,
+      });
+      fsd = out.fsd;
+      fsdUsage = out.usage;
+    } catch (err) {
+      fsdError = err instanceof Error ? (err.cause instanceof Error ? err.cause.message : err.message) : String(err);
+    }
     await orch.recordRunEvent(input.runId, {
       type: "document",
       document: draft.document,
       usage: draft.usage,
       promptVersions: { ...PROMPT_VERSIONS },
+      fsd,
+      fsdUsage,
+      fsdError,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    // Show the AI worker's own message (for example a rejected API key), not Temporal's "Activity task failed".
+    const cause = err instanceof Error && err.cause instanceof Error ? err.cause : null;
+    const message = cause?.message || (err instanceof Error ? err.message : String(err));
     await orch.recordRunEvent(input.runId, { type: "failed", error: message });
     throw ApplicationFailure.nonRetryable(message);
   }

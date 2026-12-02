@@ -28,7 +28,11 @@ def build_provider(settings: Settings) -> ModelProvider:
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = Settings.from_env()
-    gateway = ModelGateway(build_provider(settings), DEFAULT_PRICING)
+    from krama_ai.providers.router import PerUserProvider
+
+    # Each person's own Anthropic key (saved on their Krama profile) is used when they have one.
+    provider = PerUserProvider(build_provider(settings), settings.api_url, settings.internal_token)
+    gateway = ModelGateway(provider, DEFAULT_PRICING)
     client = await Client.connect(settings.temporal_address, namespace=settings.temporal_namespace)
     activities = AiActivities(gateway)
     worker = Worker(
@@ -38,7 +42,9 @@ async def main() -> None:
         activity_executor=ThreadPoolExecutor(max_workers=8),
     )
     logging.getLogger(__name__).info(
-        "krama ai-worker polling %r with provider=%s", settings.task_queue, gateway.provider.name
+        "krama ai-worker polling %r: personal Anthropic keys, else provider=%s",
+        settings.task_queue,
+        settings.model_provider,
     )
     await worker.run()
 

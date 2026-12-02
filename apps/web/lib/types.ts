@@ -32,7 +32,11 @@ export interface Gap {
   lens: string; gap_id: string; brd_ref: string; category: string; severity: string; evidence_quote: string; flaw_or_ambiguity_description: string;
   recommended_default_assumption: string; stakeholder_clarification_question: string;
 }
+/** Which engine a Generate by the signed-in person uses: Claude with their own key, or Krama's placeholder rules. */
+export interface AiEngine { provider: "anthropic" | "stub"; model: string | null; hint: string | null; updatedAt: string | null }
+
 export interface Workspace {
+  engine: AiEngine;
   project: Project;
   document: null | {
     id: string; version: number; status: "DRAFTING" | "DRAFT" | "IN_REVIEW" | "CHANGES_REQUESTED" | "APPROVED" | "CLIENT_SIGNED_OFF" | "SUPERSEDED";
