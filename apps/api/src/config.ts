@@ -24,6 +24,8 @@ const EnvSchema = z.object({
   /** Upload limits (FSD VAL-UPL-02). */
   MAX_UPLOAD_MB: z.coerce.number().default(25),
   MAX_PROJECT_ZIP_MB: z.coerce.number().default(200),
+  /** Largest JSON body the API accepts (AI run events carry whole requirement sets, BRDs and FSDs). */
+  API_BODY_LIMIT: z.string().default("1gb"),
   /** Optional ClamAV daemon for upload scanning (BRD-DG-01). Without it, a built-in signature check runs. */
   CLAMAV_HOST: z.string().optional(),
   CLAMAV_PORT: z.coerce.number().default(3310),

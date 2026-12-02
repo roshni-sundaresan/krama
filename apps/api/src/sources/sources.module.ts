@@ -37,7 +37,7 @@ const IdhiImportSchema = z.object({ meetingId: z.string().min(1) });
 /** A requirement, note or change request typed into Krama. It is masked and used like an uploaded document. */
 export const NoteSchema = z.object({
   title: z.string().trim().min(3, "Give the note a short title").max(200),
-  text: z.string().trim().min(10, "Write at least a sentence").max(50_000),
+  text: z.string().trim().min(10, "Write at least a sentence").max(2_000_000),
 });
 export type NoteInput = z.infer<typeof NoteSchema>;
 const ExcludeSchema = z.object({ excluded: z.boolean() });

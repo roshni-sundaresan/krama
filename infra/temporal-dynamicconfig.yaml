@@ -1,0 +1,15 @@
+# Temporal dynamic config for Krama: AI run payloads (requirement sets, BRDs, FSDs) can be several MB.
+limit.blobSize.warn:
+  - value: 33554432    # 32 MB
+limit.blobSize.error:
+  - value: 134217728   # 128 MB
+limit.historySize.warn:
+  - value: 524288000   # 500 MB
+limit.historySize.error:
+  - value: 1073741824  # 1 GB
+limit.historyCount.error:
+  - value: 200000
+# Kept from the image's development default.
+system.forceSearchAttributesCacheRefreshOnRead:
+  - value: true
+    constraints: {}

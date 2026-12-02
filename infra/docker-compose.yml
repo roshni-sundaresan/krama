@@ -43,6 +43,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-krama}
       POSTGRES_PWD: ${POSTGRES_PASSWORD:-krama}
       POSTGRES_SEEDS: postgres
+      # Large AI results (requirements, BRD, FSD) travel through workflow history: lift Temporal's 2 MB payload cap.
+      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/krama.yaml
+    volumes: [./temporal-dynamicconfig.yaml:/etc/temporal/config/dynamicconfig/krama.yaml:ro]
     ports: ["7233:7233"]
 
   temporal-ui:

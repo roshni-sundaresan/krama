@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
   // Monorepo root, so standalone output includes workspace packages.
   outputFileTracingRoot: new URL("../..", import.meta.url).pathname,
   experimental: {
-    serverActions: { bodySizeLimit: "20mb" }, // BA document uploads go through a server action
+    serverActions: { bodySizeLimit: "250mb" }, // BA document uploads and long requirement notes go through server actions
   },
 };
 
