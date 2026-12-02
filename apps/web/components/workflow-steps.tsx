@@ -4,10 +4,10 @@ import { fmtDate } from "@/lib/format";
 
 export interface DocSummary {
   project: { id: string; name: string; intakeChangedAt: string | null; inputs: number; fsdInScope: boolean };
-  brd: { id: string; version: number; status: string; createdAt: string; generation: { provider?: string; model?: string } | null; outdated: boolean } | null;
+  brd: { id: string; version: number; status: string; createdAt: string; generation: { provider?: string; model?: string; guardrailCheck?: { passed: boolean; block: number; warn: number } } | null; outdated: boolean } | null;
   brdState: "NOT_STARTED" | "GENERATING" | "FAILED" | "PAUSED" | "COMPLETE";
   brdError: string | null;
-  fsd: { id: string; version: number; status: string; createdAt: string; generation: { provider?: string; model?: string } | null; brdVersion: number | null; functions: number; outdated: boolean } | null;
+  fsd: { id: string; version: number; status: string; createdAt: string; generation: { provider?: string; model?: string; guardrailCheck?: { passed: boolean; block: number; warn: number } } | null; brdVersion: number | null; functions: number; outdated: boolean } | null;
 }
 
 export type Stage = "intake" | "brd" | "fsd" | "review";

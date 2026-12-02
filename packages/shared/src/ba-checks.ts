@@ -114,3 +114,44 @@ export function overallAuditStatus(rules: RuleFinding[], aiStatus: AuditStatus, 
   if (aiStatus === "NEEDS_CLARIFICATION" || rules.some((r) => r.severity === "HIGH")) return "NEEDS_CLARIFICATION";
   return "READY_FOR_FSD";
 }
+
+// ---------- Guardrail check recorded with every generated document ----------
+
+/** Result of the guardrail check that runs on every generated (or regenerated) document. */
+export interface GuardrailCheck {
+  at: string;
+  passed: boolean;
+  block: number;
+  warn: number;
+  /** One line per rule that is not met, with the items it concerns. */
+  items: { rule: string; level: "BLOCK" | "WARN"; text: string; refs: string[] }[];
+}
+
+/** BRD findings (BA-Gxx): critical and high count as blocking, medium as a warning. */
+export function brdGuardrailCheck(findings: RuleFinding[]): GuardrailCheck {
+  const byRule = new Map<string, { rule: string; level: "BLOCK" | "WARN"; text: string; refs: string[] }>();
+  for (const f of findings) {
+    const level = f.severity === "MEDIUM" ? "WARN" : "BLOCK";
+    const k = `${f.rule}|${f.message}`;
+    const cur = byRule.get(k) ?? { rule: f.rule, level, text: f.message, refs: [] };
+    cur.refs.push(f.ref);
+    byRule.set(k, cur);
+  }
+  const items = [...byRule.values()];
+  const block = items.filter((i) => i.level === "BLOCK").length;
+  return { at: new Date().toISOString(), passed: block === 0, block, warn: items.length - block, items };
+}
+
+/** FSD, UI/UX, API and test case findings (FSD-Gxx, DES-Gxx, API-Gxx, TST-Gxx). */
+export function stageGuardrailCheck(findings: { ruleId: string; level: "BLOCK" | "WARN"; title: string; refs: string[] }[]): GuardrailCheck {
+  const items = findings.map((f) => ({ rule: f.ruleId, level: f.level, text: f.title, refs: f.refs }));
+  const block = items.filter((i) => i.level === "BLOCK").length;
+  return { at: new Date().toISOString(), passed: block === 0, block, warn: items.length - block, items };
+}
+
+/** One line for logs, emails and the chat. */
+export function guardrailCheckLine(doc: string, c: GuardrailCheck): string {
+  if (c.passed && c.warn === 0) return `Guardrail check on ${doc}: passed, no findings.`;
+  const rules = c.items.filter((i) => i.level === "BLOCK").map((i) => i.rule);
+  return `Guardrail check on ${doc}: ${c.passed ? "passed" : `${c.block} blocking`}${c.warn ? `, ${c.warn} warning${c.warn === 1 ? "" : "s"}` : ""}${rules.length ? ` (${[...new Set(rules)].join(", ")}). Blocking items must be fixed before submission.` : "."}`;
+}

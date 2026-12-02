@@ -2,7 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode
 import { ApiTags } from "@nestjs/swagger";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { AI_CAPABILITIES, CHAT_ACTIONS, MEMORY_SCOPES, pagesInScope, type AiCapability, type ChatAction } from "@krama/shared";
+import { AI_CAPABILITIES, CHAT_ACTIONS, guardrailCheckLine, MEMORY_SCOPES, pagesInScope, type AiCapability, type ChatAction, type GuardrailCheck } from "@krama/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import { ProjectsService } from "../projects/projects.service.js";
@@ -136,11 +136,11 @@ export class ChatService {
         case "regenerate_brd":
           if (!a.text) throw new BadRequestException("No change request to apply");
           await this.brd.startDraft(user, projectId, true, a.text);
-          result = "Regenerating the BRD and FSD with this change. Follow the progress on the BRD page.";
+          result = "Regenerating the BRD and FSD with this change. When it finishes, both are checked against the guardrails; follow the progress (and the check) on the BRD page or in the monitor.";
           break;
         case "regenerate_fsd": {
-          const r = await this.fsd.startDraft(user, projectId, true, a.text);
-          result = `FSD v${r.version} written${a.text ? " with this change" : ""}.`;
+          const r = (await this.fsd.startDraft(user, projectId, true, a.text)) as { version: number; guardrailCheck?: GuardrailCheck };
+          result = `FSD v${r.version} written${a.text ? " with this change" : ""}. ${r.guardrailCheck ? guardrailCheckLine(`FSD v${r.version}`, r.guardrailCheck) : ""}`.trim();
           break;
         }
         case "pause":

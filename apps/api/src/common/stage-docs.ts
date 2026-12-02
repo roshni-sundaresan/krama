@@ -1,3 +1,4 @@
+import { stageGuardrailCheck } from "@krama/shared";
 import { NotifyService } from "../notify/notify.module.js";
 import { ConflictException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { Document as Doc, DocumentType, Phase, Prisma } from "@prisma/client";
@@ -79,6 +80,14 @@ export class StageDocs {
     if (prev && locked.includes(prev.status))
       throw new ConflictException(`${label} v${prev.version} is ${lower(prev.status)}; a new version cannot start now`);
     return prev;
+  }
+
+  /** Records the guardrail check that runs on every generated version (DES-Gxx, API-Gxx, TST-Gxx). */
+  async recordCheck(documentId: string, findings: { ruleId: string; level: "BLOCK" | "WARN"; title: string; refs: string[] }[]) {
+    const check = stageGuardrailCheck(findings);
+    const doc = await this.prisma.document.findUniqueOrThrow({ where: { id: documentId }, select: { generation: true } });
+    await this.prisma.document.update({ where: { id: documentId }, data: { generation: { ...((doc.generation ?? {}) as Record<string, unknown>), guardrailCheck: check } as unknown as Prisma.InputJsonValue } });
+    return check;
   }
 
   async create(user: AuthUser, projectId: string, type: DocumentType, label: string, content: unknown, generation: Record<string, unknown>, phase: Phase | null, action: string, opts: { reviseApproved?: boolean } = {}) {

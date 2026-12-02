@@ -15,7 +15,7 @@ const engine = (g: { provider?: string; model?: string } | null) => (!g?.provide
 function Card({ title, state, doc, viewHref, workspaceHref, downloads, extra }: {
   title: string;
   state: { label: string; tone: Tone };
-  doc: { version: number; status: string; createdAt: string; generation: { provider?: string; model?: string } | null; outdated: boolean } | null;
+  doc: { version: number; status: string; createdAt: string; generation: { provider?: string; model?: string; guardrailCheck?: { passed: boolean; block: number; warn: number } } | null; outdated: boolean } | null;
   viewHref: string | null; workspaceHref: string; downloads: { label: string; path: string; hint?: string }[]; extra?: React.ReactNode;
 }) {
   return (
@@ -26,6 +26,8 @@ function Card({ title, state, doc, viewHref, workspaceHref, downloads, extra }: 
           <dt>Status</dt><dd>{(STATUS[doc.status] ?? [doc.status])[0]}</dd>
           <dt>Generated</dt><dd>{fmtDate(doc.createdAt)}</dd>
           <dt>Engine</dt><dd>{engine(doc.generation)}</dd>
+          <dt>Guardrail check</dt>
+          <dd>{doc.generation?.guardrailCheck ? (doc.generation.guardrailCheck.passed ? <Chip tone="ok">Passed{doc.generation.guardrailCheck.warn ? ` · ${doc.generation.guardrailCheck.warn} warnings` : ""}</Chip> : <Chip tone="block">{doc.generation.guardrailCheck.block} blocking{doc.generation.guardrailCheck.warn ? ` · ${doc.generation.guardrailCheck.warn} warnings` : ""}</Chip>) : <span className="muted">not recorded (generated before checks were recorded)</span>}</dd>
           {extra}
         </dl>
       ) : <p className="small muted" style={{ margin: 0 }}>Not generated yet.</p>}

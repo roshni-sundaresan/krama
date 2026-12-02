@@ -71,7 +71,9 @@ export class ApiSpecService {
       else aiError = r.error ?? "The model returned no usable endpoints";
     }
     const doc = await this.s.create(user, projectId, "API_SPEC", LABEL, content, { ...generation, ...(aiError ? { aiError } : {}) }, "API_SPEC", "api.drafted");
-    return { ...doc, aiError };
+    // Final step of every generation: the guardrail check, recorded with the version.
+    const guardrailCheck = await this.s.recordCheck(doc.documentId, await this.checks(projectId, content));
+    return { ...doc, aiError, guardrailCheck };
   }
 
   async updateEndpoint(user: AuthUser, id: string, epId: string, input: Partial<Omit<ApiEndpoint, "id" | "kind" | "aiDrafted">>) {

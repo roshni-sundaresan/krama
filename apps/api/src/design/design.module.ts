@@ -82,7 +82,9 @@ export class DesignService {
       }
     }
     const doc = await this.s.create(user, projectId, "UIUX_DESIGN", LABEL, { ...out, basis: b.kind }, { ...generation, ...(aiError ? { aiError } : {}) }, "DESIGN", "design.started");
-    return { ...doc, aiError };
+    // Final step of every generation: the guardrail check, recorded with the version.
+    const guardrailCheck = await this.s.recordCheck(doc.documentId, await this.checks(projectId, { ...out, basis: b.kind }));
+    return { ...doc, aiError, guardrailCheck };
   }
 
   async addScreen(user: AuthUser, id: string, input: { title: string; ref?: string }) {

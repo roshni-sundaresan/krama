@@ -11,6 +11,9 @@ import {
   msg,
   overallAuditStatus,
   runBrdRuleChecks,
+  brdGuardrailCheck,
+  guardrailCheckLine,
+  type GuardrailCheck,
   type AcceptanceCriterion,
   type Citation,
   type DocumentContent,
@@ -221,6 +224,22 @@ export class BrdService {
     return { stopped: true };
   }
 
+  /** Runs the BRD guardrail check (BA-Gxx) on a document and records it with that version. */
+  async recordGuardrailCheck(documentId: string): Promise<GuardrailCheck> {
+    const doc = await this.prisma.document.findUniqueOrThrow({ where: { id: documentId } });
+    const [reqs, findings] = await Promise.all([
+      this.prisma.requirement.findMany({ where: { documentId } }),
+      this.prisma.lensFinding.findMany({ where: { documentId } }),
+    ]);
+    const check = brdGuardrailCheck(runBrdRuleChecks({
+      requirements: reqs.map((r) => ({ code: r.code, description: r.description, type: r.type, citations: r.citations as unknown as Citation[], acceptanceCriteria: r.acceptanceCriteria as unknown as AcceptanceCriterion[], aiDrafted: r.aiDrafted, confirmed: r.confirmed })),
+      findings: findings.map((f) => ({ code: f.code, lens: f.lens, severity: f.severity, blocking: f.blocking, status: f.status, question: f.question })),
+      document: content(doc),
+    }));
+    await this.prisma.document.update({ where: { id: documentId }, data: { generation: { ...((doc.generation ?? {}) as Record<string, unknown>), guardrailCheck: check } as unknown as Prisma.InputJsonValue } });
+    return check;
+  }
+
   /** Adds one line to a run's progress log (atomic append, so concurrent events never overwrite each other). */
   private async log(runId: string, kind: "info" | "ok" | "warn" | "error", text: string) {
     const entry = JSON.stringify([{ at: new Date().toISOString(), kind, text }]);
@@ -291,6 +310,10 @@ export class BrdService {
         if (event.fsdError) console.warn(`AI FSD for run ${runId} failed, drafting it by rule: ${event.fsdError}`);
         const fsdNote = await this.draftFsdAlongside(documentId, run.startedById, event.fsd ? { content: event.fsd, model: event.fsdUsage?.[0]?.modelId ?? "unknown", provider: event.fsdUsage?.[0]?.provider ?? "unknown" } : undefined);
         if (fsdNote) await this.log(runId, fsdNote.kind, fsdNote.text);
+        // The final step of every generation: the guardrail check on the BRD (and on the FSD, logged above).
+        const brdCheck = await this.recordGuardrailCheck(documentId);
+        await this.log(runId, brdCheck.passed ? "ok" : "warn", guardrailCheckLine(`BRD v${(await this.prisma.document.findUniqueOrThrow({ where: { id: documentId }, select: { version: true } })).version}`, brdCheck));
+        if (fsdNote?.check) await this.log(runId, fsdNote.check.passed ? "ok" : "warn", guardrailCheckLine(`FSD v${fsdNote.version}`, fsdNote.check));
         // Completed only once the FSD is in place, so the page shows both together.
         await this.prisma.workflowRun.update({ where: { id: runId }, data: { status: "COMPLETED", stage: "COMPLETED", finishedAt: new Date() } });
         await this.log(runId, "ok", "Done. Review the BRD and FSD, answer the client questions, then run the Deep Audit.");
@@ -308,7 +331,7 @@ export class BrdService {
    * The FSD is drafted hand in hand with the BRD: when a BRD draft finishes, Krama drafts (or refreshes) the FSD
    * from it, unless the BA has already started confirming the current FSD. Never fails the BRD run.
    */
-  private async draftFsdAlongside(brdId: string, actorId: string | null, ai?: { content: Record<string, unknown>; model: string; provider: string }): Promise<{ kind: "ok" | "warn"; text: string } | null> {
+  private async draftFsdAlongside(brdId: string, actorId: string | null, ai?: { content: Record<string, unknown>; model: string; provider: string }): Promise<{ kind: "ok" | "warn"; text: string; check?: GuardrailCheck; version?: number } | null> {
     try {
       const brd = await this.prisma.document.findUniqueOrThrow({ where: { id: brdId } });
       const project = await this.prisma.project.findUniqueOrThrow({ where: { id: brd.projectId } });
@@ -321,7 +344,7 @@ export class BrdService {
       const d = await this.fsd.draftFrom(brd.projectId, brd.tenantId, actorId ?? brd.createdById, project, ai);
       const made = await this.prisma.document.findUnique({ where: { id: d.documentId }, select: { content: true } });
       const n = ((made?.content as { functions?: unknown[]; screens?: unknown[] } | null) ?? {});
-      return { kind: "ok", text: `FSD v${d.version} written: ${n.functions?.length ?? 0} functions, ${n.screens?.length ?? 0} screens${ai ? "" : " (from the BRD by rule)"}` };
+      return { kind: "ok", text: `FSD v${d.version} written: ${n.functions?.length ?? 0} functions, ${n.screens?.length ?? 0} screens${ai ? "" : " (from the BRD by rule)"}`, check: d.guardrailCheck, version: d.version };
     } catch (e) {
       console.warn(`FSD draft alongside BRD ${brdId} skipped: ${e instanceof Error ? e.message : String(e)}`);
       return { kind: "warn", text: `The FSD was not drafted: ${e instanceof Error ? e.message : String(e)}` };

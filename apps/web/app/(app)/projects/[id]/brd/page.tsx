@@ -6,6 +6,7 @@ import { BRD_SECTIONS, LENS_LABELS, runBrdRuleChecks, type RuleFinding } from "@
 import { confirmAllRequirements, findingAction, pauseDraft, startDraft, statementAction, submitBrd, updateRequirement, draftFsdAction } from "@/app/actions";
 import { AutoRefresh } from "@/components/nav";
 import { RunLog, RunProgress } from "@/components/run-progress";
+import { GuardrailCheckNote } from "@/components/guardrail-check";
 import { DownloadMenu } from "@/components/menu";
 import { Chip, Empty, Flash, NotFound, PageHead, one, type SP, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
@@ -197,6 +198,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
             feedback={{ label: "What should change", placeholder: "For example: customers can save an application as a draft for 30 days; add a Credit Manager approval above ₹10 lakh; remove the SMS notification requirement.", required: true }} />
         </details>
       )}
+      <GuardrailCheckNote check={(doc.generation as { guardrailCheck?: never } | null)?.guardrailCheck} doc={`BRD v${doc.version}`} />
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>BA Lead comments:</b> {doc.reviewNote}</div>}
       {doc.unconfirmed > 0 && editable && <div className="notice warn">{doc.unconfirmed} AI-drafted statement{doc.unconfirmed === 1 ? "" : "s"} still need a BA to confirm, edit or remove {doc.unconfirmed === 1 ? "it" : "them"} before submission (BA-G10).</div>}
 

@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { outOfScope } from "@/components/scope";
 import { AiRun } from "@/components/ai-run";
+import { GuardrailCheckNote } from "@/components/guardrail-check";
 import { WorkflowSteps } from "@/components/workflow-steps";
-import { FSD_REVIEW_ROLES, type FsdContent } from "@krama/shared";
+import { FSD_REVIEW_ROLES, type FsdContent, type GuardrailCheck } from "@krama/shared";
 import {
   addFsdValidation,
   confirmAllFsd,
@@ -29,7 +30,7 @@ interface Workspace {
   project: { id: string; name: string; clientSignoffOwner: string };
   brd: { id: string; version: number; status?: string } | null;
   brdNewer?: boolean;
-  document: { id: string; version: number; status: string; reviewNote: string | null; content: FsdContent } | null;
+  document: { id: string; version: number; status: string; reviewNote: string | null; content: FsdContent; generation?: { guardrailCheck?: GuardrailCheck } | null } | null;
   findings: Finding[];
   traceability: { brdId: string; functions: string[]; screens: string[] }[];
   reviews: Review[];
@@ -117,6 +118,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
         </div>
       )}
       {brd && !["APPROVED", "CLIENT_SIGNED_OFF"].includes(brd.status ?? "") && <div className="notice">Drafted alongside BRD v{brd.version}, which is still with the BA team. Reviews can start now; the BA Lead approves the FSD once the BRD is approved.</div>}
+      <GuardrailCheckNote check={doc.generation?.guardrailCheck} doc={`FSD v${doc.version}`} />
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
       <p className="small muted" style={{ margin: 0 }}>
         {c.functions.length} functions · versions: {ws.versions.map((v, i) => <span key={v.id}>{i ? ", " : ""}<Link href={`/projects/${id}/fsd/view?doc=${v.id}`}>v{v.version}</Link></span>)}

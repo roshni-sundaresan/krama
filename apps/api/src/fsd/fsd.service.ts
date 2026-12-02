@@ -4,6 +4,7 @@ import { BadRequestException, ConflictException, ForbiddenException, HttpStatus,
 import type { Document as Doc, Prisma } from "@prisma/client";
 import {
   draftFsd,
+  stageGuardrailCheck,
   normaliseAiFsd,
   fsdTraceability,
   FSD_REVIEW_LABELS,
@@ -187,8 +188,11 @@ export class FsdService {
       });
       return d;
     });
-    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.drafted", entityType: "document", entityId: doc.id, projectId, data: { version, brdVersion: brd.version, functions: content.functions.length } });
-    return { documentId: doc.id, version };
+    // Every generated FSD gets a guardrail check (FSD-Gxx), recorded with the version.
+    const check = stageGuardrailCheck(runFsdRuleChecks(content, await this.frCodes(brd.id)));
+    await this.prisma.document.update({ where: { id: doc.id }, data: { generation: { ...(doc.generation as Record<string, unknown>), guardrailCheck: check } as unknown as Prisma.InputJsonValue } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.drafted", entityType: "document", entityId: doc.id, projectId, data: { version, brdVersion: brd.version, functions: content.functions.length, guardrailBlock: check.block, guardrailWarn: check.warn } });
+    return { documentId: doc.id, version, guardrailCheck: check };
   }
 
   // ---------- edits ----------

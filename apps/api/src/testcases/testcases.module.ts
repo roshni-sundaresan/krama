@@ -148,7 +148,9 @@ export class TestCasesService {
       else aiError = r.error ?? "The model returned no usable test cases";
     }
     const doc = await this.s.create(user, projectId, "TEST_CASES", LABEL, content, { ...generation, ...(aiError ? { aiError } : {}) }, "TESTING", "tests.generated", { reviseApproved: true });
-    return { ...doc, aiError };
+    // Final step of every generation: the guardrail check, recorded with the version.
+    const guardrailCheck = await this.s.recordCheck(doc.documentId, await this.checks(projectId, content));
+    return { ...doc, aiError, guardrailCheck };
   }
 
   async updateCase(user: AuthUser, id: string, tcId: string, input: Partial<Omit<TestCase, "id" | "aiDrafted">>) {
