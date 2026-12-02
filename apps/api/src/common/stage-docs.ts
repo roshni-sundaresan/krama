@@ -1,3 +1,4 @@
+import { NotifyService } from "../notify/notify.module.js";
 import { ConflictException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { Document as Doc, DocumentType, Phase, Prisma } from "@prisma/client";
 import { pagesInScope, PROJECT_TYPE_LABELS, type FsdContent, type FsdFinding, type ProjectPage, type ProjectType, type SignoffInput } from "@krama/shared";
@@ -22,6 +23,7 @@ export class StageDocs {
     readonly prisma: PrismaService,
     readonly audit: AuditService,
     readonly projects: ProjectsService,
+    private readonly notify: NotifyService,
   ) {}
 
   latest(projectId: string, type: DocumentType) {
@@ -116,6 +118,10 @@ export class StageDocs {
         : { status: "CHANGES_REQUESTED", reviewNote: input.note },
     });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: `${actionPrefix}.${input.decision === "APPROVE" ? "approved" : "changes_requested"}`, entityType: "document", entityId: doc.id, projectId: doc.projectId, data: { version: doc.version, note: input.note ?? "" } });
+    if (input.decision === "CHANGES") {
+      const page = ({ BRAND_BRIEF: "brand-brief", UIUX_DESIGN: "design", API_SPEC: "api-spec", TEST_CASES: "test-cases" } as Record<string, string>)[doc.type] ?? "";
+      void this.notify.changesRequested({ actor: user, projectId: doc.projectId, what: label, version: doc.version, note: input.note!, page });
+    }
     return updated;
   }
 

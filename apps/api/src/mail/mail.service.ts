@@ -12,12 +12,12 @@ export interface MailMessage {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 /** Simple branded HTML body from paragraphs (escaped) and an optional button. */
-export function mailHtml(paragraphs: string[], button?: { label: string; url: string }): string {
+export function mailHtml(paragraphs: string[], button?: { label: string; url: string }, footer = "This is an automatic security notice from Krama, the Idealake AI Engineering Framework."): string {
   return `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1a2a29;max-width:560px">
 <div style="font-weight:700;font-size:18px;color:#0e7c7b;margin-bottom:12px">Krama</div>
 ${paragraphs.map((p) => `<p style="margin:0 0 12px">${esc(p)}</p>`).join("\n")}
 ${button ? `<p style="margin:16px 0"><a href="${esc(button.url)}" style="background:#0e7c7b;color:#fff;padding:9px 16px;border-radius:6px;text-decoration:none">${esc(button.label)}</a></p>` : ""}
-<p style="margin:20px 0 0;font-size:12px;color:#5f6e6d">This is an automatic security notice from Krama, the Idealake AI Engineering Framework.</p></div>`;
+<p style="margin:20px 0 0;font-size:12px;color:#5f6e6d">${esc(footer)}</p></div>`;
 }
 
 /**

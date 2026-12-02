@@ -54,6 +54,66 @@ def _clean(value: Any) -> Any:
     return value
 
 
+STATUSES = {"READY_FOR_FSD", "NEEDS_CLARIFICATION", "BLOCKED_HIGH_RISK"}
+SEVERITIES_AUDIT = {"CRITICAL_BLOCKER", "HIGH_COST_OR_TIMELINE_IMPACT", "MEDIUM_UX_OR_OPERATIONAL_GAP"}
+
+
+def _enum(value: Any, allowed: set[str], default: str) -> str:
+    v = re.sub(r"[^A-Z]+", "_", str(value or "").upper()).strip("_")
+    if v in allowed:
+        return v
+    for a in allowed:  # "BLOCKED" -> BLOCKED_HIGH_RISK, "CRITICAL" -> CRITICAL_BLOCKER, "READY" -> READY_FOR_FSD
+        if v and (a.startswith(v) or v.startswith(a.split("_")[0])):
+            return a
+    return default
+
+
+def normalise_audit(report: dict[str, Any]) -> dict[str, Any]:
+    """Real models do not always follow the schema to the letter; coerce the fields Krama relies on instead of
+    failing the whole audit. A missing or unknown status counts as NEEDS_CLARIFICATION (never as ready)."""
+    ra = report.get("readiness_assessment") or {}
+    if not isinstance(ra, dict):
+        ra = {}
+    try:
+        score = float(ra.get("confidence_score", 0) or 0)
+    except (TypeError, ValueError):
+        score = 0.0
+    report["readiness_assessment"] = {
+        **ra,
+        "status": _enum(ra.get("status"), STATUSES, "NEEDS_CLARIFICATION"),
+        "confidence_score": max(0, min(100, round(score * 100 if 0 < score <= 1 else score))),
+        "estimation_risk_level": _enum(
+            ra.get("estimation_risk_level"), {"LOW", "MEDIUM", "HIGH", "CRITICAL"}, "MEDIUM"
+        ),
+        "executive_summary": scrub(str(ra.get("executive_summary") or "")),
+    }
+    gaps = []
+    for i, g in enumerate(report.get("adversarial_gap_matrix") or []):
+        if not isinstance(g, dict) or not g.get("brd_ref"):
+            continue  # Rule 4 of the blueprint: a finding with no reference is discarded.
+        gaps.append(
+            {
+                **{k: scrub(v) if isinstance(v, str) else v for k, v in g.items()},
+                "gap_id": str(g.get("gap_id") or f"GAP-{i + 1:03d}"),
+                "severity": _enum(g.get("severity"), SEVERITIES_AUDIT, "MEDIUM_UX_OR_OPERATIONAL_GAP"),
+            }
+        )
+    report["adversarial_gap_matrix"] = gaps
+    questions = []
+    for i, q in enumerate(report.get("sign_off_blocker_questions") or []):
+        if isinstance(q, dict) and q.get("question"):
+            questions.append(
+                {
+                    "priority_rank": int(q.get("priority_rank") or i + 1),
+                    "question": scrub(str(q["question"])),
+                    "gap_ids": [str(x) for x in (q.get("gap_ids") or [])],
+                    "why_it_blocks_estimation": scrub(str(q.get("why_it_blocks_estimation") or "")),
+                }
+            )
+    report["sign_off_blocker_questions"] = questions
+    return report
+
+
 class AiActivities:
     def __init__(self, gateway: ModelGateway) -> None:
         self.gateway = gateway
@@ -133,13 +193,9 @@ class AiActivities:
     def deep_audit(self, payload: dict[str, Any]) -> dict[str, Any]:
         data, usage = self._call("deep_audit", payload)
         report = data.get("report", data)
-        ra = report.get("readiness_assessment") or {}
-        if ra.get("status") not in {"READY_FOR_FSD", "NEEDS_CLARIFICATION", "BLOCKED_HIGH_RISK"}:
-            raise ValueError("deep audit returned an invalid readiness status")
-        # Rule 4 of the blueprint: a finding with no reference is discarded.
-        report["adversarial_gap_matrix"] = [g for g in report.get("adversarial_gap_matrix", []) if g.get("brd_ref")]
-        report.setdefault("sign_off_blocker_questions", [])
-        return {"report": report, "usage": usage}
+        if not isinstance(report, dict):
+            raise ValueError("The Deep Audit answer was not a JSON object; run it again or choose another model")
+        return {"report": normalise_audit(report), "usage": usage}
 
     def all(self) -> list[Any]:
         return [

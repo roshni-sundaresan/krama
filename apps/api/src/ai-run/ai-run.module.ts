@@ -14,6 +14,17 @@ import { ProjectsModule } from "../projects/projects.module.js";
 import { projectFlags } from "../packs/packs.service.js";
 import { CurrentUser, type AuthUser } from "../common/auth-user.js";
 
+/** The AI worker's own message (for example a rejected key) from a Temporal workflow / activity failure. */
+export function aiFailureMessage(e: unknown): string {
+  let cur: unknown = e;
+  let msg = e instanceof Error ? e.message : String(e);
+  for (let i = 0; i < 5 && cur instanceof Error; i++) {
+    if (cur.message && !/^(Workflow execution failed|Activity task failed|Activity function .* failed)/i.test(cur.message)) msg = cur.message;
+    cur = cur.cause;
+  }
+  return msg.replace(/^[A-Za-z]*Error: /, "");
+}
+
 export function projectContext(p: Project): ProjectContext {
   return {
     code: p.code, name: p.name, clientName: p.clientName, domain: p.domain, entityType: p.entityType, platforms: p.platforms,
@@ -77,8 +88,7 @@ export class AiRunService {
       await this.usage(project, runId, out.usage);
       return { data: out.data, engine };
     } catch (e) {
-      const cause = e instanceof Error && e.cause instanceof Error ? (e.cause.cause instanceof Error ? e.cause.cause : e.cause) : e;
-      const error = cause instanceof Error ? cause.message : String(cause);
+      const error = aiFailureMessage(e);
       this.log.warn(`${task} for ${project.code} failed, using the rules: ${error}`);
       return { data: null, engine, error };
     }

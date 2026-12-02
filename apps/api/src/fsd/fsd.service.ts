@@ -1,3 +1,4 @@
+import { NotifyService } from "../notify/notify.module.js";
 import { assertInScope } from "../common/stage-docs.js";
 import { BadRequestException, ConflictException, ForbiddenException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { Document as Doc, Prisma } from "@prisma/client";
@@ -43,6 +44,7 @@ export class FsdService {
     private readonly audit: AuditService,
     private readonly projects: ProjectsService,
     private readonly ai: AiRunService,
+    private readonly notify: NotifyService,
   ) {}
 
   /**
@@ -284,6 +286,7 @@ export class FsdService {
     if (input.verdict === "CHANGES" && !input.note?.trim()) throw new BadRequestException("Say what needs to change");
     await this.prisma.documentReview.create({ data: { tenantId: user.tenantId, documentId, version: doc.version, role, reviewerId: user.id, verdict: input.verdict, note: input.note ?? null } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.reviewed", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { role, verdict: input.verdict, ...(superAdmin && !user.roles.includes(role) ? { asSuperAdmin: "yes" } : {}) } });
+    if (input.verdict === "CHANGES") void this.notify.changesRequested({ actor: user, projectId: doc.projectId, what: "FSD", version: doc.version, note: input.note!, page: "fsd", asRole: role });
     return { role, verdict: input.verdict };
   }
 
@@ -306,6 +309,7 @@ export class FsdService {
         : { status: "CHANGES_REQUESTED", reviewNote: input.note },
     });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: input.decision === "APPROVE" ? "fsd.approved" : "fsd.changes_requested", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { version: doc.version, note: input.note ?? "" } });
+    if (input.decision === "CHANGES") void this.notify.changesRequested({ actor: user, projectId: doc.projectId, what: "FSD", version: doc.version, note: input.note!, page: "fsd" });
     return updated;
   }
 

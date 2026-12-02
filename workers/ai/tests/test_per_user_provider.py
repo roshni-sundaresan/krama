@@ -109,3 +109,20 @@ def test_rules_choice_uses_fallback():
     ):
         out = p.generate(_req({"requestedBy": "u3"}))
     assert out.provider == "stub"
+
+
+def test_deep_audit_is_normalised_not_failed():
+    from krama_ai.activities import normalise_audit
+
+    r = normalise_audit(
+        {
+            "readiness_assessment": {"status": "Needs clarification", "confidence_score": 0.7},
+            "adversarial_gap_matrix": [{"brd_ref": "FR-001", "severity": "critical"}, {"severity": "HIGH"}],
+            "sign_off_blocker_questions": [{"question": "Who approves?"}],
+        }
+    )
+    assert r["readiness_assessment"]["status"] == "NEEDS_CLARIFICATION"
+    assert r["readiness_assessment"]["confidence_score"] == 70
+    assert [g["severity"] for g in r["adversarial_gap_matrix"]] == ["CRITICAL_BLOCKER"]
+    assert r["sign_off_blocker_questions"][0]["priority_rank"] == 1
+    assert normalise_audit({})["readiness_assessment"]["status"] == "NEEDS_CLARIFICATION"

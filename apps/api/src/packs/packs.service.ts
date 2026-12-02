@@ -1,3 +1,4 @@
+import { NotifyService } from "../notify/notify.module.js";
 import { assertInScope } from "../common/stage-docs.js";
 import { ConflictException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { GuardrailPack, Prisma, Project } from "@prisma/client";
@@ -88,6 +89,7 @@ export class PacksService {
     private readonly audit: AuditService,
     private readonly projects: ProjectsService,
     private readonly guardrails: GuardrailsService,
+    private readonly notify: NotifyService,
   ) {}
 
   stacks() {
@@ -196,6 +198,7 @@ export class PacksService {
       return u;
     });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: `pack.${status.toLowerCase()}`, entityType: "guardrail_pack", entityId: packId, projectId: pack.projectId, data: { version: pack.version, note: input.note ?? "" } });
+    if (status === "REJECTED") void this.notify.changesRequested({ actor: user, projectId: pack.projectId, what: "Guardrail pack", version: pack.version, note: input.note?.trim() || "The pack was rejected; see Krama for details.", page: "stack" });
     return updated;
   }
 

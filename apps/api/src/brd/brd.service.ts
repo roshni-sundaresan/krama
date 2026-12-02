@@ -1,8 +1,9 @@
+import { NotifyService } from "../notify/notify.module.js";
 import { FsdService } from "../fsd/fsd.service.js";
-import { AiRunService } from "../ai-run/ai-run.module.js";
+import { aiFailureMessage, AiRunService } from "../ai-run/ai-run.module.js";
 import { pagesInScope } from "@krama/shared";
 import { assertInScope } from "../common/stage-docs.js";
-import { BadRequestException, ConflictException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
+import { BadGatewayException, BadRequestException, ConflictException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { Document as Doc, Prisma, Project } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import {
@@ -56,6 +57,7 @@ export class BrdService {
     private readonly sources: SourcesService,
     private readonly fsd: FsdService,
     private readonly ai: AiRunService,
+    private readonly notify: NotifyService,
   ) {}
 
   private async latest(projectId: string) {
@@ -344,12 +346,18 @@ export class BrdService {
     });
     await this.ai.keys.assertConsent(user.id, "audit", consent);
     const runId = randomUUID();
-    const { report } = await this.temporal.runDeepAudit({
+    let report: Awaited<ReturnType<TemporalService["runDeepAudit"]>>["report"];
+    try {
+      ({ report } = await this.temporal.runDeepAudit({
       runId, tenantId: user.tenantId, projectId: doc.projectId, project: projectContext(project), version: doc.version, document: c,
       requestedBy: user.id, guardrails: await this.ai.guardrailBrief(project, "audit"),
       requirements: reqs.map((r) => ({ code: r.code, title: r.title, description: r.description, type: r.type, priority: r.priority, citations: r.citations as unknown as Citation[], acceptanceCriteria: r.acceptanceCriteria as unknown as AcceptanceCriterion[], confirmed: r.confirmed })),
       findings: findings.map((f) => ({ code: f.code, lens: f.lens, category: f.category, description: f.description, severity: f.severity, question: f.question, proposedDefault: f.proposedDefault, relatedRequirementCodes: f.relatedRequirementCodes, blocking: f.blocking, status: f.status, answer: f.answer })),
-    });
+    }));
+    } catch (e) {
+      // Show the real reason (rejected key, model refused, timeout) instead of a bare 500.
+      throw new BadGatewayException(`The Deep Audit could not finish: ${aiFailureMessage(e).replace(/\.$/, "")}. Nothing was changed; try again.`);
+    }
     const aiCritical = report.adversarial_gap_matrix.filter((g) => g.severity === "CRITICAL_BLOCKER").length;
     const status = overallAuditStatus(ruleFindings, report.readiness_assessment.status, aiCritical);
     const criticalCount = aiCritical + ruleFindings.filter((r) => r.severity === "CRITICAL_BLOCKER").length;
@@ -391,6 +399,7 @@ export class BrdService {
     });
     if (input.decision === "APPROVE") await this.prisma.project.update({ where: { id: doc.projectId }, data: { phase: "CLIENT_SIGNOFF" } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: input.decision === "APPROVE" ? "brd.approved" : "brd.changes_requested", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { version: doc.version, note: input.note ?? "" } });
+    if (input.decision === "CHANGES") void this.notify.changesRequested({ actor: user, projectId: doc.projectId, what: "BRD", version: doc.version, note: input.note!, page: "brd" });
     return updated;
   }
 
