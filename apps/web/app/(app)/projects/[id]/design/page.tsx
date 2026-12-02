@@ -1,4 +1,5 @@
 import { DESIGN_STATES, designBasisLabel, type DesignContent } from "@krama/shared";
+import { ChatPanel } from "@/components/chat-panel";
 import { AiRun } from "@/components/ai-run";
 import { outOfScope } from "@/components/scope";
 import { addDesignScreen, decideDesign, saveDesignScreen, saveDesignSettings, signoffDesign, startDesign, submitDesign } from "@/app/actions";
@@ -51,6 +52,8 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
         ) : (
           <NotYet title="Design starts after the client signs off the FSD" text="Get the FSD reviewed, approved by the BA Lead and signed off by the client first." href={`/projects/${id}/fsd`} linkLabel="Open FSD" />
         )}
+        {/* the chat is available before the document exists too */}
+        <ChatPanel projectId={id} page="design" path={`/projects/${id}/design`} />
       </>
     );
   }
@@ -158,6 +161,7 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
           )}
         </aside>
       </div>
+      <ChatPanel projectId={id} page="design" path={`/projects/${id}/design`} />
     </>
   );
 }

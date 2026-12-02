@@ -59,7 +59,7 @@ export class DesignService {
     return { ...base, document: { ...doc, content: c }, findings: await this.checks(projectId, c), signoff: await this.s.signoffOf(doc.id), approvedBy: await this.s.userName(doc.approvedById) };
   }
 
-  async start(user: AuthUser, projectId: string, consent?: unknown) {
+  async start(user: AuthUser, projectId: string, consent?: unknown, feedback?: string) {
     const project = await this.s.projects.getOrThrow(user, projectId);
     assertInScope(project, "design", "UI/UX design");
     const b = await this.basis(project);
@@ -75,7 +75,7 @@ export class DesignService {
       const engine = await this.ai.keys.assertConsent(user.id, "design", consent);
       if (engine.provider !== "rules") {
         const fsd = (await this.s.signedOffFsd(projectId))!;
-        const r = await this.ai.run(user, project, "design", "draft_design", { fsdVersion: fsd.version, fsd: this.s.fsdContent(fsd), screens: content.screens.map((x) => ({ scrId: x.scrId, title: x.title, functionIds: x.functionIds })) });
+        const r = await this.ai.run(user, project, "design", "draft_design", { ...(feedback?.trim() ? { feedback: feedback.trim() } : {}), fsdVersion: fsd.version, fsd: this.s.fsdContent(fsd), screens: content.screens.map((x) => ({ scrId: x.scrId, title: x.title, functionIds: x.functionIds })) });
         const ai = r.data ? normaliseAiDesign(r.data, content) : null;
         if (ai) { out = ai; generation = { provider: engine.provider, model: engine.model, basisVersion: b.version ?? null }; }
         else aiError = r.error ?? "The model returned no usable design brief";
@@ -203,5 +203,5 @@ export class DesignController {
   }
 }
 
-@Module({ controllers: [DesignController], providers: [DesignService, StageDocs] })
+@Module({ controllers: [DesignController], providers: [DesignService, StageDocs], exports: [DesignService] })
 export class DesignModule {}

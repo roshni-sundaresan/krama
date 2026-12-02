@@ -126,7 +126,11 @@ SYSTEM = {
     "PROJECT or ORG for an organisation-wide standard, capabilities = the tasks it is for from brd, fsd, audit, "
     "design, apispec, testcases, chat, or empty for all); "
     "regenerate_brd (text = the change request; also redrafts the FSD); "
-    "regenerate_fsd (text = the change request); pause, resume, stop (BRD drafting). Propose remember whenever the "
+    "regenerate_fsd (text = the change request); regenerate_design, regenerate_apispec, regenerate_testcases "
+    "(text = the change request for the UI/UX design brief, API specification or test cases); "
+    "pause, resume, stop (BRD drafting). input_data.context.currentPage says which Krama page the person is on "
+    '(brd, fsd, design, api-spec, test-cases or chat): when they say "this" or "here", they mean that document. '
+    "Propose remember whenever the "
     "person states a lasting preference or standard, or asks you to remember something. Output ONLY one JSON object: "
     '{"reply":str,"actions":[{"type":"remember|regenerate_brd|regenerate_fsd|pause|resume|stop","text":str,'
     '"scope":"PROJECT|ORG","capabilities":[str]}]}',

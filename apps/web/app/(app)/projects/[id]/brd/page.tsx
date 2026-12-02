@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ChatPanel } from "@/components/chat-panel";
 import { AiRun } from "@/components/ai-run";
 import { WorkflowSteps } from "@/components/workflow-steps";
 import { outOfScope } from "@/components/scope";
@@ -100,6 +101,8 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           )}
         </section>
         )}
+        {/* the chat is available before the document exists too */}
+        <ChatPanel projectId={id} page="brd" path={`/projects/${id}/brd`} />
       </>
     );
   }
@@ -301,6 +304,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           <p className="tiny muted" style={{ margin: 0 }}>Drafted {fmtDate(doc.generation?.generatedAt ?? doc.createdAt)} from {sources.length} masked source{sources.length === 1 ? "" : "s"}.</p>
         </aside>
       </div>
+      <ChatPanel projectId={id} page="brd" path={`/projects/${id}/brd`} />
     </>
   );
 }

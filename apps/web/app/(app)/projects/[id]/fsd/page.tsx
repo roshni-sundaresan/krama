@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ChatPanel } from "@/components/chat-panel";
 import { outOfScope } from "@/components/scope";
 import { AiRun } from "@/components/ai-run";
 import { GuardrailCheckNote } from "@/components/guardrail-check";
@@ -74,6 +75,8 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
             </>
           )}
         </section>
+        {/* the chat is available before the document exists too */}
+        <ChatPanel projectId={id} page="fsd" path={`/projects/${id}/fsd`} />
       </>
     );
   }
@@ -338,6 +341,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
           )}
         </aside>
       </div>
+      <ChatPanel projectId={id} page="fsd" path={`/projects/${id}/fsd`} />
     </>
   );
 }

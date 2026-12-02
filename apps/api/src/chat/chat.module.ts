@@ -2,7 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode
 import { ApiTags } from "@nestjs/swagger";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { AI_CAPABILITIES, CHAT_ACTIONS, guardrailCheckLine, MEMORY_SCOPES, pagesInScope, type AiCapability, type ChatAction, type GuardrailCheck } from "@krama/shared";
+import { AI_CAPABILITIES, CHAT_ACTIONS, CHAT_PAGES, guardrailCheckLine, MEMORY_SCOPES, pagesInScope, type AiCapability, type ChatAction, type GuardrailCheck } from "@krama/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import { ProjectsService } from "../projects/projects.service.js";
@@ -13,10 +13,13 @@ import { BrdService } from "../brd/brd.service.js";
 import { BrdModule } from "../brd/brd.module.js";
 import { FsdService } from "../fsd/fsd.service.js";
 import { FsdModule } from "../fsd/fsd.module.js";
+import { DesignModule, DesignService } from "../design/design.module.js";
+import { ApiSpecModule, ApiSpecService } from "../apispec/apispec.module.js";
+import { TestCasesModule, TestCasesService } from "../testcases/testcases.module.js";
 import { CurrentUser, type AuthUser } from "../common/auth-user.js";
 import { ZodPipe } from "../common/zod.pipe.js";
 
-const SendSchema = z.object({ message: z.string().trim().min(1).max(8000), consent: z.boolean().optional() });
+const SendSchema = z.object({ message: z.string().trim().min(1).max(8000), consent: z.boolean().optional(), page: z.enum(CHAT_PAGES).optional() });
 type SendInput = z.infer<typeof SendSchema>;
 const ActSchema = z.object({ decision: z.enum(["APPROVE", "REJECT"]), scope: z.enum(MEMORY_SCOPES).optional() });
 type ActInput = z.infer<typeof ActSchema>;
@@ -39,6 +42,9 @@ export class ChatService {
     private readonly memory: MemoryService,
     private readonly brd: BrdService,
     private readonly fsd: FsdService,
+    private readonly design: DesignService,
+    private readonly apispec: ApiSpecService,
+    private readonly tests: TestCasesService,
   ) {}
 
   async thread(user: AuthUser, projectId: string) {
@@ -99,7 +105,7 @@ export class ChatService {
 
     const history = await this.prisma.chatMessage.findMany({ where: { projectId, userId: user.id }, orderBy: { createdAt: "desc" }, take: 21, select: { role: true, content: true } });
     const project = await this.prisma.project.findUniqueOrThrow({ where: { id: projectId } });
-    const r = await this.ai.run(user, project, "chat", "chat", { context: await this.context(user, projectId), conversation: history.reverse(), message: input.message });
+    const r = await this.ai.run(user, project, "chat", "chat", { context: { ...(await this.context(user, projectId)), currentPage: input.page ?? "chat" }, conversation: history.reverse(), message: input.message });
     if (!r.data) return this.say(user, projectId, `I could not answer: ${r.error ?? "the model returned nothing"}.`, { error: true });
     const reply = typeof r.data.reply === "string" && r.data.reply.trim() ? r.data.reply.trim() : "(no answer)";
     const actions: ChatAction[] = (Array.isArray(r.data.actions) ? (r.data.actions as Record<string, unknown>[]) : [])
@@ -141,6 +147,16 @@ export class ChatService {
         case "regenerate_fsd": {
           const r = (await this.fsd.startDraft(user, projectId, true, a.text)) as { version: number; guardrailCheck?: GuardrailCheck };
           result = `FSD v${r.version} written${a.text ? " with this change" : ""}. ${r.guardrailCheck ? guardrailCheckLine(`FSD v${r.version}`, r.guardrailCheck) : ""}`.trim();
+          break;
+        }
+        case "regenerate_design":
+        case "regenerate_apispec":
+        case "regenerate_testcases": {
+          const cap = a.type === "regenerate_design" ? "design" : a.type === "regenerate_apispec" ? "apispec" : "testcases";
+          if (a.text && (await this.ai.keys.engine(user.id, cap)).provider === "rules") throw new BadRequestException("Applying a written change needs an AI key for this task (Profile → AI provider and model per task).");
+          const r = (a.type === "regenerate_design" ? await this.design.start(user, projectId, true, a.text) : a.type === "regenerate_apispec" ? await this.apispec.start(user, projectId, true, a.text) : await this.tests.generate(user, projectId, true, a.text)) as { version?: number; aiError?: string; guardrailCheck?: GuardrailCheck };
+          const what = a.type === "regenerate_design" ? "UI/UX design" : a.type === "regenerate_apispec" ? "API specification" : "Test cases";
+          result = `${what} v${r.version ?? ""} written${r.aiError ? ` by the placeholder rules (the AI step failed: ${r.aiError})` : a.text ? " with this change" : ""}. ${r.guardrailCheck ? guardrailCheckLine(`${what} v${r.version ?? ""}`, r.guardrailCheck) : ""}`.trim();
           break;
         }
         case "pause":
@@ -187,5 +203,5 @@ export class ChatController {
   }
 }
 
-@Module({ imports: [ProjectsModule, BrdModule, FsdModule], controllers: [ChatController], providers: [ChatService] })
+@Module({ imports: [ProjectsModule, BrdModule, FsdModule, DesignModule, ApiSpecModule, TestCasesModule], controllers: [ChatController], providers: [ChatService] })
 export class ChatModule {}

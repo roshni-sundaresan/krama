@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { AI_CAPABILITY_LABELS, CHAT_ACTION_LABELS, type AiCapability, type ChatAction } from "@krama/shared";
-import { chatAct, createMemory, pauseFromChat, sendChat, stopDraft } from "@/app/actions";
+import { CHAT_ACTION_LABELS } from "@krama/shared";
+import { createMemory, pauseFromChat, stopDraft } from "@/app/actions";
+import { ChatComposer, ChatMessages, type ChatMessage as Message } from "@/components/chat-panel";
 import { AutoRefresh } from "@/components/nav";
 import { MemoryFields } from "@/components/memory-form";
 import { PendingButton } from "@/components/pending-button";
@@ -11,13 +12,11 @@ import { load } from "@/lib/api";
 import { can, requireUser } from "@/lib/session";
 import type { AiEngine, Workspace } from "@/lib/types";
 
-interface Message { id: string; role: "user" | "assistant"; content: string; createdAt: string; meta: { actions?: ChatAction[]; model?: string; provider?: string; error?: boolean } }
 interface Memory { id: string; scope: "ORG" | "PROJECT"; text: string; capabilities: string[]; active: boolean }
 
 const STATE: Record<string, [string, Tone]> = {
   GENERATING: ["Working", "info"], PAUSED: ["Paused", "warn"], FAILED: ["Failed or stopped", "block"], COMPLETE: ["Completed", "ok"], NOT_STARTED: ["Not started", "grey"],
 };
-const time = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 /** Krama chat for one project: conversation, proposed actions to approve, execution monitor and Krama memory. */
 export default async function ChatPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
@@ -55,50 +54,8 @@ export default async function ChatPage({ params, searchParams }: { params: Promi
             <h2 style={{ margin: 0 }}>Conversation</h2>
             <span className="tiny muted">{ai ? `${engine.providerLabel} · ${engine.model} · key ••••${engine.hint}` : "No AI key: only “remember:” works"}</span>
           </div>
-          <ol className="col" style={{ listStyle: "none", margin: 0, padding: "0 20px", gap: 12, maxHeight: "62vh", overflow: "auto" }} aria-live="polite">
-            {messages.length === 0 && (
-              <li><Empty>Ask about the project, give instructions for the BRD, FSD or test cases, or teach Krama a standard: “remember: always follow the Idealake BRD template”.</Empty></li>
-            )}
-            {messages.map((m) => (
-              <li key={m.id} className="col" style={{ gap: 6, alignItems: m.role === "user" ? "flex-end" : "flex-start" }}>
-                <div style={{ maxWidth: "85%", padding: "10px 14px", borderRadius: 12, whiteSpace: "pre-wrap", background: m.role === "user" ? "var(--blue)" : "var(--surface-2)", color: m.role === "user" ? "var(--on-primary)" : undefined, border: m.role === "user" ? undefined : "1px solid var(--line)" }} className="small">
-                  {m.content}
-                </div>
-                <span className="tiny muted">{m.role === "user" ? "You" : "Krama"} · {time(m.createdAt)}{m.meta.model ? ` · ${m.meta.model}` : ""}</span>
-                {(m.meta.actions ?? []).map((a, i) => (
-                  <div key={i} className="card col" style={{ gap: 6, padding: 12, maxWidth: "85%", borderColor: a.status === "PROPOSED" ? "var(--ai-border)" : undefined }}>
-                    <span className="small"><b>{CHAT_ACTION_LABELS[a.type]}</b>{a.status !== "PROPOSED" && <> <Chip tone={a.status === "DONE" ? "ok" : "grey"}>{a.status === "DONE" ? "Done" : "Rejected"}</Chip></>}</span>
-                    {a.text && <span className="small" style={{ whiteSpace: "pre-wrap" }}>{a.text}</span>}
-                    {a.type === "remember" && a.capabilities && a.capabilities.length > 0 && <span className="tiny muted">For: {a.capabilities.map((c) => AI_CAPABILITY_LABELS[c as AiCapability]?.split(" (")[0] ?? c).join(", ")}</span>}
-                    {a.result && <span className="tiny muted">{a.result}</span>}
-                    {a.status === "PROPOSED" && (
-                      <form action={chatAct.bind(null, id, m.id, i, "APPROVE")} className="row" style={{ gap: 8, alignItems: "center" }}>
-                        {a.type === "remember" && (
-                          <select name="scope" className="input" defaultValue={a.scope ?? "PROJECT"} style={{ width: "auto" }} aria-label="Save for">
-                            <option value="PROJECT">This project</option>
-                            {mem?.canEditOrg && <option value="ORG">All projects (organisation)</option>}
-                          </select>
-                        )}
-                        <PendingButton className="btn sm primary" pendingText="Working…">{a.type === "regenerate_brd" || a.type === "regenerate_fsd" || a.type === "resume" ? "Approve (uses tokens)" : "Approve"}</PendingButton>
-                        <button className="btn sm" formAction={chatAct.bind(null, id, m.id, i, "REJECT")}>Reject</button>
-                      </form>
-                    )}
-                  </div>
-                ))}
-              </li>
-            ))}
-            <li id="end" />
-          </ol>
-          <form action={sendChat.bind(null, id)} className="col" style={{ gap: 8, padding: "12px 20px 16px", borderTop: "1px solid var(--line)" }}>
-            <label className="sr-only" htmlFor="message">Message</label>
-            <textarea id="message" name="message" className="input" rows={3} required maxLength={8000} placeholder="Ask Krama, give an instruction, or start with “remember:” to save a standing instruction" />
-            <div className="between" style={{ gap: 8, flexWrap: "wrap" }}>
-              <label className="row tiny" style={{ gap: 6 }}>
-                <input type="checkbox" name="consent" defaultChecked={ai} disabled={!ai} /> {ai ? `Use my tokens (${engine.providerLabel}, ${engine.model}); each message is a few thousand tokens` : "Add an AI key on your profile to chat"}
-              </label>
-              <PendingButton pendingText="Krama is thinking…">Send</PendingButton>
-            </div>
-          </form>
+          <ChatMessages projectId={id} back={`${back}#chat-end`} messages={messages} canEditOrg={!!mem?.canEditOrg} />
+          <ChatComposer projectId={id} back={`${back}#chat-end`} page="chat" engine={engine} />
         </section>
 
         <aside className="col" style={{ gap: 16 }}>
@@ -122,7 +79,7 @@ export default async function ChatPage({ params, searchParams }: { params: Promi
           <section className="card col" style={{ gap: 8 }}>
             <div className="between"><h2 style={{ margin: 0, fontSize: 16 }}>Waiting for your approval</h2><Chip tone={pending.length ? "warn" : "grey"}>{pending.length}</Chip></div>
             {pending.length === 0 ? <p className="small muted" style={{ margin: 0 }}>Nothing to approve. Actions Krama proposes in the chat appear here.</p> : (
-              <ul className="small bul" style={{ margin: 0, paddingLeft: 18 }}>{pending.map(({ a, m, i }) => <li key={`${m.id}-${i}`}><a href="#end">{CHAT_ACTION_LABELS[a.type]}</a>{a.text ? `: ${a.text.slice(0, 80)}${a.text.length > 80 ? "…" : ""}` : ""}</li>)}</ul>
+              <ul className="small bul" style={{ margin: 0, paddingLeft: 18 }}>{pending.map(({ a, m, i }) => <li key={`${m.id}-${i}`}><a href="#chat-end">{CHAT_ACTION_LABELS[a.type]}</a>{a.text ? `: ${a.text.slice(0, 80)}${a.text.length > 80 ? "…" : ""}` : ""}</li>)}</ul>
             )}
           </section>
 

@@ -106,7 +106,7 @@ export class TestCasesService {
     return { ...base, document: { ...doc, content: c }, findings: await this.checks(projectId, c), approvedBy: await this.s.userName(doc.approvedById) };
   }
 
-  async generate(user: AuthUser, projectId: string, consent?: unknown) {
+  async generate(user: AuthUser, projectId: string, consent?: unknown, feedback?: string) {
     const proj = await this.s.projects.getOrThrow(user, projectId);
     assertInScope(proj, "test-cases", "Testing");
     const a11y = proj.accessibilityRequired || proj.government;
@@ -138,7 +138,7 @@ export class TestCasesService {
     let generation: Record<string, unknown> = { provider: "krama-rules", model: "tests-from-brd-fsd-api", fsdVersion: fsd.version, apiVersion: apiDoc?.version ?? null };
     let aiError: string | undefined;
     if (engine.provider !== "rules") {
-      const r = await this.ai.run(user, project, "testcases", "draft_test_cases", { fsdVersion: fsd.version, requirements, fsd: fc, api, accessibilityRequired, securityRules: security });
+      const r = await this.ai.run(user, project, "testcases", "draft_test_cases", { ...(feedback?.trim() ? { feedback: feedback.trim() } : {}), fsdVersion: fsd.version, requirements, fsd: fc, api, accessibilityRequired, securityRules: security });
       const knownIds = new Set<string>([
         ...requirements.map((x) => x.code), ...fc.functions.map((x) => x.id), ...fc.screens.map((x) => x.id), ...fc.validations.flatMap((x) => [x.id, x.messageId]),
         ...fc.integrations.map((x) => x.id), ...(api?.endpoints.map((x) => x.id) ?? []), ...security.map((x) => x.id),
@@ -294,5 +294,5 @@ export class TestCasesController {
   }
 }
 
-@Module({ controllers: [TestCasesController], providers: [TestCasesService, StageDocs] })
+@Module({ controllers: [TestCasesController], providers: [TestCasesService, StageDocs], exports: [TestCasesService] })
 export class TestCasesModule {}

@@ -147,7 +147,7 @@ export interface MemoryInstruction {
 export const memoryApplies = (capabilities: readonly string[], cap: AiCapability) => capabilities.length === 0 || capabilities.includes(cap);
 
 /** Actions the chat may propose. Nothing runs until the person approves it in the chat. */
-export const CHAT_ACTIONS = ["remember", "regenerate_brd", "regenerate_fsd", "pause", "resume", "stop"] as const;
+export const CHAT_ACTIONS = ["remember", "regenerate_brd", "regenerate_fsd", "regenerate_design", "regenerate_apispec", "regenerate_testcases", "pause", "resume", "stop"] as const;
 export type ChatActionType = (typeof CHAT_ACTIONS)[number];
 export interface ChatAction {
   type: ChatActionType;
@@ -162,7 +162,14 @@ export const CHAT_ACTION_LABELS: Record<ChatActionType, string> = {
   remember: "Save to Krama memory",
   regenerate_brd: "Regenerate the BRD and FSD with this change",
   regenerate_fsd: "Regenerate the FSD with this change",
+  regenerate_design: "Regenerate the UI/UX design brief with this change",
+  regenerate_apispec: "Regenerate the API specification with this change",
+  regenerate_testcases: "Regenerate the test cases with this change",
   pause: "Pause drafting",
   resume: "Resume drafting",
   stop: "Stop drafting",
 };
+
+/** Krama pages with a chat panel, given to the assistant so it knows what the person is looking at. */
+export const CHAT_PAGES = ["chat", "brd", "fsd", "design", "api-spec", "test-cases"] as const;
+export type ChatPage = (typeof CHAT_PAGES)[number];

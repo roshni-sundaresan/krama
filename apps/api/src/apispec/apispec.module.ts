@@ -53,7 +53,7 @@ export class ApiSpecService {
     return { ...base, document: { ...doc, content: c }, findings: await this.checks(projectId, c), approvedBy: await this.s.userName(doc.approvedById) };
   }
 
-  async start(user: AuthUser, projectId: string, consent?: unknown) {
+  async start(user: AuthUser, projectId: string, consent?: unknown, feedback?: string) {
     const project = await this.s.projects.getOrThrow(user, projectId);
     assertInScope(project, "api-spec", "The API specification");
     const fsd = await this.s.signedOffFsd(projectId);
@@ -65,7 +65,7 @@ export class ApiSpecService {
     let generation: Record<string, unknown> = { provider: "krama-rules", model: "api-from-fsd", fsdVersion: fsd.version };
     let aiError: string | undefined;
     if (engine.provider !== "rules") {
-      const r = await this.ai.run(user, project, "apispec", "draft_api_spec", { fsdVersion: fsd.version, fsd: fc });
+      const r = await this.ai.run(user, project, "apispec", "draft_api_spec", { ...(feedback?.trim() ? { feedback: feedback.trim() } : {}), fsdVersion: fsd.version, fsd: fc });
       const ai = r.data ? normaliseAiApiSpec(r.data, { fsd: fc, fsdVersion: fsd.version, projectName: project.name }) : null;
       if (ai) { content = ai; generation = { provider: engine.provider, model: engine.model, fsdVersion: fsd.version }; }
       else aiError = r.error ?? "The model returned no usable endpoints";
@@ -208,5 +208,5 @@ export class ApiSpecController {
   }
 }
 
-@Module({ controllers: [ApiSpecController], providers: [ApiSpecService, StageDocs] })
+@Module({ controllers: [ApiSpecController], providers: [ApiSpecService, StageDocs], exports: [ApiSpecService] })
 export class ApiSpecModule {}

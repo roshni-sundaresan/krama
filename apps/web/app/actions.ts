@@ -754,17 +754,17 @@ export async function setTheme(fd: FormData) {
 }
 
 // ---------- Krama chat and memory ----------
-const chatBack = (projectId: string) => `/projects/${projectId}/chat#end`;
+const chatBack = (projectId: string) => `/projects/${projectId}/chat#chat-end`;
 
-export async function sendChat(projectId: string, fd: FormData) {
+export async function sendChat(projectId: string, back: string, page: string, fd: FormData) {
   const message = str(fd, "message");
-  if (!message) redirect(chatBack(projectId));
-  await mutate(chatBack(projectId), "", () => post(`/projects/${projectId}/chat`, { message, consent: fd.get("consent") === "on" }));
+  if (!message) redirect(back);
+  await mutate(back, "", () => post(`/projects/${projectId}/chat`, { message, consent: fd.get("consent") === "on", page }));
 }
 
-export async function chatAct(projectId: string, messageId: string, index: number, decision: "APPROVE" | "REJECT", fd?: FormData) {
+export async function chatAct(projectId: string, back: string, messageId: string, index: number, decision: "APPROVE" | "REJECT", fd?: FormData) {
   const scope = String(fd?.get("scope") ?? "");
-  await mutate(chatBack(projectId), (r) => (r as { result?: string })?.result ?? "Done", () =>
+  await mutate(back, (r) => (r as { result?: string })?.result ?? "Done", () =>
     post(`/projects/${projectId}/chat/${messageId}/actions/${index}`, { decision, ...(scope === "ORG" || scope === "PROJECT" ? { scope } : {}) }),
   );
 }

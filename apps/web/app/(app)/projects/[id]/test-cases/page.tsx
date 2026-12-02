@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ChatPanel } from "@/components/chat-panel";
 import { AiRun } from "@/components/ai-run";
 import { outOfScope } from "@/components/scope";
 import { testBasisLabel, TEST_PRIORITIES, TEST_TYPES, type TestCase, type TestCaseContent } from "@krama/shared";
@@ -80,6 +81,8 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
         ) : (
           <NotYet title="Test cases are generated after the client signs off the FSD" text="Get the FSD reviewed, approved by the BA Lead and signed off by the client first." href={`/projects/${id}/fsd`} linkLabel="Open FSD" />
         )}
+        {/* the chat is available before the document exists too */}
+        <ChatPanel projectId={id} page="test-cases" path={`/projects/${id}/test-cases`} />
       </>
     );
   }
@@ -176,6 +179,7 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
             after={doc.status === "APPROVED" ? <Link className="btn sm" href={`/projects/${id}/testing`} style={{ alignSelf: "flex-start" }}>Open testing tracker</Link> : null} />
         </aside>
       </div>
+      <ChatPanel projectId={id} page="test-cases" path={`/projects/${id}/test-cases`} />
     </>
   );
 }

@@ -1,4 +1,5 @@
 import { API_METHODS, type ApiField, type ApiSpecContent } from "@krama/shared";
+import { ChatPanel } from "@/components/chat-panel";
 import { AiRun } from "@/components/ai-run";
 import { outOfScope } from "@/components/scope";
 import { addApiEndpoint, confirmAllApi, decideApiSpec, draftApiSpecAction, removeApiEndpoint, saveApiEndpoint, saveApiSettings, submitApiSpec } from "@/app/actions";
@@ -56,6 +57,8 @@ export default async function ApiSpecPage({ params, searchParams }: { params: Pr
         ) : (
           <NotYet title="The API specification starts after the client signs off the FSD" text="Get the FSD reviewed, approved by the BA Lead and signed off by the client first." href={`/projects/${id}/fsd`} linkLabel="Open FSD" />
         )}
+        {/* the chat is available before the document exists too */}
+        <ChatPanel projectId={id} page="api-spec" path={`/projects/${id}/api-spec`} />
       </>
     );
   }
@@ -166,6 +169,7 @@ export default async function ApiSpecPage({ params, searchParams }: { params: Pr
             after={doc.status === "APPROVED" ? <p className="tiny muted" style={{ margin: 0 }}>Approved. Developers build against the OpenAPI export, and the test case generator now includes API tests.</p> : null} />
         </aside>
       </div>
+      <ChatPanel projectId={id} page="api-spec" path={`/projects/${id}/api-spec`} />
     </>
   );
 }
