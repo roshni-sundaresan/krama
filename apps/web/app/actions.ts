@@ -711,7 +711,7 @@ export async function saveAiKey(fd: FormData) {
   await mutate(
     "/profile#ai",
     (r) => ((r as { verified?: boolean })?.verified ? "API key saved and checked with the provider" : "API key saved. Krama could not reach the provider to check it; it is checked on the first run."),
-    () => api("/me/ai/keys", { method: "PUT", body: JSON.stringify({ provider, apiKey: str(fd, "apiKey"), baseUrl: str(fd, "baseUrl") || undefined }) }),
+    () => api("/me/ai/keys", { method: "PUT", body: JSON.stringify({ provider, apiKey: str(fd, "apiKey"), baseUrl: str(fd, "baseUrl") || undefined, model: str(fd, "model") || undefined }) }),
   );
 }
 

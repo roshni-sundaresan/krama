@@ -51,6 +51,14 @@ export async function AiRun({ projectId, task, label, action, back, searchParams
       </form>
     );
   }
+  if (!p.engine.model) {
+    return (
+      <span className="col" style={{ gap: 4 }}>
+        <button className={cls} disabled aria-disabled title="No model set for this task">{label}</button>
+        <span className="tiny" style={{ color: "var(--danger)" }}>No model is set for this task on your {p.engine.providerLabel} key. <Link href="/profile#ai-tasks">Choose a model on your profile</Link>.</span>
+      </span>
+    );
+  }
   const sp = await searchParams;
   const open = one(sp.ai) === key;
   if (!open) {

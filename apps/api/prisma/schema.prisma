@@ -241,6 +241,8 @@ model UserAiKey {
   hint      String
   /// Only for OpenAI-compatible services.
   baseUrl   String?
+  /// Model used with this key when a task has no model chosen (required for OpenAI-compatible services).
+  model     String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

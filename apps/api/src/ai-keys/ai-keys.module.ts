@@ -29,6 +29,8 @@ const SaveKeySchema = z.object({
   provider: ProviderSchema,
   apiKey: z.string().trim().min(1, "Paste the API key"),
   baseUrl: z.string().trim().url("Enter the service's base URL, for example https://api.example.com/v1").optional(),
+  /** Model used with this key when a task has none chosen. Required for OpenAI-compatible services. */
+  model: z.union([ModelId, z.literal("")]).optional(),
 });
 type SaveKeyInput = z.infer<typeof SaveKeySchema>;
 
@@ -39,6 +41,9 @@ const RoutingSchema = z.object({
   ),
 });
 type RoutingInput = z.infer<typeof RoutingSchema>;
+
+const keyModels = (keys: { provider: string; model: string | null }[]) =>
+  Object.fromEntries(keys.map((k) => [k.provider, k.model])) as Partial<Record<AiProvider, string | null>>;
 
 export interface AiEngine {
   provider: AiProvider | "rules";
@@ -93,7 +98,7 @@ export class AiKeysService {
   /** What a task started by this person will use. */
   async engine(userId: string, cap: AiCapability): Promise<AiEngine> {
     const { routing, keys } = await this.load(userId);
-    const r = resolveAiRoute(routing, keys.map((k) => k.provider as AiProvider), cap);
+    const r = resolveAiRoute(routing, keys.map((k) => k.provider as AiProvider), cap, keyModels(keys));
     if (r.provider === "rules") return { provider: "rules", providerLabel: "Placeholder rules", model: null, hint: null };
     return { provider: r.provider, providerLabel: AI_PROVIDER_INFO[r.provider].label, model: r.model, hint: keys.find((k) => k.provider === r.provider)?.hint ?? null };
   }
@@ -102,8 +107,8 @@ export class AiKeysService {
     const { routing, keys } = await this.load(user.id);
     const saved = keys.map((k) => k.provider as AiProvider);
     return {
-      keys: keys.map((k) => ({ provider: k.provider, label: AI_PROVIDER_INFO[k.provider as AiProvider]?.label ?? k.provider, hint: k.hint, baseUrl: k.baseUrl, updatedAt: k.updatedAt })),
-      routing: AI_CAPABILITIES.map((cap) => ({ capability: cap, label: AI_CAPABILITY_LABELS[cap], ...resolveAiRoute(routing, saved, cap) })),
+      keys: keys.map((k) => ({ provider: k.provider, label: AI_PROVIDER_INFO[k.provider as AiProvider]?.label ?? k.provider, hint: k.hint, baseUrl: k.baseUrl, model: k.model, updatedAt: k.updatedAt })),
+      routing: AI_CAPABILITIES.map((cap) => ({ capability: cap, label: AI_CAPABILITY_LABELS[cap], ...resolveAiRoute(routing, saved, cap, keyModels(keys)) })),
       providers: AI_PROVIDERS.map((p) => {
         const i = AI_PROVIDER_INFO[p];
         return { id: p, label: i.label, defaultModel: i.defaultModel, models: i.models, keyHint: i.keyHint, consoleUrl: i.consoleUrl, needsBaseUrl: !i.defaultBaseUrl };
@@ -131,9 +136,11 @@ export class AiKeysService {
     const baseUrl = (input.baseUrl ?? info.defaultBaseUrl ?? "").replace(/\/+$/, "");
     if (!baseUrl) throw new BadRequestException("Enter the service's base URL, for example https://api.example.com/v1");
     if (!/^https:\/\//i.test(baseUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(baseUrl)) throw new BadRequestException("The base URL must use https://");
+    const model = input.model?.trim() || null;
+    if (!info.defaultModel && !model) throw new BadRequestException(`Enter the model id to use with this ${info.label} key, for example the one its documentation lists.`);
     const v = await this.verify(input.provider, input.apiKey, baseUrl);
     if (v.error) throw new BadRequestException(v.error);
-    const data = { keyEnc: this.encrypt(input.apiKey), hint: input.apiKey.slice(-4), baseUrl: info.defaultBaseUrl ? null : baseUrl };
+    const data = { keyEnc: this.encrypt(input.apiKey), hint: input.apiKey.slice(-4), baseUrl: info.defaultBaseUrl ? null : baseUrl, model };
     await this.prisma.userAiKey.upsert({ where: { userId_provider: { userId: user.id, provider: input.provider } }, create: { userId: user.id, provider: input.provider, ...data }, update: data });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "ai.key_saved", entityType: "user", entityId: user.id, data: { provider: input.provider, verified: v.verified } });
     return { ...(await this.status(user)), verified: v.verified };
@@ -152,10 +159,10 @@ export class AiKeysService {
     const routing: AiRouting = {};
     for (const [cap, r] of Object.entries(input.routing) as [AiCapability, { provider: AiProvider | "rules"; model?: string }][]) {
       if (r.provider !== "rules" && !saved.has(r.provider)) throw new BadRequestException(`Save a ${AI_PROVIDER_INFO[r.provider].label} key before choosing it for ${AI_CAPABILITY_LABELS[cap]}.`);
-      if (r.provider === "openai_compatible" && !r.model) throw new BadRequestException(`Enter the model id for ${AI_CAPABILITY_LABELS[cap]}.`);
+      // A task left without a model is saved as is; running it is stopped with a clear message (assertConsent) before any tokens are spent.
       // A known model of another provider (left over after switching provider) falls back to this provider's default.
-      const foreign = r.provider !== "rules" && !!r.model && AI_PROVIDERS.some((p) => p !== r.provider && AI_PROVIDER_INFO[p].models.some((m) => m.id === r.model));
-      routing[cap] = r.provider === "rules" ? { provider: "rules" } : { provider: r.provider, model: (!foreign && r.model) || AI_PROVIDER_INFO[r.provider].defaultModel };
+      const foreign = r.provider !== "rules" && r.provider !== "openai_compatible" && !!r.model && AI_PROVIDERS.some((p) => p !== r.provider && AI_PROVIDER_INFO[p].models.some((m) => m.id === r.model));
+      routing[cap] = r.provider === "rules" ? { provider: "rules" } : { provider: r.provider, model: (!foreign && r.model) || keys.find((k) => k.provider === r.provider)?.model || AI_PROVIDER_INFO[r.provider].defaultModel };
     }
     await this.prisma.user.update({ where: { id: user.id }, data: { aiRouting: routing as unknown as Prisma.InputJsonValue } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "ai.routing_saved", entityType: "user", entityId: user.id, data: { routing: routing as unknown as Prisma.InputJsonValue } });
@@ -174,6 +181,9 @@ export class AiKeysService {
    */
   async assertConsent(userId: string, cap: AiCapability, consent: unknown) {
     const engine = await this.engine(userId, cap);
+    // Caught here, before anything is spent: a task routed to a key with no model to call.
+    if (engine.provider !== "rules" && !engine.model)
+      throw new BadRequestException(`No model is set for this task on your ${engine.providerLabel} key. Open Profile → AI provider and model per task and enter a model id (or save the key again with a model).`);
     if (engine.provider !== "rules" && consent !== true)
       throw new ConflictException({ code: "AI_CONSENT", message: `This uses your ${engine.providerLabel} key (${engine.model}) and spends tokens. Confirm to continue.` });
     return engine;
@@ -184,12 +194,13 @@ export class AiKeysService {
     const cap = (AI_CAPABILITIES as readonly string[]).includes(capability ?? "") ? (capability as AiCapability) : "brd";
     const { routing, keys, active } = await this.load(userId);
     if (!active) return { provider: "rules" };
-    const r = resolveAiRoute(routing, keys.map((k) => k.provider as AiProvider), cap);
+    const r = resolveAiRoute(routing, keys.map((k) => k.provider as AiProvider), cap, keyModels(keys));
     if (r.provider === "rules") return { provider: "rules" };
     const k = keys.find((x) => x.provider === r.provider)!;
     const apiKey = this.decrypt(k.keyEnc);
     if (!apiKey) return { provider: "rules", error: `The saved ${AI_PROVIDER_INFO[r.provider].label} key can no longer be read; save it again on your profile.` };
     const info = AI_PROVIDER_INFO[r.provider];
+    if (!r.model) return { provider: "rules", error: `No model is set for ${cap} on your ${info.label} key. Open Profile → AI provider and model per task and enter a model id.` };
     return { provider: r.provider, protocol: info.protocol, baseUrl: k.baseUrl ?? info.defaultBaseUrl, apiKey, model: r.model };
   }
 }

@@ -70,12 +70,19 @@ export interface AiRoute { provider: AiProvider | "rules"; model?: string }
 export type AiRouting = Partial<Record<AiCapability, AiRoute>>;
 
 /** The provider and model a task will use, given the person's saved keys and choices. Unset tasks use the first saved key. */
-export function resolveAiRoute(routing: AiRouting | null | undefined, keys: readonly AiProvider[], cap: AiCapability): { provider: AiProvider | "rules"; model: string | null; chosen: boolean } {
+export function resolveAiRoute(
+  routing: AiRouting | null | undefined,
+  keys: readonly AiProvider[],
+  cap: AiCapability,
+  /** Model saved with each key (required for OpenAI-compatible services, which have no default). */
+  keyModels: Partial<Record<AiProvider, string | null>> = {},
+): { provider: AiProvider | "rules"; model: string | null; chosen: boolean } {
+  const fallback = (p: AiProvider) => keyModels[p] || AI_PROVIDER_INFO[p].defaultModel || null;
   const r = routing?.[cap];
   if (r?.provider === "rules") return { provider: "rules", model: null, chosen: true };
-  if (r && keys.includes(r.provider)) return { provider: r.provider, model: r.model || AI_PROVIDER_INFO[r.provider].defaultModel || null, chosen: true };
+  if (r && keys.includes(r.provider)) return { provider: r.provider, model: r.model || fallback(r.provider), chosen: true };
   const first = AI_PROVIDERS.find((p) => keys.includes(p));
-  return first ? { provider: first, model: AI_PROVIDER_INFO[first].defaultModel || null, chosen: false } : { provider: "rules", model: null, chosen: false };
+  return first ? { provider: first, model: fallback(first), chosen: false } : { provider: "rules", model: null, chosen: false };
 }
 
 /** Model calls a task makes and the output each typically writes (tokens), for the estimate shown before a run. */

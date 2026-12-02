@@ -14,7 +14,7 @@ interface Profile {
 }
 
 interface AiStatus {
-  keys: { provider: string; label: string; hint: string; baseUrl: string | null; updatedAt: string }[];
+  keys: { provider: string; label: string; hint: string; baseUrl: string | null; model: string | null; updatedAt: string }[];
   routing: { capability: string; label: string; provider: string; model: string | null; chosen: boolean }[];
   providers: { id: string; label: string; defaultModel: string; models: { id: string; label: string; priceIn: number; priceOut: number }[]; keyHint: string; consoleUrl: string | null; needsBaseUrl: boolean }[];
 }
@@ -109,6 +109,7 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
                         </td>
                         <td>
                           <input name={`model_${r.capability}`} className="input" defaultValue={r.model ?? ""} list="ai-models" placeholder="Recommended model" aria-label={`Model for ${r.label}`} />
+                          {r.provider !== "rules" && !r.model && <div className="tiny" style={{ color: "var(--danger)" }}>Enter a model id: this provider has no default</div>}
                         </td>
                       </tr>
                     ))}
@@ -142,7 +143,8 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
             {ai.keys.length === 0 && <div className="notice warn small">No key yet: every AI step uses Krama&apos;s placeholder rules, which only copy matching lines.</div>}
             {ai.keys.map((k) => (
               <form key={k.provider} action={removeAiKey.bind(null, k.provider)} className="between small" style={{ gap: 8, borderBottom: "1px solid var(--line)", paddingBottom: 8 }}>
-                <span className="col" style={{ gap: 0 }}><b>{k.label}</b><span className="tiny muted">Key ••••{k.hint}{k.baseUrl ? ` · ${k.baseUrl}` : ""} · saved {fmtDate(k.updatedAt)}</span></span>
+                <span className="col" style={{ gap: 0 }}><b>{k.label}</b><span className="tiny muted">Key ••••{k.hint}{k.baseUrl ? ` · ${k.baseUrl}` : ""}{k.model ? ` · model ${k.model}` : ""} · saved {fmtDate(k.updatedAt)}</span>
+                  {k.provider === "openai_compatible" && !k.model && <span className="tiny" style={{ color: "var(--danger)" }}>No model set: save this key again with a model id, or choose one per task below.</span>}</span>
                 <button className="btn sm">Remove</button>
               </form>
             ))}
@@ -161,6 +163,12 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
                 Base URL (only for Other, OpenAI-compatible)
                 <input name="baseUrl" type="url" className="input" placeholder="https://api.example.com/v1" />
               </label>
+              <label className="f">
+                Model (required for Other; optional for Anthropic and DeepSeek, which default to their recommended model)
+                <input name="model" className="input" placeholder="For example deepseek-v4-pro or claude-sonnet-5-5" list="ai-models-all" />
+              </label>
+              <datalist id="ai-models-all">{ai.providers.flatMap((x) => x.models.map((m) => <option key={m.id} value={m.id}>{x.label}: {m.label}</option>))}</datalist>
+              <p className="tiny muted" style={{ margin: 0 }}>For a DeepSeek key, choose <b>DeepSeek</b> as the provider (not Other): Krama then knows its address and models.</p>
               <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Save key</button>
             </form>
             <p className="tiny muted" style={{ margin: 0 }}>Keys: {ai.providers.filter((x) => x.consoleUrl).map((x) => `${x.label} at ${x.consoleUrl}`).join("; ")}. Usage is billed to your own account with the provider. Personal data in documents is masked before it is sent.</p>
