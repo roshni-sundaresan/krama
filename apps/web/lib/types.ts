@@ -28,6 +28,8 @@ export interface Requirement {
   id: string; code: string; title: string; description: string; type: "FUNCTIONAL" | "NON_FUNCTIONAL" | "CONSTRAINT"; priority: "MUST" | "SHOULD" | "COULD";
   citations: { sourceItemId: string; quote: string; location?: string }[]; acceptanceCriteria: { given: string; when: string; then: string }[]; aiDrafted: boolean; confirmed: boolean;
 }
+export interface RunLogLine { at: string; kind: "info" | "ok" | "warn" | "error"; text: string }
+
 export interface Finding {
   id: string; code: string; lens: "L1" | "L2" | "L3" | "L4" | "L5" | "L6"; category: string; description: string; severity: "LOW" | "MEDIUM" | "HIGH"; question: string;
   proposedDefault: string; blocking: boolean; relatedRequirementCodes: string[]; status: "OPEN" | "ANSWERED" | "DEFAULT_ACCEPTED"; answer: string | null;
@@ -50,7 +52,8 @@ export interface Workspace {
   requirements: Requirement[];
   findings: Finding[];
   sources: { id: string; title: string; kind: string; docType: string | null; version: string | null }[];
-  run: null | { status: string; stage: string; error: string | null; startedAt: string };
+  run: null | { status: string; stage: string; error: string | null; startedAt: string; finishedAt?: string | null; log?: RunLogLine[] };
+  runUsage?: { inputTokens: number; outputTokens: number; costUsd: number } | null;
   audit: null | {
     status: "READY_FOR_FSD" | "NEEDS_CLARIFICATION" | "BLOCKED_HIGH_RISK"; criticalCount: number; documentVersion: number; createdAt: string;
     ruleFindings: { rule: string; severity: string; ref: string; message: string; quote?: string }[];

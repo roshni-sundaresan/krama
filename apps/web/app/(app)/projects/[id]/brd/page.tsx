@@ -5,6 +5,7 @@ import { outOfScope } from "@/components/scope";
 import { BRD_SECTIONS, LENS_LABELS, runBrdRuleChecks, type RuleFinding } from "@krama/shared";
 import { confirmAllRequirements, findingAction, startDraft, statementAction, submitBrd, updateRequirement, draftFsdAction } from "@/app/actions";
 import { AutoRefresh } from "@/components/nav";
+import { RunProgress } from "@/components/run-progress";
 import { DownloadMenu } from "@/components/menu";
 import { Chip, Empty, Flash, NotFound, PageHead, one, type SP, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
@@ -43,15 +44,14 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
         <PageHead eyebrow={`${p.name} · Requirements`} title="BRD" />
         <Flash searchParams={searchParams} />
         <WorkflowSteps projectId={id} active="brd" />
+        {drafting && run ? (
+          <>
+            <AutoRefresh every={3000} />
+            <RunProgress run={run} usage={ws.runUsage} engine={engine && engine.provider !== "rules" ? `${engine.providerLabel} · ${engine.model}` : "placeholder rules"} requirements={requirements} findings={findings} />
+          </>
+        ) : (
         <section className="card col" style={{ maxWidth: 760 }}>
-          {drafting ? (
-            <>
-              <AutoRefresh />
-              <h2>Krama is writing the BRD and FSD</h2>
-              <p className="muted" style={{ margin: 0 }}>Reading the masked intake pack, extracting requirements with their sources, checking the six lenses, writing the 20 BRD sections and then the FSD. With Claude this takes a few minutes. This page updates by itself.</p>
-              <Chip tone="info">Stage: {human(run?.stage ?? "STARTED")}</Chip>
-            </>
-          ) : run?.status === "FAILED" ? (
+          {run?.status === "FAILED" ? (
             <>
               <h2>Drafting did not finish</h2>
               <div className="notice err">{run.error ?? "The AI step failed."} Nothing was lost; try again.</div>
@@ -70,6 +70,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
             </>
           )}
         </section>
+        )}
       </>
     );
   }

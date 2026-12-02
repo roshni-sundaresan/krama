@@ -599,6 +599,8 @@ model WorkflowRun {
   stage              String    @default("STARTING")
   input              Json      @default("{}")
   error              String?
+  /// Progress log shown while the run works: [{ at, kind: "info" | "ok" | "warn" | "error", text }].
+  log                Json      @default("[]")
   startedById        String
   startedAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt

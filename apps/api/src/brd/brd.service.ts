@@ -29,6 +29,15 @@ import type { AuthUser } from "../common/auth-user.js";
 
 const EDITABLE = new Set(["DRAFT", "CHANGES_REQUESTED"]);
 
+/** Plain-language progress lines for the BRD run (shown live on the BRD page). */
+const STAGE_TEXT: Record<string, string> = {
+  EXTRACTING: "Reading the masked intake documents and extracting requirements with their sources",
+  LENSES: "Checking the requirements through the six lenses (scope, actors, negative journeys, governance, data, defaults) for questions to the client",
+  DRAFTING: "Writing the 20 BRD sections, applying the project's guardrails",
+  DRAFTING_FSD: "Writing the FSD from the new BRD: functions, screens, validations and integrations",
+};
+
+
 export function projectContext(p: Project): ProjectContext {
   return {
     code: p.code, name: p.name, clientName: p.clientName, domain: p.domain, entityType: p.entityType, platforms: p.platforms,
@@ -138,8 +147,15 @@ export class BrdService {
     }
     await this.prisma.project.update({ where: { id: projectId }, data: { phase: "BRD" } });
     const engine = await this.ai.keys.engine(user.id, "brd");
+    await this.log(runId, "info", `Started by ${user.name} with ${engine.provider === "rules" ? "Krama's placeholder rules" : `${engine.providerLabel} · ${engine.model}`}: ${items.length} input${items.length === 1 ? "" : "s"} from the intake pack${note ? ", plus your change request" : ""}`);
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.draft_started", entityType: "document", entityId: doc.id, projectId, data: { version, sources: items.length, engine: engine.provider, model: engine.model } });
     return { documentId: doc.id, runId, version, engine: engine.provider };
+  }
+
+  /** Adds one line to a run's progress log (atomic append, so concurrent events never overwrite each other). */
+  private async log(runId: string, kind: "info" | "ok" | "warn" | "error", text: string) {
+    const entry = JSON.stringify([{ at: new Date().toISOString(), kind, text }]);
+    await this.prisma.$executeRaw`UPDATE "WorkflowRun" SET "log" = "log" || ${entry}::jsonb WHERE "id" = ${runId}`;
   }
 
   /** Persist workflow events (called by the TS worker with the internal token). */
@@ -155,6 +171,7 @@ export class BrdService {
     switch (event.type) {
       case "stage":
         await this.prisma.workflowRun.update({ where: { id: runId }, data: { stage: event.stage } });
+        await this.log(runId, "info", STAGE_TEXT[event.stage] ?? `Stage: ${event.stage.toLowerCase().replace(/_/g, " ")}`);
         break;
       case "requirements":
         await this.prisma.requirement.deleteMany({ where: { documentId } });
@@ -165,6 +182,12 @@ export class BrdService {
           })),
         });
         await usage(event.usage);
+        {
+          const n = (t: string) => event.requirements.filter((r) => r.type === t).length;
+          const tok = event.usage.reduce((a, u) => a + u.inputTokens + u.outputTokens, 0);
+          await this.log(runId, "ok", `Extracted ${event.requirements.length} requirements: ${n("FUNCTIONAL")} functional, ${n("NON_FUNCTIONAL")} non-functional, ${n("CONSTRAINT")} constraints${tok ? ` (${tok.toLocaleString("en-IN")} tokens)` : ""}`);
+          if (event.requirements.length === 0) await this.log(runId, "warn", "No requirements were found in the documents. Add requirements or notes to the intake pack and regenerate.");
+        }
         break;
       case "findings":
         await this.prisma.lensFinding.deleteMany({ where: { documentId } });
@@ -175,20 +198,30 @@ export class BrdService {
           })),
         });
         await usage(event.usage);
+        {
+          const blocking = event.findings.filter((f) => f.blocking).length;
+          await this.log(runId, event.findings.length ? "warn" : "ok", event.findings.length ? `Raised ${event.findings.length} question${event.findings.length === 1 ? "" : "s"} for the client${blocking ? ` (${blocking} blocking)` : ""}. They are listed below; you can answer them once the draft is ready.` : "No open questions for the client.");
+        }
         break;
       case "document": {
         const generation = { model: event.usage[0]?.modelId ?? "unknown", provider: event.usage[0]?.provider ?? "unknown", promptVersions: event.promptVersions, sourceIds: (run.input as { sourceIds?: string[] }).sourceIds ?? [], startedBy: run.startedById, generatedAt: new Date().toISOString(), ...((run.input as { feedback?: string }).feedback ? { feedback: (run.input as { feedback?: string }).feedback } : {}) };
         await this.prisma.document.update({ where: { id: documentId }, data: { content: event.document as unknown as Prisma.InputJsonValue, status: "DRAFT", generation } });
-        await this.prisma.workflowRun.update({ where: { id: runId }, data: { status: "COMPLETED", stage: "COMPLETED", finishedAt: new Date() } });
         await usage(event.usage);
         await this.audit.record({ ...base, actorType: "worker", action: "brd.generated", entityType: "document", entityId: documentId, data: generation });
+        await this.log(runId, "ok", `BRD written: ${event.document.sections.length} sections`);
+        if (event.fsdError) await this.log(runId, "warn", `The AI could not write the FSD (${event.fsdError}); it is drafted from the BRD by rule instead.`);
         if (event.fsdUsage?.length) await usage(event.fsdUsage);
         if (event.fsdError) console.warn(`AI FSD for run ${runId} failed, drafting it by rule: ${event.fsdError}`);
-        await this.draftFsdAlongside(documentId, run.startedById, event.fsd ? { content: event.fsd, model: event.fsdUsage?.[0]?.modelId ?? "unknown", provider: event.fsdUsage?.[0]?.provider ?? "unknown" } : undefined);
+        const fsdNote = await this.draftFsdAlongside(documentId, run.startedById, event.fsd ? { content: event.fsd, model: event.fsdUsage?.[0]?.modelId ?? "unknown", provider: event.fsdUsage?.[0]?.provider ?? "unknown" } : undefined);
+        if (fsdNote) await this.log(runId, fsdNote.kind, fsdNote.text);
+        // Completed only once the FSD is in place, so the page shows both together.
+        await this.prisma.workflowRun.update({ where: { id: runId }, data: { status: "COMPLETED", stage: "COMPLETED", finishedAt: new Date() } });
+        await this.log(runId, "ok", "Done. Review the BRD and FSD, answer the client questions, then run the Deep Audit.");
         break;
       }
       case "failed":
         await this.prisma.workflowRun.update({ where: { id: runId }, data: { status: "FAILED", error: event.error, finishedAt: new Date() } });
+        await this.log(runId, "error", `Stopped: ${event.error}`);
         await this.prisma.document.update({ where: { id: documentId }, data: { status: "DRAFT" } });
         break;
     }
@@ -198,18 +231,23 @@ export class BrdService {
    * The FSD is drafted hand in hand with the BRD: when a BRD draft finishes, Krama drafts (or refreshes) the FSD
    * from it, unless the BA has already started confirming the current FSD. Never fails the BRD run.
    */
-  private async draftFsdAlongside(brdId: string, actorId: string | null, ai?: { content: Record<string, unknown>; model: string; provider: string }) {
+  private async draftFsdAlongside(brdId: string, actorId: string | null, ai?: { content: Record<string, unknown>; model: string; provider: string }): Promise<{ kind: "ok" | "warn"; text: string } | null> {
     try {
       const brd = await this.prisma.document.findUniqueOrThrow({ where: { id: brdId } });
       const project = await this.prisma.project.findUniqueOrThrow({ where: { id: brd.projectId } });
-      if (!pagesInScope(project).includes("fsd")) return;
+      if (!pagesInScope(project).includes("fsd")) return null;
       const fsd = await this.prisma.document.findFirst({ where: { projectId: brd.projectId, type: "FSD" }, orderBy: { version: "desc" } });
       const c = fsd?.content as { brdVersion?: number; functions?: { confirmed?: boolean }[] } | undefined;
       const untouched = !!fsd && ["DRAFT", "CHANGES_REQUESTED"].includes(fsd.status) && !(c?.functions ?? []).some((f) => f.confirmed);
-      if (fsd && !(untouched && (c?.brdVersion ?? 0) <= brd.version)) return;
-      await this.fsd.draftFrom(brd.projectId, brd.tenantId, actorId ?? brd.createdById, project, ai);
+      if (fsd && !(untouched && (c?.brdVersion ?? 0) <= brd.version))
+        return { kind: "warn", text: `FSD v${fsd.version} has confirmed work, so it was not replaced. Open the FSD and use Regenerate from BRD v${brd.version} when ready.` };
+      const d = await this.fsd.draftFrom(brd.projectId, brd.tenantId, actorId ?? brd.createdById, project, ai);
+      const made = await this.prisma.document.findUnique({ where: { id: d.documentId }, select: { content: true } });
+      const n = ((made?.content as { functions?: unknown[]; screens?: unknown[] } | null) ?? {});
+      return { kind: "ok", text: `FSD v${d.version} written: ${n.functions?.length ?? 0} functions, ${n.screens?.length ?? 0} screens${ai ? "" : " (from the BRD by rule)"}` };
     } catch (e) {
       console.warn(`FSD draft alongside BRD ${brdId} skipped: ${e instanceof Error ? e.message : String(e)}`);
+      return { kind: "warn", text: `The FSD was not drafted: ${e instanceof Error ? e.message : String(e)}` };
     }
   }
 
@@ -247,7 +285,7 @@ export class BrdService {
     // Which engine a Generate by this person would use: Claude with their own key, or the placeholder rules.
     const engine = await this.ai.keys.engine(user.id, "brd");
     const sources = await this.prisma.sourceItem.findMany({ where: { projectId }, select: { id: true, title: true, kind: true, docType: true, version: true } });
-    if (!doc) return { engine, project, document: null, requirements: [], findings: [], sources, run: null, audit: null, signoff: null, versions: [] };
+    if (!doc) return { engine, runUsage: null, project, document: null, requirements: [], findings: [], sources, run: null, audit: null, signoff: null, versions: [] };
     const [requirements, findings, run, audit, signoff, versions] = await Promise.all([
       this.prisma.requirement.findMany({ where: { documentId: doc.id }, orderBy: { code: "asc" } }),
       this.prisma.lensFinding.findMany({ where: { documentId: doc.id }, orderBy: { code: "asc" } }),
@@ -256,10 +294,13 @@ export class BrdService {
       this.prisma.clientSignoff.findFirst({ where: { documentId: doc.id, withdrawnAt: null }, orderBy: { createdAt: "desc" } }),
       this.prisma.document.findMany({ where: { projectId, type: "BRD" }, orderBy: { version: "desc" }, select: { id: true, version: true, status: true, createdAt: true, generation: true } }),
     ]);
+    // Tokens used so far by the latest run (shown while it works and after).
+    const sum = run ? await this.prisma.tokenUsage.aggregate({ where: { runId: run.id }, _sum: { inputTokens: true, outputTokens: true, costUsd: true } }) : null;
+    const runUsage = sum ? { inputTokens: sum._sum.inputTokens ?? 0, outputTokens: sum._sum.outputTokens ?? 0, costUsd: Number(sum._sum.costUsd ?? 0) } : null;
     const c = content(doc);
     // A failed first draft has no sections yet: show the run's status (and "Try again"), not an empty BRD.
-    if (doc.status !== "DRAFTING" && c.sections.length === 0) return { engine, project, document: null, requirements, findings, sources, run, audit, signoff, versions };
-    return { engine, project, document: { ...doc, content: c, unconfirmed: unconfirmedCount(c) }, requirements, findings, sources, run, audit, signoff, versions };
+    if (doc.status !== "DRAFTING" && c.sections.length === 0) return { engine, runUsage, project, document: null, requirements, findings, sources, run, audit, signoff, versions };
+    return { engine, runUsage, project, document: { ...doc, content: c, unconfirmed: unconfirmedCount(c) }, requirements, findings, sources, run, audit, signoff, versions };
   }
 
   async updateRequirement(user: AuthUser, requirementId: string, input: { description?: string; acceptanceCriteria?: AcceptanceCriterion[]; confirmed?: boolean }) {
