@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { outOfScope } from "@/components/scope";
+import { AiRun } from "@/components/ai-run";
 import { FSD_REVIEW_ROLES, type FsdContent } from "@krama/shared";
 import {
   addFsdValidation,
@@ -22,6 +23,8 @@ import { can, requireUser } from "@/lib/session";
 interface Finding { ruleId: string; level: "BLOCK" | "WARN"; title: string; detail: string; refs: string[] }
 interface Review { role: string; label: string; verdict: "OK" | "CHANGES" | null; note: string | null; reviewer: string | null; at: string | null }
 interface Workspace {
+  engine?: { provider: string; providerLabel: string; model: string | null; hint: string | null };
+  versions: { id: string; version: number; status: string }[];
   project: { id: string; name: string; clientSignoffOwner: string };
   brd: { id: string; version: number; status?: string } | null;
   brdNewer?: boolean;
@@ -58,7 +61,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
             <>
               <h2>Ready to draft the FSD</h2>
               <p className="muted" style={{ margin: 0 }}>The FSD is drafted hand in hand with the BRD. Krama drafts one function and one screen for each functional requirement in BRD v{brd.version}, carries the integrations and NFRs over, and marks everything for a BA to confirm. You can redraft whenever the BRD changes. The FSD is approved after the BRD.</p>
-              {can(user, "fsd.draft") && <form action={draftFsdAction.bind(null, id)}><button className="btn primary">Draft FSD from BRD v{brd.version}</button></form>}
+              {can(user, "fsd.draft") && <AiRun projectId={id} task="fsd" label={`Draft FSD from BRD v${brd.version}`} action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd`} searchParams={searchParams} />}
             </>
           ) : (
             <>
@@ -94,7 +97,9 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
           </span>
         }
       >
-        <DownloadMenu label="Export" items={[...wordPdf(`/fsd/${doc.id}/export`), { label: "Markdown", hint: ".md", path: `/fsd/${doc.id}/export?format=md` }]} />
+        <Link className="btn" href={`/projects/${id}/fsd/view?doc=${doc.id}`}>Read full FSD</Link>
+        <DownloadMenu label="Download" items={[...wordPdf(`/fsd/${doc.id}/export`), { label: "Markdown", hint: ".md", path: `/fsd/${doc.id}/export?format=md` }, { label: "BRD + FSD · Word", hint: ".zip", path: `/projects/${id}/documents/bundle?format=docx` }, { label: "BRD + FSD · PDF", hint: ".zip", path: `/projects/${id}/documents/bundle?format=pdf` }]} />
+        {editable && <AiRun projectId={id} task="fsd" dialogKey="fsd-redraft" label={`Regenerate from BRD v${brd?.version ?? c.brdVersion}`} primary={false} action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd`} searchParams={searchParams} title="Writes a new FSD version from the latest BRD; this draft stays in the version history" />}
         {editable && (
           <form action={submitFsd.bind(null, id, doc.id)}>
             <button className="btn primary" disabled={blocks.length > 0} aria-disabled={blocks.length > 0} title={blocks.length ? "Clear the blocking rules first" : undefined}>Submit for review</button>
@@ -104,13 +109,24 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
       <p className="muted" style={{ margin: "-10px 0 0" }}>Built from BRD v{c.brdVersion}. {c.functions.length} functions · {c.screens.length} screens · {c.validations.length} validations · {c.integrations.length} integrations.</p>
       <Flash searchParams={searchParams} />
       {ws.brdNewer && can(user, "fsd.draft") && (doc.status === "DRAFT" || doc.status === "CHANGES_REQUESTED") && (
-        <form action={draftFsdAction.bind(null, id)} className="notice warn between" style={{ gap: 8 }}>
-          <span>BRD v{brd?.version} is newer than the BRD this FSD was drafted from (v{doc.content.brdVersion}). Redraft to bring in the latest requirements; functions you have confirmed are replaced, so do this before confirming.</span>
-          <button className="btn sm">Redraft from BRD v{brd?.version}</button>
-        </form>
+        <div className="notice warn between" style={{ gap: 8 }}>
+          <span>BRD v{brd?.version} is newer than the BRD this FSD was drafted from (v{doc.content.brdVersion}). Regenerate the FSD (button above) to bring in the BRD changes; this version stays in the history.</span>
+        </div>
       )}
       {brd && !["APPROVED", "CLIENT_SIGNED_OFF"].includes(brd.status ?? "") && <div className="notice">Drafted alongside BRD v{brd.version}, which is still with the BA team. Reviews can start now; the BA Lead approves the FSD once the BRD is approved.</div>}
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
+      <p className="small muted" style={{ margin: 0 }}>
+        {c.functions.length} functions · versions: {ws.versions.map((v, i) => <span key={v.id}>{i ? ", " : ""}<Link href={`/projects/${id}/fsd/view?doc=${v.id}`}>v{v.version}</Link></span>)}
+        {" · "}{ws.engine && ws.engine.provider !== "rules" ? <>AI: {ws.engine.providerLabel} ({ws.engine.model})</> : <>AI: placeholder rules (<Link href="/profile#ai">add a key</Link> to write the FSD with AI)</>}
+      </p>
+      {c.functions.length === 0 && <div className="notice warn">This FSD has no functions because BRD v{c.brdVersion} has no functional requirements yet. Add requirements to the intake pack or the BRD, then regenerate.</div>}
+      {editable && (
+        <details className="card col" style={{ gap: 10 }}>
+          <summary style={{ cursor: "pointer" }}><b>Request changes to the FSD</b> <span className="small muted">— describe corrections or additions; a new version is written with them</span></summary>
+          <AiRun projectId={id} task="fsd" dialogKey="fsd-feedback" label="Apply changes and regenerate FSD" action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd`} searchParams={searchParams}
+            feedback={{ label: "What should change", placeholder: "For example: add a screen to upload KYC documents with PDF/JPG up to 5 MB; the approver role is Credit Manager, not Branch Head; add an error message when the PAN service is down.", required: true }} />
+        </details>
+      )}
       {editable && unconfirmed > 0 && <div className="notice warn">{unconfirmed} AI-drafted function{unconfirmed === 1 ? "" : "s"} still need a BA to confirm {unconfirmed === 1 ? "it" : "them"} (FSD-G13).</div>}
 
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 320px", gap: 20, alignItems: "start" }} className="brdgrid">

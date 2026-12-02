@@ -124,7 +124,7 @@ class AiActivities:
     def run_task(self, payload: dict[str, Any]) -> dict[str, Any]:
         """One model task for a later phase (UI/UX brief, API specification, test cases). The API normalises it."""
         task = str(payload.get("task", ""))
-        if task not in {"draft_design", "draft_api_spec", "draft_test_cases"}:
+        if task not in {"draft_fsd", "draft_design", "draft_api_spec", "draft_test_cases"}:
             raise ValueError(f"unknown task {task!r}")
         data, usage = self._call(task, {k: v for k, v in payload.items() if k != "task"})
         return {"data": _clean(data), "usage": usage}

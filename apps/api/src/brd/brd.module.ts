@@ -64,8 +64,9 @@ export class BrdController {
 
   @Post("projects/:projectId/brd/draft")
   @RequirePermission("brd.draft")
-  draft(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Body() body: { confirmTokens?: boolean } | undefined) {
-    return this.brd.startDraft(user, projectId, body?.confirmTokens);
+  draft(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Body() body: { confirmTokens?: boolean; feedback?: string } | undefined) {
+    const feedback = typeof body?.feedback === "string" ? body.feedback.slice(0, 20_000) : undefined;
+    return this.brd.startDraft(user, projectId, body?.confirmTokens, feedback);
   }
 
   @Patch("requirements/:id")
@@ -130,7 +131,7 @@ export class BrdController {
 
   @Get("documents/:id/export")
   async export(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("format") format: string | undefined, @Res() res: Response) {
-    const f = await this.brd.export(user, id, format === "md" ? "md" : format === "pdf" ? "pdf" : "docx");
+    const f = await this.brd.export(user, id, format === "json" ? "json" : format === "md" ? "md" : format === "pdf" ? "pdf" : "docx");
     res.setHeader("content-type", f.type);
     res.setHeader("content-disposition", `attachment; filename="${f.name}"`);
     res.send(f.body);

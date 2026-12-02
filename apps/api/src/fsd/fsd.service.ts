@@ -17,6 +17,7 @@ import {
 } from "@krama/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
+import { AiRunService } from "../ai-run/ai-run.module.js";
 import { ProjectsService } from "../projects/projects.service.js";
 import { problem } from "../common/errors.js";
 import { footerText, renderFile, type FileFormat, type RenderDoc } from "../common/render.js";
@@ -41,6 +42,7 @@ export class FsdService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly projects: ProjectsService,
+    private readonly ai: AiRunService,
   ) {}
 
   /**
@@ -84,9 +86,10 @@ export class FsdService {
     const project = await this.projects.getOrThrow(user, projectId);
     const brd = await this.signedOffBrd(projectId);
     const doc = await this.latest(projectId);
-    const versions = await this.prisma.document.findMany({ where: { projectId, type: "FSD" }, orderBy: { version: "desc" }, select: { id: true, version: true, status: true, createdAt: true } });
+    const versions = await this.prisma.document.findMany({ where: { projectId, type: "FSD" }, orderBy: { version: "desc" }, select: { id: true, version: true, status: true, createdAt: true, generation: true } });
+    const engine = await this.ai.keys.engine(user.id, "fsd");
     const brdInfo = brd ? { id: brd.id, version: brd.version, status: brd.status } : null;
-    if (!doc) return { project, brd: brdInfo, document: null, findings: [], traceability: [], reviews: [], signoff: null, versions };
+    if (!doc) return { engine, project, brd: brdInfo, document: null, findings: [], traceability: [], reviews: [], signoff: null, versions };
     const c = fsdContent(doc);
     const codes = brd ? await this.frCodes(brd.id) : [];
     const [reviews, signoff] = await Promise.all([
@@ -99,6 +102,7 @@ export class FsdService {
       return { role, label: FSD_REVIEW_LABELS[role], verdict: r?.verdict ?? null, note: r?.note ?? null, reviewer: r ? (names.get(r.reviewerId) ?? "Unknown") : null, at: r?.createdAt ?? null };
     });
     return {
+      engine,
       project,
       brd: brdInfo,
       brdNewer: !!brd && brd.version > c.brdVersion,
@@ -113,16 +117,48 @@ export class FsdService {
 
   // ---------- draft ----------
 
-  async startDraft(user: AuthUser, projectId: string) {
+  /**
+   * Draft or redraft the FSD from the latest BRD. With an AI key the model writes it (applying the BA's change
+   * request when one is given, and revising the current version); with the placeholder rules it is built from the
+   * BRD's requirements. Each run makes a new version; earlier versions stay in the history.
+   */
+  async startDraft(user: AuthUser, projectId: string, consent?: unknown, feedback?: string) {
     const project = await this.projects.getOrThrow(user, projectId);
     assertInScope(project, "fsd", "The FSD");
-    return this.draftFrom(projectId, user.tenantId, user.id, project);
+    const brd = await this.signedOffBrd(projectId);
+    if (!brd) throw new ConflictException("Draft the BRD first; the FSD is drafted from it");
+    const prev = await this.latest(projectId);
+    if (prev && ["IN_REVIEW", "APPROVED", "CLIENT_SIGNED_OFF"].includes(prev.status))
+      throw new ConflictException(`FSD v${prev.version} is ${prev.status.toLowerCase().replace(/_/g, " ")}; a new draft cannot start now`);
+    const change = feedback?.trim();
+    const engine = await this.ai.keys.engine(user.id, "fsd");
+    if (engine.provider === "rules") {
+      if (change) throw new BadRequestException("Changing the FSD from written feedback needs an AI key (Profile → AI keys). Without one, edit the functions and screens directly, or add the change to the BRD and regenerate.");
+      return this.draftFrom(projectId, user.tenantId, user.id, project);
+    }
+    await this.ai.keys.assertConsent(user.id, "fsd", consent);
+    const reqs = await this.prisma.requirement.findMany({ where: { documentId: brd.id }, orderBy: { code: "asc" } });
+    const r = await this.ai.run(user, project, "fsd", "draft_fsd", {
+      brdVersion: brd.version,
+      requirements: reqs.map((x) => ({ code: x.code, title: x.title, description: x.description, type: x.type, priority: x.priority, acceptanceCriteria: x.acceptanceCriteria })),
+      document: brd.content,
+      sources: [],
+      ...(change ? { feedback: change } : {}),
+      ...(prev?.content ? { previousFsd: prev.content } : {}),
+    });
+    const fsd = r.data?.fsd;
+    if (!fsd || typeof fsd !== "object") {
+      if (change) throw new BadRequestException(`The AI could not apply the change: ${r.error ?? "it returned no FSD"}. Nothing was changed.`);
+      return { ...(await this.draftFrom(projectId, user.tenantId, user.id, project)), aiError: r.error ?? "The model returned no FSD" };
+    }
+    return this.draftFrom(projectId, user.tenantId, user.id, project, { content: fsd as Record<string, unknown>, model: engine.model ?? "unknown", provider: engine.provider }, change);
   }
 
   /** Drafts (or redrafts) the FSD from the latest BRD. Also called when the BRD draft finishes. */
   async draftFrom(
     projectId: string, tenantId: string, actorId: string, project: { name: string; integrations: string | null },
     ai?: { content: Record<string, unknown>; model: string; provider: string },
+    feedback?: string,
   ) {
     const user = { tenantId, id: actorId };
     const brd = await this.signedOffBrd(projectId);
@@ -143,7 +179,7 @@ export class FsdService {
           tenantId: user.tenantId, projectId, type: "FSD", version, status: "DRAFT", createdById: user.id,
           content: content as unknown as Prisma.InputJsonValue,
           generation: fromAi
-            ? { provider: ai!.provider, model: ai!.model, brdVersion: brd.version, generatedAt: new Date().toISOString(), startedBy: user.id }
+            ? { provider: ai!.provider, model: ai!.model, brdVersion: brd.version, generatedAt: new Date().toISOString(), startedBy: user.id, ...(feedback ? { feedback } : {}) }
             : { provider: "krama-rules", model: "fsd-from-brd", brdVersion: brd.version, generatedAt: new Date().toISOString(), startedBy: user.id },
         },
       });

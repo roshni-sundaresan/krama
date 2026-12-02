@@ -12,9 +12,13 @@ export interface Project {
   documents?: { type: string; status: string; version: number }[];
 }
 export interface Source {
-  id: string; kind: "UPLOAD" | "IDHI_MEETING"; title: string; mimeType: string | null; sizeBytes: number | null; externalRef: string | null;
+  id: string; kind: "UPLOAD" | "IDHI_MEETING" | "NOTE"; title: string; mimeType: string | null; sizeBytes: number | null; externalRef: string | null;
   docType: string | null; version: string | null; docDate: string | null; provider: string | null; personalData: boolean;
   piiFindings: { type: string; count: number }[]; injectionFlags: string[]; maskingConfirmedAt: string | null; createdAt: string; maskedText: string;
+  /** Set when the input is left out of drafting. */
+  excludedAt: string | null;
+  /** Original text, for typed notes only (editable in place). */
+  noteText?: string;
 }
 export interface Readiness { ready: boolean; rules: { id: string; title: string; level: string; passed: boolean; note: string }[] }
 export interface Person { id: string; name: string; email: string; roles: Role[] }
@@ -57,7 +61,7 @@ export interface Workspace {
     } | null;
   };
   signoff: null | { signedByName: string; signedByEmail: string; signedOn: string; note: string | null; evidenceName: string | null; createdAt: string };
-  versions: { id: string; version: number; status: string; createdAt: string }[];
+  versions: { id: string; version: number; status: string; createdAt: string; generation?: { provider?: string; model?: string; feedback?: string } | null }[];
 }
 
 export interface StackDef { key: string; name: string; summary: string; layers: Record<string, string>; platforms: string[]; topics: string[]; checklist: { id: string; name: string; version: string; verify: string; required: boolean }[] }

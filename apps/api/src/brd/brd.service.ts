@@ -75,7 +75,7 @@ export class BrdService {
 
   // ---------- drafting ----------
 
-  async startDraft(user: AuthUser, projectId: string, consent?: unknown) {
+  async startDraft(user: AuthUser, projectId: string, consent?: unknown, feedback?: string) {
     const project = await this.projects.getOrThrow(user, projectId);
     assertInScope(project, "brd", "The BRD");
     const readiness = await this.sources.readiness(user, projectId);
@@ -94,7 +94,14 @@ export class BrdService {
     // Intake and guardrails are checked first; only then does the person agree to spend tokens.
     await this.ai.keys.assertConsent(user.id, "brd", consent);
 
-    const items = await this.prisma.sourceItem.findMany({ where: { projectId, maskedText: { not: null } }, orderBy: { createdAt: "asc" } });
+    // Changes or extra requirements typed on the BRD page are kept in the intake pack (as a note), so later
+    // versions keep them too, and they are given to the model as the change request for this version.
+    const note = feedback?.trim() ? await this.sources.addNote(user, projectId, { title: `Changes requested for BRD v${(prev?.version ?? 0) + 1}`, text: feedback.trim() }) : null;
+    if (note?.personalData)
+      throw new ConflictException(`Your change request contains personal data. It was saved to the intake pack as "${note.title}": check its masked copy there, then generate again.`);
+    const previous = prev && prev.status !== "DRAFTING" && content(prev).sections.length ? content(prev) : undefined;
+
+    const items = await this.prisma.sourceItem.findMany({ where: { projectId, excludedAt: null, maskedText: { not: null } }, orderBy: { createdAt: "asc" } });
     const sourceInputs: SourceInput[] = items.map((i) => ({
       id: i.id, title: i.title, kind: i.kind, docType: i.docType, version: i.version,
       text: i.maskedText ?? "", // masked text only (BRD-DG-02)
@@ -109,7 +116,7 @@ export class BrdService {
         ? await tx.document.update({ where: { id: retry.id }, data: { status: "DRAFTING" } })
         : await tx.document.create({ data: { tenantId: user.tenantId, projectId, type: "BRD", version, status: "DRAFTING", createdById: user.id } });
       await tx.workflowRun.create({
-        data: { id: runId, tenantId: user.tenantId, projectId, workflowType: "brdDraft", startedById: user.id, input: { documentId: d.id, sourceIds: items.map((i) => i.id) } },
+        data: { id: runId, tenantId: user.tenantId, projectId, workflowType: "brdDraft", startedById: user.id, input: { documentId: d.id, sourceIds: items.map((i) => i.id), ...(note ? { feedback: feedback!.trim() } : {}) } },
       });
       return d;
     });
@@ -117,6 +124,8 @@ export class BrdService {
       const wfId = await this.temporal.startBrdDraft({
         tenantId: user.tenantId, projectId, runId, version, project: projectContext(project), sources: sourceInputs,
         requestedBy: user.id, guardrails: await this.ai.guardrailBrief(project, "brd"),
+        ...(note ? { feedback: feedback!.trim() } : {}),
+        ...(previous ? { previousDocument: previous, previousVersion: prev!.version } : {}),
       });
       await this.prisma.workflowRun.update({ where: { id: runId }, data: { temporalWorkflowId: wfId } });
     } catch (err) {
@@ -165,7 +174,7 @@ export class BrdService {
         await usage(event.usage);
         break;
       case "document": {
-        const generation = { model: event.usage[0]?.modelId ?? "unknown", provider: event.usage[0]?.provider ?? "unknown", promptVersions: event.promptVersions, sourceIds: (run.input as { sourceIds?: string[] }).sourceIds ?? [], startedBy: run.startedById, generatedAt: new Date().toISOString() };
+        const generation = { model: event.usage[0]?.modelId ?? "unknown", provider: event.usage[0]?.provider ?? "unknown", promptVersions: event.promptVersions, sourceIds: (run.input as { sourceIds?: string[] }).sourceIds ?? [], startedBy: run.startedById, generatedAt: new Date().toISOString(), ...((run.input as { feedback?: string }).feedback ? { feedback: (run.input as { feedback?: string }).feedback } : {}) };
         await this.prisma.document.update({ where: { id: documentId }, data: { content: event.document as unknown as Prisma.InputJsonValue, status: "DRAFT", generation } });
         await this.prisma.workflowRun.update({ where: { id: runId }, data: { status: "COMPLETED", stage: "COMPLETED", finishedAt: new Date() } });
         await usage(event.usage);
@@ -216,7 +225,7 @@ export class BrdService {
       this.prisma.workflowRun.findFirst({ where: { projectId, workflowType: "brdDraft" }, orderBy: { startedAt: "desc" } }),
       this.prisma.deepAudit.findFirst({ where: { documentId: doc.id }, orderBy: { createdAt: "desc" } }),
       this.prisma.clientSignoff.findFirst({ where: { documentId: doc.id, withdrawnAt: null }, orderBy: { createdAt: "desc" } }),
-      this.prisma.document.findMany({ where: { projectId, type: "BRD" }, orderBy: { version: "desc" }, select: { id: true, version: true, status: true, createdAt: true } }),
+      this.prisma.document.findMany({ where: { projectId, type: "BRD" }, orderBy: { version: "desc" }, select: { id: true, version: true, status: true, createdAt: true, generation: true } }),
     ]);
     const c = content(doc);
     // A failed first draft has no sections yet: show the run's status (and "Try again"), not an empty BRD.

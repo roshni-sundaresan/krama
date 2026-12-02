@@ -26,7 +26,10 @@ async function mutate(back: string, ok: string | ((result: unknown) => string), 
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 /** The person ticked "use my tokens" on the confirmation card (see components/ai-run.tsx). */
-const consentOf = (fd?: FormData) => ({ confirmTokens: fd?.get("confirmTokens") === "yes" });
+const consentOf = (fd?: FormData) => {
+  const feedback = String(fd?.get("feedback") ?? "").trim();
+  return { confirmTokens: fd?.get("confirmTokens") === "yes", ...(feedback ? { feedback } : {}) };
+};
 /** Notice after a model-backed generation: says when the model failed and the rules were used instead. */
 const aiDone = (what: string) => (r: unknown) => {
   const e = (r as { aiError?: string } | null)?.aiError;
@@ -110,6 +113,18 @@ export async function tagSource(projectId: string, sourceId: string, fd: FormDat
       docType: str(fd, "docType"), version: str(fd, "version"), docDate: str(fd, "docDate"), provider: str(fd, "provider"), personalData: bool(fd, "personalData"),
     }),
   );
+}
+
+export async function addIntakeNote(projectId: string, fd: FormData) {
+  await mutate(`/projects/${projectId}/intake#inputs`, "Added to the intake pack. Regenerate the BRD and FSD to use it.", () => post(`/projects/${projectId}/sources/notes`, { title: str(fd, "title"), text: str(fd, "text") }));
+}
+
+export async function updateIntakeNote(projectId: string, sourceId: string, fd: FormData) {
+  await mutate(`/projects/${projectId}/intake#inputs`, "Note updated. Regenerate the BRD and FSD to use the change.", () => post(`/projects/${projectId}/sources/${sourceId}/note`, { title: str(fd, "title"), text: str(fd, "text") }));
+}
+
+export async function excludeSource(projectId: string, sourceId: string, excluded: boolean) {
+  await mutate(`/projects/${projectId}/intake#inputs`, excluded ? "Left out of drafting. Regenerate to apply." : "Included in drafting again. Regenerate to apply.", () => post(`/projects/${projectId}/sources/${sourceId}/exclude`, { excluded }));
 }
 
 export async function confirmMasking(projectId: string, sourceId: string) {
@@ -331,8 +346,12 @@ const linesOf = (fd: FormData, k: string) => str(fd, k).split("\n").map((l) => l
 const listOf = (fd: FormData, k: string) => str(fd, k).split(",").map((l) => l.trim()).filter(Boolean);
 const fsdBack = (projectId: string, tab?: string) => `/projects/${projectId}/fsd${tab ? `?t=${tab}` : ""}`;
 
-export async function draftFsdAction(projectId: string) {
-  await mutate(fsdBack(projectId), "FSD drafted from the signed-off BRD", () => post(`/projects/${projectId}/fsd/draft`));
+export async function draftFsdAction(projectId: string, fd?: FormData) {
+  const changed = String(fd?.get("feedback") ?? "").trim();
+  await mutate(fsdBack(projectId), (r) => {
+    const x = r as { version?: number; aiError?: string } | null;
+    return x?.aiError ? `FSD v${x.version} drafted with the placeholder rules: the AI step failed (${x.aiError})` : `FSD v${x?.version ?? ""} ${changed ? "regenerated with your changes" : "drafted from the BRD"}`;
+  }, () => post(`/projects/${projectId}/fsd/draft`, consentOf(fd)));
 }
 
 export async function saveFsdFunction(projectId: string, docId: string, fnId: string, fd: FormData) {

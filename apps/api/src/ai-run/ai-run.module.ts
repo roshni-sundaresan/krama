@@ -94,7 +94,7 @@ export class AiRunService {
     const latest = (type: "BRD" | "FSD" | "API_SPEC", signed = false) =>
       this.prisma.document.findFirst({ where: { projectId, type, ...(signed ? { status: "CLIENT_SIGNED_OFF" } : {}) }, orderBy: { version: "desc" }, select: { content: true, id: true } });
     if (cap === "brd") {
-      const items = await this.prisma.sourceItem.findMany({ where: { projectId, maskedText: { not: null } }, select: { maskedText: true } });
+      const items = await this.prisma.sourceItem.findMany({ where: { projectId, excludedAt: null, maskedText: { not: null } }, select: { maskedText: true } });
       return items.reduce((n, i) => n + (i.maskedText?.length ?? 0), 0);
     }
     const brd = await latest("BRD");

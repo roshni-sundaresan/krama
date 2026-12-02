@@ -37,7 +37,10 @@ const orch = proxyActivities<OrchestrationActivities>({
  * Human steps (confirm, submit, Deep Audit, approve, client sign-off) happen in the API afterwards.
  */
 export async function brdDraftWorkflow(input: BrdDraftWorkflowInput): Promise<void> {
-  const base = { tenantId: input.tenantId, projectId: input.projectId, project: input.project, requestedBy: input.requestedBy, guardrails: input.guardrails };
+  const base = {
+    tenantId: input.tenantId, projectId: input.projectId, project: input.project, requestedBy: input.requestedBy, guardrails: input.guardrails,
+    ...(input.feedback ? { feedback: input.feedback } : {}),
+  };
   try {
     await orch.recordRunEvent(input.runId, { type: "stage", stage: "EXTRACTING" });
     const extracted = await ai.extractRequirements({ ...base, sources: input.sources });
@@ -50,6 +53,7 @@ export async function brdDraftWorkflow(input: BrdDraftWorkflowInput): Promise<vo
     await orch.recordRunEvent(input.runId, { type: "stage", stage: "DRAFTING" });
     const draft = await ai.draftBrd({
       ...base,
+      ...(input.previousDocument ? { previousDocument: input.previousDocument, previousVersion: input.previousVersion } : {}),
       version: input.version,
       requirements: extracted.requirements,
       findings: lens.findings,

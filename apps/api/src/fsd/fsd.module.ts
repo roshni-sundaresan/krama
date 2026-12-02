@@ -53,8 +53,8 @@ export class FsdController {
 
   @Post("projects/:projectId/fsd/draft")
   @RequirePermission("fsd.draft")
-  draft(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string) {
-    return this.fsd.startDraft(user, projectId);
+  draft(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Body() body: { confirmTokens?: boolean; feedback?: string } | undefined) {
+    return this.fsd.startDraft(user, projectId, body?.confirmTokens, typeof body?.feedback === "string" ? body.feedback.slice(0, 20_000) : undefined);
   }
 
   @Patch("fsd/:id/functions/:fnId")
@@ -136,7 +136,7 @@ export class FsdController {
 
   @Get("fsd/:id/export")
   async export(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("format") format: string | undefined, @Res() res: Response) {
-    const f = await this.fsd.export(user, id, format === "md" ? "md" : format === "pdf" ? "pdf" : "docx");
+    const f = await this.fsd.export(user, id, format === "json" ? "json" : format === "md" ? "md" : format === "pdf" ? "pdf" : "docx");
     res.setHeader("content-type", f.type);
     res.setHeader("content-disposition", `attachment; filename="${f.name}"`);
     res.send(f.body);

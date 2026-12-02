@@ -120,6 +120,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           </span>
         }
       >
+        <Link className="btn" href={`/projects/${id}/brd/view?doc=${doc.id}`}>Read full BRD</Link>
         <DownloadMenu label="Download" items={[
           { label: "BRD · Word", hint: ".docx", path: `/documents/${doc.id}/export?format=docx` },
           { label: "BRD · PDF", hint: ".pdf", path: `/documents/${doc.id}/export?format=pdf` },
@@ -153,8 +154,16 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
       ) : null)}
       {editable && (
         <div className="notice between" style={{ gap: 8 }}>
-          <span className="small">{engineNote} This version: {doc.generation?.provider && doc.generation.provider !== "stub" && doc.generation.provider !== "krama-rules" ? `${doc.generation.provider} (${doc.generation.model})` : "placeholder rules"}.</span>
+          <span className="small">{engineNote} This version: {doc.generation?.provider && doc.generation.provider !== "stub" && doc.generation.provider !== "krama-rules" ? `${doc.generation.provider} (${doc.generation.model})` : "placeholder rules"}. Versions: {ws.versions.filter((v) => v.status !== "DRAFTING").map((v, i) => <span key={v.id}>{i ? ", " : ""}<Link href={`/projects/${id}/brd/view?doc=${v.id}`}>v{v.version}</Link></span>)}.</span>
         </div>
+      )}
+      {editable && (
+        <details className="card col" style={{ gap: 10 }}>
+          <summary style={{ cursor: "pointer" }}><b>Request changes or add requirements</b> <span className="small muted">— a new BRD version is written with them, and the FSD is redrafted to match</span></summary>
+          <p className="small muted" style={{ margin: 0 }}>Your request is saved in the intake pack as a note (so later versions keep it) and given to the AI as the change request for this version. This version stays in the history.</p>
+          <AiRun projectId={id} task="brd" dialogKey="brd-feedback" label="Apply changes and regenerate BRD + FSD" action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams}
+            feedback={{ label: "What should change", placeholder: "For example: customers can save an application as a draft for 30 days; add a Credit Manager approval above ₹10 lakh; remove the SMS notification requirement.", required: true }} />
+        </details>
       )}
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>BA Lead comments:</b> {doc.reviewNote}</div>}
       {doc.unconfirmed > 0 && editable && <div className="notice warn">{doc.unconfirmed} AI-drafted statement{doc.unconfirmed === 1 ? "" : "s"} still need a BA to confirm, edit or remove {doc.unconfirmed === 1 ? "it" : "them"} before submission (BA-G10).</div>}

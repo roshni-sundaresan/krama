@@ -7,6 +7,7 @@ import {
   Inject,
   Injectable,
   Module,
+  NotFoundException,
   Param,
   Post,
   Query,
@@ -33,6 +34,13 @@ import { ACCEPTED_EXTENSIONS, extensionOf, extractText, scanBuffer } from "./ext
 import { HttpIdhiAdapter, IDHI_ADAPTER, MockIdhiAdapter, type IdhiAdapter } from "./idhi.adapter.js";
 
 const IdhiImportSchema = z.object({ meetingId: z.string().min(1) });
+/** A requirement, note or change request typed into Krama. It is masked and used like an uploaded document. */
+export const NoteSchema = z.object({
+  title: z.string().trim().min(3, "Give the note a short title").max(200),
+  text: z.string().trim().min(10, "Write at least a sentence").max(50_000),
+});
+export type NoteInput = z.infer<typeof NoteSchema>;
+const ExcludeSchema = z.object({ excluded: z.boolean() });
 
 export interface ReadinessRule {
   id: string;
@@ -45,7 +53,7 @@ export interface ReadinessRule {
 const SOURCE_SELECT = {
   id: true, projectId: true, kind: true, title: true, mimeType: true, sizeBytes: true, externalRef: true,
   docType: true, version: true, docDate: true, provider: true, personalData: true, piiFindings: true,
-  injectionFlags: true, maskingConfirmedAt: true, createdAt: true, maskedText: true,
+  injectionFlags: true, maskingConfirmedAt: true, createdAt: true, maskedText: true, excludedAt: true,
 } as const;
 
 @Injectable()
@@ -61,7 +69,10 @@ export class SourcesService {
 
   async list(user: AuthUser, projectId: string) {
     await this.projects.getOrThrow(user, projectId);
-    return this.prisma.sourceItem.findMany({ where: { tenantId: user.tenantId, projectId }, orderBy: { createdAt: "asc" }, select: SOURCE_SELECT });
+    const items = await this.prisma.sourceItem.findMany({ where: { tenantId: user.tenantId, projectId }, orderBy: { createdAt: "asc" }, select: SOURCE_SELECT });
+    // Typed notes come back with their own text so they can be edited in place.
+    const notes = new Map((await this.prisma.sourceItem.findMany({ where: { projectId, kind: "NOTE" }, select: { id: true, text: true } })).map((n) => [n.id, n.text]));
+    return items.map((i) => (i.kind === "NOTE" ? { ...i, noteText: notes.get(i.id) ?? "" } : i));
   }
 
   private analyse(text: string | null) {
@@ -92,6 +103,52 @@ export class SourcesService {
       select: SOURCE_SELECT,
     });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "source.uploaded", entityType: "source_item", entityId: item.id, projectId, data: { title: item.title, sizeBytes: file.size, scan: scan.engine, piiFound: piiCount } });
+    return item;
+  }
+
+  /**
+   * Adds a typed note (extra requirements, corrections, client answers) to the intake pack. Tagged as a
+   * requirements document, version 1, dated today and provided by the person, so it is ready for drafting.
+   */
+  async addNote(user: AuthUser, projectId: string, input: NoteInput, opts: { docType?: "REQUIREMENTS" | "OTHER"; provider?: string } = {}) {
+    await this.projects.getOrThrow(user, projectId);
+    const { piiCount, ...analysed } = this.analyse(input.text);
+    const item = await this.prisma.sourceItem.create({
+      data: {
+        tenantId: user.tenantId, projectId, kind: "NOTE", title: input.title, mimeType: "text/plain", sizeBytes: Buffer.byteLength(input.text),
+        text: input.text, ...analysed, personalData: piiCount > 0,
+        docType: opts.docType ?? "REQUIREMENTS", version: "1", docDate: new Date().toISOString().slice(0, 10), provider: opts.provider ?? user.name, createdById: user.id,
+      },
+      select: SOURCE_SELECT,
+    });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "source.note_added", entityType: "source_item", entityId: item.id, projectId, data: { title: item.title, piiFound: piiCount } });
+    return item;
+  }
+
+  /** Edits a typed note. The version goes up and, if it now holds personal data, the masked copy must be checked again. */
+  async updateNote(user: AuthUser, projectId: string, sourceId: string, input: NoteInput) {
+    await this.projects.getOrThrow(user, projectId);
+    const prev = await this.prisma.sourceItem.findFirst({ where: { id: sourceId, projectId } });
+    if (!prev) throw new NotFoundException("Input not found");
+    if (prev.kind !== "NOTE") throw new BadRequestException("Only typed notes can be edited; upload a new version of a file instead");
+    const { piiCount, ...analysed } = this.analyse(input.text);
+    const item = await this.prisma.sourceItem.update({
+      where: { id: sourceId },
+      data: {
+        title: input.title, text: input.text, sizeBytes: Buffer.byteLength(input.text), ...analysed, personalData: piiCount > 0,
+        maskingConfirmedAt: null, maskingConfirmedById: null, version: String((Number(prev.version) || 1) + 1), docDate: new Date().toISOString().slice(0, 10),
+      },
+      select: SOURCE_SELECT,
+    });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "source.note_edited", entityType: "source_item", entityId: sourceId, projectId, data: { title: item.title, version: item.version } });
+    return item;
+  }
+
+  /** Leaves an input out of drafting (or brings it back). It stays listed so earlier citations still resolve. */
+  async setExcluded(user: AuthUser, projectId: string, sourceId: string, excluded: boolean) {
+    await this.projects.getOrThrow(user, projectId);
+    const item = await this.prisma.sourceItem.update({ where: { id: sourceId, projectId }, data: { excludedAt: excluded ? new Date() : null }, select: SOURCE_SELECT });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: excluded ? "source.excluded" : "source.included", entityType: "source_item", entityId: sourceId, projectId, data: { title: item.title } });
     return item;
   }
 
@@ -152,7 +209,7 @@ export class SourcesService {
   /** Intake readiness: IN-G01 and IN-G04 block the next step; IN-G02, IN-G03, IN-G05 and IN-G06 (documents for the project type) are advice. */
   async readiness(user: AuthUser, projectId: string): Promise<{ ready: boolean; rules: ReadinessRule[] }> {
     const p = await this.projects.getOrThrow(user, projectId);
-    const items = await this.prisma.sourceItem.findMany({ where: { projectId } });
+    const items = await this.prisma.sourceItem.findMany({ where: { projectId, excludedAt: null } });
     const unmasked = items.filter((i) => i.personalData && !i.maskingConfirmedAt);
     const untagged = items.filter((i) => !i.docType || !i.version || !i.docDate || !i.provider);
     const hasDoc = items.length > 0;
@@ -197,6 +254,24 @@ export class SourcesController {
   upload(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @UploadedFile() file?: Express.Multer.File) {
     if (!file) throw new BadRequestException("file is required (multipart field 'file')");
     return this.sources.upload(user, projectId, file);
+  }
+
+  @Post("projects/:projectId/sources/notes")
+  @RequirePermission("intake.edit")
+  addNote(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Body(new ZodPipe(NoteSchema)) body: NoteInput) {
+    return this.sources.addNote(user, projectId, body);
+  }
+
+  @Post("projects/:projectId/sources/:sourceId/note")
+  @RequirePermission("intake.edit")
+  updateNote(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Param("sourceId") sourceId: string, @Body(new ZodPipe(NoteSchema)) body: NoteInput) {
+    return this.sources.updateNote(user, projectId, sourceId, body);
+  }
+
+  @Post("projects/:projectId/sources/:sourceId/exclude")
+  @RequirePermission("intake.edit")
+  exclude(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Param("sourceId") sourceId: string, @Body(new ZodPipe(ExcludeSchema)) body: z.infer<typeof ExcludeSchema>) {
+    return this.sources.setExcluded(user, projectId, sourceId, body.excluded);
   }
 
   @Post("projects/:projectId/sources/:sourceId/tag")

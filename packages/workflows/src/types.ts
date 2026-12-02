@@ -22,7 +22,7 @@ export const PROMPT_VERSIONS = {
 export interface SourceInput {
   id: string;
   title: string;
-  kind: "UPLOAD" | "IDHI_MEETING";
+  kind: "UPLOAD" | "IDHI_MEETING" | "NOTE";
   docType: string | null;
   version: string | null;
   /** Masked text only. Original text never leaves the API (BRD-DG-02). */
@@ -51,6 +51,8 @@ export interface GuardrailBrief {
 
 /** Sent with every AI call: who asked (their own API key is used when they have one) and the project's guardrails. */
 export interface AiCallContext {
+  /** Change request for this version, when the person gave one. */
+  feedback?: string;
   /** User id of the person who started the run. The AI worker fetches their model key with the internal token. */
   requestedBy?: string;
   guardrails?: GuardrailBrief;
@@ -92,6 +94,8 @@ export interface LensFindingsOutput {
 }
 
 export interface DraftBrdInput extends AiCallContext {
+  previousDocument?: DocumentContent;
+  previousVersion?: number;
   tenantId: string;
   projectId: string;
   project: ProjectContext;
@@ -106,6 +110,8 @@ export interface DraftBrdOutput {
 }
 
 export interface DraftFsdInput extends AiCallContext {
+  /** The FSD being revised (FSD feedback), so unchanged functions and screens are kept. */
+  previousFsd?: Record<string, unknown>;
   tenantId: string;
   projectId: string;
   project: ProjectContext;
@@ -157,7 +163,7 @@ export interface DeepAuditOutput {
 }
 
 /** One model task outside the BRD workflow (UI/UX design brief, API specification, test cases). */
-export type AiTaskName = "draft_design" | "draft_api_spec" | "draft_test_cases";
+export type AiTaskName = "draft_fsd" | "draft_design" | "draft_api_spec" | "draft_test_cases";
 export interface AiTaskInput extends AiCallContext {
   task: AiTaskName;
   tenantId: string;
@@ -209,6 +215,11 @@ export interface OrchestrationActivities {
 // ---- Workflows ----
 
 export interface BrdDraftWorkflowInput extends AiCallContext {
+  /** Changes or extra requirements the BA asked for in this version (also saved as an intake note). */
+  feedback?: string;
+  /** The version being revised, so the model keeps what still holds and changes what the feedback asks. */
+  previousDocument?: DocumentContent;
+  previousVersion?: number;
   tenantId: string;
   projectId: string;
   runId: string;

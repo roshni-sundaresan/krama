@@ -188,9 +188,11 @@ export async function toPdf(doc: RenderDoc): Promise<Buffer> {
   return done;
 }
 
-export type FileFormat = "docx" | "pdf" | "md";
+/** "json" returns the document structure itself, for reading it inline in the app. */
+export type FileFormat = "docx" | "pdf" | "md" | "json";
 /** One rendered document as a download in the chosen format. */
 export async function renderFile(doc: RenderDoc, baseName: string, format: FileFormat): Promise<{ name: string; type: string; body: Buffer }> {
+  if (format === "json") return { name: `${baseName}.json`, type: "application/json; charset=utf-8", body: Buffer.from(JSON.stringify(doc)) };
   if (format === "md") return { name: `${baseName}.md`, type: "text/markdown; charset=utf-8", body: Buffer.from(toMarkdown(doc)) };
   if (format === "pdf") return { name: `${baseName}.pdf`, type: "application/pdf", body: await toPdf(doc) };
   return { name: `${baseName}.docx`, type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", body: await toDocx(doc) };

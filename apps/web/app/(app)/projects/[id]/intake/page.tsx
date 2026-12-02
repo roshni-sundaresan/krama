@@ -3,7 +3,7 @@ import { AiRun } from "@/components/ai-run";
 import { Fragment } from "react";
 import { ActionsMenu } from "@/components/menu";
 import { BRAND_FLOW_LABELS, DOC_TAGS, DOC_TAG_LABELS, DOMAIN_LABELS, ENTITY_LABELS, INTAKE_DOCS, pagesInScope, PROJECT_TYPE_LABELS, type DocTag } from "@krama/shared";
-import { confirmMasking, importIdhi, startDraft, tagSource, updateIntake, uploadSource } from "@/app/actions";
+import { addIntakeNote, confirmMasking, excludeSource, importIdhi, startDraft, tagSource, updateIntake, updateIntakeNote, uploadSource } from "@/app/actions";
 import { IntakeForm } from "@/components/intake-form";
 import { Chip, Empty, Flash, LEVEL_LABEL, NotFound, PageHead, one, type SP } from "@/components/ui";
 import { api, load } from "@/lib/api";
@@ -14,8 +14,8 @@ import type { Project, Readiness, Source } from "@/lib/types";
 export default async function IntakePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
   const sp = await searchParams;
-  const openId = one(sp.tag) ?? one(sp.view);
-  const openKind = one(sp.tag) ? "tag" : "view";
+  const openId = one(sp.tag) ?? one(sp.note) ?? one(sp.view);
+  const openKind = one(sp.tag) ? "tag" : one(sp.note) ? "note" : "view";
   const user = await requireUser();
   const p = await load<Project>(`/projects/${id}`);
   if (!p) return <NotFound />;
@@ -24,7 +24,7 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
     api<Source[]>(`/projects/${id}/sources`),
     api<Readiness>(`/projects/${id}/readiness`),
     edit ? api<{ id: string; title: string; date: string }[]>(`/integrations/idhi/meetings`).catch(() => []) : Promise.resolve([]),
-    api<{ document: { status: string } | null }>(`/projects/${id}/brd`),
+    api<{ document: { status: string; version: number } | null }>(`/projects/${id}/brd`),
   ]);
   const imported = new Set(sources.map((s) => s.externalRef).filter(Boolean));
   const openMeetings = meetings.filter((m) => !imported.has(m.id));
@@ -49,7 +49,14 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
         {next && <Link href={next.href} className="btn primary">{next.label}</Link>}
         {!next && can(user, "brd.draft") &&
           (brd.document ? (
-            <Link href={`/projects/${id}/brd`} className="btn primary">Open BRD</Link>
+            <>
+              <Link href={`/projects/${id}/brd`} className="btn">Open BRD v{brd.document.version}</Link>
+              {["DRAFT", "CHANGES_REQUESTED"].includes(brd.document.status) ? (
+                <AiRun projectId={id} task="brd" label="Regenerate BRD + FSD" action={startDraft.bind(null, id)} back={`/projects/${id}/intake`} searchParams={searchParams} disabled={!readiness.ready} title={readiness.ready ? "Writes new BRD and FSD versions from the updated intake pack; earlier versions stay in the history" : "Clear the readiness items first"} />
+              ) : (
+                <span className="small muted" title="A BRD in review or approved is not regenerated">BRD v{brd.document.version} is {brd.document.status.toLowerCase().replace(/_/g, " ")}</span>
+              )}
+            </>
           ) : (
             <AiRun projectId={id} task="brd" label="Generate BRD + FSD" action={startDraft.bind(null, id)} back={`/projects/${id}/intake`} searchParams={searchParams} disabled={!readiness.ready} title={readiness.ready ? undefined : "Clear the readiness items first"} />
           ))}
@@ -74,9 +81,9 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
             <dt>Flags</dt><dd>{[p.government && "Government", p.accessibilityRequired && "Accessibility"].filter(Boolean).join(", ") || "None"}</dd>
           </dl>
           {edit && (
-            <details>
-              <summary className="btn sm" style={{ listStyle: "none", display: "inline-flex" }}>Edit intake form</summary>
-              <div style={{ marginTop: 14 }}><IntakeForm action={updateIntake.bind(null, id)} values={p} submit="Save intake form" lockCode lockType={(p.documents?.length ?? 0) > 0} /></div>
+            <details open={one(sp.edit) === "1"}>
+              <summary className="btn primary" style={{ listStyle: "none", display: "inline-flex" }}>Edit project details</summary>
+              <div style={{ marginTop: 14 }}><IntakeForm action={updateIntake.bind(null, id)} values={p} submit="Save project details" lockCode lockType={(p.documents?.length ?? 0) > 0} /></div>
             </details>
           )}
         </section>
@@ -109,7 +116,22 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
         </section>
       </div>
 
-      <section className="card flush">
+      {edit && (
+        <section className="card col" id="add-note" style={{ gap: 10 }}>
+          <div className="between">
+            <h2>Add requirements or notes</h2>
+            <span className="tiny muted">Used like an uploaded document; personal data is masked</span>
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>Type extra requirements, corrections, client answers or decisions that are not in the uploaded files. Then regenerate the BRD and FSD: the new versions use them, and earlier versions stay in the history.</p>
+          <form action={addIntakeNote.bind(null, id)} className="col" style={{ gap: 8 }}>
+            <label className="f">Title<input name="title" className="input" required minLength={3} maxLength={200} placeholder="For example: Additional requirements from the 2 Dec client call" /></label>
+            <label className="f">Requirements or notes<textarea name="text" className="input" rows={6} required minLength={10} placeholder={"One requirement per line works best, for example:\n- Customers can save an application as a draft and resume within 30 days.\n- Loans above ₹10 lakh need Credit Manager approval."} /></label>
+            <button className="btn primary" style={{ alignSelf: "flex-start" }}>Add to intake pack</button>
+          </form>
+        </section>
+      )}
+
+      <section className="card flush" id="inputs">
         <div className="between" style={{ padding: "16px 20px" }}>
           <h2>Inputs</h2>
           {edit && (
@@ -146,8 +168,8 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
                   <Fragment key={s.id}>
                     <tr>
                       <td>
-                        <span style={{ fontWeight: 600 }}>{s.title}</span>
-                        <div className="tiny muted">{s.kind === "IDHI_MEETING" ? "iDhi meeting" : "Upload"} · added {fmtDay(s.createdAt)}</div>
+                        <span style={{ fontWeight: 600, textDecoration: s.excludedAt ? "line-through" : undefined }}>{s.title}</span>
+                        <div className="tiny muted">{s.kind === "IDHI_MEETING" ? "iDhi meeting" : s.kind === "NOTE" ? "Typed note" : "Upload"} · added {fmtDay(s.createdAt)}{s.excludedAt ? " · left out of drafting" : ""}</div>
                         {s.injectionFlags.length > 0 && <div className="tiny" style={{ color: "var(--danger)" }}>Instruction-like text found; Krama treats it as data only.</div>}
                       </td>
                       <td>{s.docType ? DOC_TAG_LABELS[s.docType as DocTag] : <Chip tone="warn">Not tagged</Chip>}</td>
@@ -157,9 +179,10 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
                         {s.personalData ? (s.maskingConfirmedAt ? "Yes, masked" : "Yes, review masking") : "No"}
                         {pii > 0 && <div className="tiny muted">{s.piiFindings.map((f) => `${f.type} ${f.count}`).join(", ")} masked</div>}
                       </td>
-                      <td>{!tagged ? <Chip tone="warn">Tag document</Chip> : needsMask ? <Chip tone="block">Confirm masking</Chip> : <Chip tone="ok">Read</Chip>}</td>
+                      <td>{s.excludedAt ? <Chip tone="grey">Left out</Chip> : !tagged ? <Chip tone="warn">Tag document</Chip> : needsMask ? <Chip tone="block">Confirm masking</Chip> : <Chip tone="ok">Read</Chip>}</td>
                       <td style={{ textAlign: "right" }}>
                         <ActionsMenu label={`Actions for ${s.title}`}>
+                          {edit && s.kind === "NOTE" && <Link className="menu-item" role="menuitem" href={`/projects/${id}/intake?note=${s.id}#inputs`}>Edit note</Link>}
                           {edit && <Link className="menu-item" role="menuitem" href={`/projects/${id}/intake?tag=${s.id}`}>{tagged ? "Edit tags" : "Tag document"}</Link>}
                           <Link className="menu-item" role="menuitem" href={`/projects/${id}/intake?view=${s.id}`}>{needsMask ? "Review masked copy" : "View masked copy"}</Link>
                           {s.kind === "UPLOAD" && s.sizeBytes ? <a className="menu-item" role="menuitem" href={`/api/download?path=${encodeURIComponent(`/projects/${id}/sources/${s.id}/file`)}`}>Download original</a> : null}
@@ -169,13 +192,28 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
                               <form action={confirmMasking.bind(null, id, s.id)}><button className="menu-item" role="menuitem">Confirm masking</button></form>
                             </>
                           )}
+                          {edit && (
+                            <>
+                              <div className="menu-sep" />
+                              <form action={excludeSource.bind(null, id, s.id, !s.excludedAt)}><button className="menu-item" role="menuitem">{s.excludedAt ? "Include in drafting again" : "Leave out of drafting"}</button></form>
+                            </>
+                          )}
                         </ActionsMenu>
                       </td>
                     </tr>
                     {open && (
                       <tr>
                         <td colSpan={7} style={{ background: "var(--surface-2)" }}>
-                          {open === "tag" && edit ? (
+                          {open === "note" && edit && s.kind === "NOTE" ? (
+                            <form action={updateIntakeNote.bind(null, id, s.id)} className="col" style={{ gap: 8 }}>
+                              <label className="f">Title<input name="title" className="input" required minLength={3} maxLength={200} defaultValue={s.title} /></label>
+                              <label className="f">Requirements or notes<textarea name="text" className="input" rows={8} required minLength={10} defaultValue={s.noteText ?? ""} /></label>
+                              <div className="row" style={{ gap: 8 }}>
+                                <button className="btn primary">Save note</button>
+                                <Link className="btn" href={`/projects/${id}/intake#inputs`}>Cancel</Link>
+                              </div>
+                            </form>
+                          ) : open === "tag" && edit ? (
                             <form action={tagSource.bind(null, id, s.id)} className="row" style={{ gap: 8, alignItems: "flex-end" }}>
                               <label className="f" style={{ minWidth: 200 }}>Document type
                                 <select name="docType" className="input" defaultValue={s.docType ?? ""} required>

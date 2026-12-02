@@ -18,7 +18,11 @@ COMMON = (
     "input_data.guardrails lists Idealake's guardrails for this project (rules with id, level and text) and the BA "
     "blueprints. Apply them: every NON_WAIVABLE or BLOCK rule that bears on the project must be reflected in what "
     "you write (as a requirement, business rule, non-functional requirement or open question), and cite the rule id "
-    "in the text, for example (rule BA-G05). Never contradict a guardrail."
+    "in the text, for example (rule BA-G05). Never contradict a guardrail. "
+    "When input_data.feedback is present it is the BA's change request for this version: apply every point "
+    "(add, correct or remove content as asked), unless it contradicts a guardrail, in which case keep the "
+    "guardrail and add an open question. When input_data.previousDocument or input_data.previousFsd is present, "
+    "revise that version: keep what still holds, change what the feedback or the sources now require."
 )
 
 DETAIL = (

@@ -78,6 +78,8 @@ enum ProjectStatus {
 enum SourceKind {
   UPLOAD
   IDHI_MEETING
+  /// Requirements, notes or feedback typed into Krama (intake notes, BRD / FSD change requests).
+  NOTE
 }
 
 enum DocTag {
@@ -350,6 +352,8 @@ model SourceItem {
   chunks SourceChunk[]
 
   @@index([tenantId, projectId])
+  /// Set when the BA leaves this input out of drafting (kept for history and citations).
+  excludedAt           DateTime?
 }
 
 model SourceChunk {
