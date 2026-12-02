@@ -215,6 +215,11 @@ export interface OrchestrationActivities {
 // ---- Workflows ----
 
 export interface BrdDraftWorkflowInput extends AiCallContext {
+  /**
+   * Retrying a failed run with unchanged inputs: the stages already done are kept and skipped (requirements
+   * extracted, and the lens questions when they were raised too).
+   */
+  resume?: { requirements: ExtractedRequirement[]; findings?: LensFinding[] };
   /** Changes or extra requirements the BA asked for in this version (also saved as an intake note). */
   feedback?: string;
   /** The version being revised, so the model keeps what still holds and changes what the feedback asks. */

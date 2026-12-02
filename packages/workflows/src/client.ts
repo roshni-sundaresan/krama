@@ -18,7 +18,7 @@ export async function startBrdDraftWorkflow(client: Client, input: BrdDraftWorkf
     taskQueue: ORCHESTRATION_TASK_QUEUE,
     workflowId: `brd-draft-${input.runId}`,
     args: [input],
-    workflowExecutionTimeout: "1 hour",
+    workflowExecutionTimeout: "3 hours",
   });
   return handle.workflowId;
 }
@@ -29,7 +29,7 @@ export async function runDeepAuditWorkflow(client: Client, input: DeepAuditWorkf
     taskQueue: ORCHESTRATION_TASK_QUEUE,
     workflowId: `deep-audit-${input.runId}`,
     args: [input],
-    workflowExecutionTimeout: "15 minutes",
+    workflowExecutionTimeout: "1 hour",
   });
 }
 
@@ -39,6 +39,6 @@ export async function runAiTaskWorkflow(client: Client, input: AiTaskWorkflowInp
     taskQueue: ORCHESTRATION_TASK_QUEUE,
     workflowId: `ai-task-${input.runId}`,
     args: [input],
-    workflowExecutionTimeout: "25 minutes",
+    workflowExecutionTimeout: "1 hour",
   });
 }

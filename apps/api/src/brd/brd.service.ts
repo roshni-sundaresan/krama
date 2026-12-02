@@ -121,6 +121,7 @@ export class BrdService {
     // A draft whose run failed has no sections: retry it as the same version instead of superseding it.
     const retry = prev && prev.status === "DRAFT" && content(prev).sections.length === 0 ? prev : null;
     const version = retry ? retry.version : (prev?.version ?? 0) + 1;
+    const resume = retry && !note ? await this.resumable(retry.id, projectId, items.map((i) => i.id)) : null;
     const runId = randomUUID();
     const doc = await this.prisma.$transaction(async (tx) => {
       if (prev && !retry && (EDITABLE.has(prev.status) || prev.status === "IN_REVIEW")) await tx.document.update({ where: { id: prev.id }, data: { status: "SUPERSEDED" } });
@@ -138,6 +139,7 @@ export class BrdService {
         requestedBy: user.id, guardrails: await this.ai.guardrailBrief(project, "brd"),
         ...(note ? { feedback: feedback!.trim() } : {}),
         ...(previous ? { previousDocument: previous, previousVersion: prev!.version } : {}),
+        ...(resume ? { resume } : {}),
       });
       await this.prisma.workflowRun.update({ where: { id: runId }, data: { temporalWorkflowId: wfId } });
     } catch (err) {
@@ -147,9 +149,33 @@ export class BrdService {
     }
     await this.prisma.project.update({ where: { id: projectId }, data: { phase: "BRD" } });
     const engine = await this.ai.keys.engine(user.id, "brd");
+    if (resume)
+      await this.log(runId, "ok", `Continuing from where the last run stopped: ${resume.requirements.length} requirements${resume.findings ? ` and ${resume.findings.length} client questions` : ""} already found are kept`);
     await this.log(runId, "info", `Started by ${user.name} with ${engine.provider === "rules" ? "Krama's placeholder rules" : `${engine.providerLabel} · ${engine.model}`}: ${items.length} input${items.length === 1 ? "" : "s"} from the intake pack${note ? ", plus your change request" : ""}`);
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.draft_started", entityType: "document", entityId: doc.id, projectId, data: { version, sources: items.length, engine: engine.provider, model: engine.model } });
     return { documentId: doc.id, runId, version, engine: engine.provider };
+  }
+
+  /**
+   * What a failed run already produced for this BRD version, when it can be reused: the inputs are the same and the
+   * intake pack has not changed since. Then a retry skips extraction (and the lenses, when those finished too).
+   */
+  private async resumable(documentId: string, projectId: string, sourceIds: string[]) {
+    const last = await this.prisma.workflowRun.findFirst({ where: { projectId, workflowType: "brdDraft", status: "FAILED", input: { path: ["documentId"], equals: documentId } }, orderBy: { startedAt: "desc" } });
+    if (!last) return null;
+    const lastIds = ((last.input as { sourceIds?: string[] }).sourceIds ?? []).slice().sort().join(",");
+    const project = await this.prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: { intakeChangedAt: true } });
+    if (lastIds !== sourceIds.slice().sort().join(",") || (project.intakeChangedAt && project.intakeChangedAt > last.startedAt)) return null;
+    const [reqs, findings] = await Promise.all([
+      this.prisma.requirement.findMany({ where: { documentId }, orderBy: { code: "asc" } }),
+      this.prisma.lensFinding.findMany({ where: { documentId }, orderBy: { code: "asc" } }),
+    ]);
+    if (!reqs.length) return null;
+    const lensesDone = ((last.log as { text?: string }[] | null) ?? []).some((l) => /^(Raised \d+ question|No open questions)/.test(l.text ?? "")) || findings.length > 0;
+    return {
+      requirements: reqs.map((r) => ({ code: r.code, title: r.title, description: r.description, type: r.type, priority: r.priority, citations: r.citations as unknown as Citation[], acceptanceCriteria: r.acceptanceCriteria as unknown as AcceptanceCriterion[] })),
+      ...(lensesDone ? { findings: findings.map((f) => ({ lens: f.lens, category: f.category, description: f.description, severity: f.severity, question: f.question, proposedDefault: f.proposedDefault, relatedRequirementCodes: f.relatedRequirementCodes, blocking: f.blocking })) } : {}),
+    };
   }
 
   /** Adds one line to a run's progress log (atomic append, so concurrent events never overwrite each other). */

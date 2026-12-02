@@ -5,7 +5,7 @@ import { outOfScope } from "@/components/scope";
 import { BRD_SECTIONS, LENS_LABELS, runBrdRuleChecks, type RuleFinding } from "@krama/shared";
 import { confirmAllRequirements, findingAction, startDraft, statementAction, submitBrd, updateRequirement, draftFsdAction } from "@/app/actions";
 import { AutoRefresh } from "@/components/nav";
-import { RunProgress } from "@/components/run-progress";
+import { RunLog, RunProgress } from "@/components/run-progress";
 import { DownloadMenu } from "@/components/menu";
 import { Chip, Empty, Flash, NotFound, PageHead, one, type SP, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
@@ -55,6 +55,17 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
             <>
               <h2>Drafting did not finish</h2>
               <div className="notice err">{run.error ?? "The AI step failed."} Nothing was lost; try again.</div>
+              {requirements.length > 0 && (
+                <div className="notice ok small">
+                  Saved from this run: {requirements.length} requirements{findings.length ? ` and ${findings.length} client questions` : ""}. If the intake pack is unchanged, <b>Try again</b> continues from writing the BRD instead of starting over.
+                </div>
+              )}
+              {run.log && run.log.length > 0 && (
+                <details>
+                  <summary className="small" style={{ cursor: "pointer" }}>What happened in this run ({run.log.length} steps)</summary>
+                  <div style={{ marginTop: 8 }}><RunLog log={run.log} /></div>
+                </details>
+              )}
               <p className="small muted" style={{ margin: 0 }}>{engineNote}</p>
               {editor && <AiRun projectId={id} task="brd" label="Try again" action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} />}
             </>

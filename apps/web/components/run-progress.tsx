@@ -54,15 +54,7 @@ export function RunProgress({ run, usage, engine, requirements, findings }: {
         <section className="card col" style={{ gap: 8 }}>
           <h2 style={{ margin: 0 }}>Progress log</h2>
           {log.length === 0 && <p className="small muted" style={{ margin: 0 }}>Starting…</p>}
-          <ol className="col" style={{ listStyle: "none", margin: 0, padding: 0, gap: 6 }}>
-            {log.map((l, i) => (
-              <li key={i} className="row small" style={{ gap: 8, alignItems: "flex-start", flexWrap: "nowrap" }}>
-                <span className="tiny muted" style={{ width: 60, flex: "0 0 60px", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{time(l.at)}</span>
-                <span aria-hidden style={{ color: KIND[l.kind][1], fontWeight: 700, width: 12 }}>{KIND[l.kind][0]}</span>
-                <span>{l.text}</span>
-              </li>
-            ))}
-          </ol>
+          <RunLog log={log} />
         </section>
 
         <div className="col" style={{ gap: 16 }}>
@@ -101,5 +93,20 @@ export function RunProgress({ run, usage, engine, requirements, findings }: {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Timestamped progress lines of a run. */
+export function RunLog({ log }: { log: RunLogLine[] }) {
+  return (
+    <ol className="col" style={{ listStyle: "none", margin: 0, padding: 0, gap: 6 }}>
+            {log.map((l, i) => (
+              <li key={i} className="row small" style={{ gap: 8, alignItems: "flex-start", flexWrap: "nowrap" }}>
+                <span className="tiny muted" style={{ width: 60, flex: "0 0 60px", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{time(l.at)}</span>
+                <span aria-hidden style={{ color: KIND[l.kind][1], fontWeight: 700, width: 12 }}>{KIND[l.kind][0]}</span>
+                <span>{l.text}</span>
+              </li>
+            ))}
+    </ol>
   );
 }

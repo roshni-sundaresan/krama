@@ -148,3 +148,37 @@ def test_http_errors_say_what_happened_and_send_a_user_agent():
     with mock.patch("urllib.request.urlopen", fake), pytest.raises(RuntimeError):
         OpenAICompatProvider("DeepSeek", "https://api.deepseek.com", "sk-x", "deepseek-v4-pro").generate(_req({}))
     assert seen["ua"].startswith("Krama-AI-Worker")
+
+
+def test_cut_off_answer_is_retried_once_with_the_larger_limit():
+    from krama_ai.providers.openai_compat import OpenAICompatProvider
+
+    limits = []
+
+    class Resp(list):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake(req, timeout=None):
+        body = json.loads(req.data)
+        limits.append(body["max_tokens"])
+        if len(limits) == 1:
+            return Resp([b'data: {"choices":[{"delta":{"content":"{\\"a\\":"},"finish_reason":"length"}]}\n'])
+        return Resp([b'data: {"choices":[{"delta":{"content":"{\\"a\\": 1}"},"finish_reason":"stop"}]}\n'])
+
+    with mock.patch("urllib.request.urlopen", fake):
+        out = OpenAICompatProvider(
+            "DeepSeek", "https://api.deepseek.com", "sk-x", "deepseek-v4-pro", 64000, 128000
+        ).generate(_req({}))
+    assert limits == [64000, 128000] and out.data == {"a": 1}
+
+
+def test_output_limits_per_model():
+    from krama_ai.providers.router import output_limits
+
+    assert output_limits("deepseek", "deepseek-v4-pro") == (64000, 128000)
+    assert output_limits("zenmux", "anthropic/claude-sonnet-5.5") == (32000, 128000)
+    assert output_limits("zenmux", "anthropic/claude-haiku-4.5") == (32000, 64000)

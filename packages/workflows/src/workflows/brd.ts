@@ -1,4 +1,5 @@
 import { ApplicationFailure, proxyActivities } from "@temporalio/workflow";
+import type { ExtractedRequirement, LensFinding } from "@krama/shared";
 import {
   AI_TASK_QUEUE,
   PROMPT_VERSIONS,
@@ -15,8 +16,8 @@ import {
 // Model calls: bounded retries with backoff. Bad input fails fast.
 const ai = proxyActivities<AiActivities>({
   taskQueue: AI_TASK_QUEUE,
-  // A long document written by Claude can take several minutes.
-  startToCloseTimeout: "20 minutes",
+  // A long document can take many minutes (and a cut-off answer is retried once with a larger limit).
+  startToCloseTimeout: "45 minutes",
   retry: {
     maximumAttempts: 3,
     initialInterval: "5 seconds",
@@ -42,13 +43,26 @@ export async function brdDraftWorkflow(input: BrdDraftWorkflowInput): Promise<vo
     ...(input.feedback ? { feedback: input.feedback } : {}),
   };
   try {
-    await orch.recordRunEvent(input.runId, { type: "stage", stage: "EXTRACTING" });
-    const extracted = await ai.extractRequirements({ ...base, sources: input.sources });
-    await orch.recordRunEvent(input.runId, { type: "requirements", requirements: extracted.requirements, usage: extracted.usage });
+    // A retry with unchanged inputs continues from the stage the failed run reached.
+    let extracted: { requirements: ExtractedRequirement[] };
+    if (input.resume?.requirements.length) {
+      extracted = { requirements: input.resume.requirements };
+    } else {
+      await orch.recordRunEvent(input.runId, { type: "stage", stage: "EXTRACTING" });
+      const out = await ai.extractRequirements({ ...base, sources: input.sources });
+      await orch.recordRunEvent(input.runId, { type: "requirements", requirements: out.requirements, usage: out.usage });
+      extracted = out;
+    }
 
-    await orch.recordRunEvent(input.runId, { type: "stage", stage: "LENSES" });
-    const lens = await ai.lensFindings({ ...base, sources: input.sources, requirements: extracted.requirements });
-    await orch.recordRunEvent(input.runId, { type: "findings", findings: lens.findings, usage: lens.usage });
+    let lens: { findings: LensFinding[] };
+    if (input.resume?.requirements.length && input.resume.findings) {
+      lens = { findings: input.resume.findings };
+    } else {
+      await orch.recordRunEvent(input.runId, { type: "stage", stage: "LENSES" });
+      const out = await ai.lensFindings({ ...base, sources: input.sources, requirements: extracted.requirements });
+      await orch.recordRunEvent(input.runId, { type: "findings", findings: out.findings, usage: out.usage });
+      lens = out;
+    }
 
     await orch.recordRunEvent(input.runId, { type: "stage", stage: "DRAFTING" });
     const draft = await ai.draftBrd({

@@ -72,7 +72,7 @@ export async function WorkflowSteps({ projectId, active }: { projectId: string; 
       {warn && active === "intake" && s.brd && (
         <div className="notice warn small" role="status" style={{ margin: 0 }}>Inputs changed since BRD v{s.brd.version}{s.fsd ? ` / FSD v${s.fsd.version}` : ""} were generated. Use <b>Regenerate BRD + FSD</b> when you have finished updating the intake pack.</div>
       )}
-      {s.brdState === "FAILED" && <div className="notice err small" role="alert" style={{ margin: 0 }}>The last BRD generation failed: {s.brdError}. <Link href={`${base}/brd`}>Retry from the BRD page.</Link></div>}
+      {s.brdState === "FAILED" && <div className="notice err small" role="alert" style={{ margin: 0 }}>The last BRD generation failed: {s.brdError?.replace(/\.$/, "")}. <Link href={`${base}/brd`}>Retry from the BRD page.</Link></div>}
     </nav>
   );
 }

@@ -74,6 +74,16 @@ describe.skipIf(skip)("BRD workflows", () => {
     expect(doc.fsd?.title).toBe("FSD from BRD v1");
   });
 
+  it("resumes from the saved stage: extraction and lenses are skipped", async () => {
+    events.length = 0;
+    await env.client.workflow.execute("brdDraftWorkflow", {
+      taskQueue: ORCHESTRATION_TASK_QUEUE, workflowId: "t1b",
+      args: [{ tenantId: "t", projectId: "p", runId: "r1b", version: 1, project, sources: [{ id: "s1", title: "MOM", kind: "UPLOAD", docType: "MOM", version: "1", text: "x" }],
+        resume: { requirements: [{ code: "FR-001", title: "Login", description: "Users must log in", type: "FUNCTIONAL", priority: "MUST", citations: [{ sourceItemId: "s1", quote: "log in" }], acceptanceCriteria: [] }], findings: [] } }],
+    });
+    expect(events.map((e) => e.type === "stage" ? e.stage : e.type)).toEqual(["DRAFTING", "DRAFTING_FSD", "document"]);
+  });
+
   it("records a failure event when the AI step fails", async () => {
     events.length = 0;
     failExtract = true;

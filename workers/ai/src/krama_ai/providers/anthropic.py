@@ -28,17 +28,20 @@ AnthropicKeyError = ProviderKeyError
 class AnthropicProvider:
     name = "anthropic"
 
-    def __init__(self, api_key: str, model: str, max_output_tokens: int = 32000, timeout: float = 1080) -> None:
-        # Shown in token usage and on generated documents.
+    def __init__(
+        self, api_key: str, model: str, max_output_tokens: int = 32000, ceiling: int = 64000, timeout: float = 1080
+    ) -> None:
         self.api_key = api_key
         self.model = model
         self.max_output_tokens = max_output_tokens
+        self.ceiling = ceiling
         self.timeout = timeout
 
-    def generate(self, request: ModelRequest) -> ModelResponse:
+    def _once(self, request: ModelRequest, max_tokens: int) -> tuple[str, int, int, bool]:
+        """One streamed call. Returns the text, input and output tokens, and whether it stopped at the limit."""
         body = {
             "model": self.model,
-            "max_tokens": self.max_output_tokens,
+            "max_tokens": max_tokens,
             "temperature": 0,
             "stream": True,
             "system": request.system,
@@ -82,15 +85,33 @@ class AnthropicProvider:
             detail = http_error_detail(e)
             log.warning("%s HTTP %s for model %s: %s", "Anthropic", e.code, self.model, detail)
             raise_for_status("Anthropic", self.model, e.code, detail)
-        if stop_reason == "max_tokens":
-            raise ValueError(
-                "The documents are too large for one pass: Claude reached its output limit. "
-                "Split the intake pack or choose a model with a larger output limit."
-            )
-        return ModelResponse(
-            data=parse_json_object("".join(text)),
-            provider=self.name,
-            model_id=self.model,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
+        return "".join(text), input_tokens, output_tokens, stop_reason == "max_tokens"
+
+    def generate(self, request: ModelRequest) -> ModelResponse:
+        """Starts with a moderate output limit; if the answer is cut off, asks again once with the model's larger
+        limit (large intake packs produce long BRDs). Tokens of both attempts are counted."""
+        tin = tout = 0
+        limits = [self.max_output_tokens] + ([self.ceiling] if self.ceiling > self.max_output_tokens else [])
+        for i, limit in enumerate(limits):
+            try:
+                text, a, b, cut = self._once(request, limit)
+            except ValueError:
+                if i == 0:
+                    raise
+                break  # the larger limit was refused (HTTP 400): report the cut-off below
+            tin, tout = tin + a, tout + b
+            if not cut:
+                return ModelResponse(
+                    data=parse_json_object(text),
+                    provider=self.name,
+                    model_id=self.model,
+                    input_tokens=tin,
+                    output_tokens=tout,
+                )
+            log.warning("Anthropic answer cut off at %s output tokens; retrying with a larger limit", limit)
+        raise ValueError(
+            f"Anthropic reached its output limit ({limits[-1]:,} tokens) before finishing. "
+            "The documents are very large: "
+            "leave out inputs that are not needed (Intake pack, Leave out of drafting) or choose a model with a larger "
+            "output limit, then try again; the requirements and client questions already found are kept."
         )

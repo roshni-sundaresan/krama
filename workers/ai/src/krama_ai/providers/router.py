@@ -37,6 +37,18 @@ PROVIDER_NAMES = {
 }
 
 
+def output_limits(provider: str, model: str) -> tuple[int, int]:
+    """(first, larger) output-token limits. A call starts with the first; a cut-off answer is retried once with the
+    larger one. DeepSeek V4 allows up to 384K output tokens; current Claude models 128K (Haiku 4.5 and older: 64K)."""
+    m = model.lower()
+    if "deepseek" in m or provider == "deepseek":
+        return 64_000, 128_000
+    if "claude" in m or provider == "anthropic":
+        older = any(x in m for x in ("haiku-4", "-4-5", "-4.5", "3-", "3.")) and "opus-4.5" not in m
+        return 32_000, 64_000 if older else 128_000
+    return 32_000, 64_000
+
+
 class PerUserProvider:
     """Looks up the requester's key and model through the API's internal endpoint (cached briefly, never logged)."""
 
@@ -87,9 +99,11 @@ class PerUserProvider:
             if not model:
                 raise ValueError("Choose a model for this task on your Krama profile.")
             if creds.get("protocol") == "anthropic":
-                return AnthropicProvider(str(creds["apiKey"]), model).generate(request)
+                first, ceiling = output_limits(str(provider), model)
+                return AnthropicProvider(str(creds["apiKey"]), model, first, ceiling).generate(request)
             name = PROVIDER_NAMES[str(provider)]
-            return OpenAICompatProvider(name, str(creds.get("baseUrl") or ""), str(creds["apiKey"]), model).generate(
-                request
-            )
+            first, ceiling = output_limits(str(provider), model)
+            return OpenAICompatProvider(
+                name, str(creds.get("baseUrl") or ""), str(creds["apiKey"]), model, first, ceiling
+            ).generate(request)
         return self.fallback.generate(request)
