@@ -7,17 +7,22 @@ standard library. The key is never logged.
 from __future__ import annotations
 
 import json
+import logging
 import urllib.error
 import urllib.request
 
 from krama_ai.gateway import ModelRequest, ModelResponse
 from krama_ai.providers.bedrock import parse_json_object
+from krama_ai.providers.http_errors import USER_AGENT, ProviderKeyError, http_error_detail, raise_for_status
 
 API_URL = "https://api.anthropic.com/v1/messages"
 
 
-class AnthropicKeyError(ValueError):
-    """The key was rejected or has no access to the model. Not retried (ValueError is non-retryable)."""
+log = logging.getLogger(__name__)
+
+
+# Kept for older imports; the worker now raises ProviderKeyError for refused keys.
+AnthropicKeyError = ProviderKeyError
 
 
 class AnthropicProvider:
@@ -48,6 +53,7 @@ class AnthropicProvider:
                 "anthropic-version": "2023-06-01",
                 "content-type": "application/json",
                 "accept": "text/event-stream",
+                "user-agent": USER_AGENT,
             },
         )
         text: list[str] = []
@@ -73,22 +79,9 @@ class AnthropicProvider:
                     elif kind == "error":
                         raise RuntimeError(f"Anthropic error: {event.get('error', {}).get('message', 'unknown')}")
         except urllib.error.HTTPError as e:
-            detail = ""
-            try:
-                detail = json.loads(e.read().decode("utf-8")).get("error", {}).get("message", "")
-            except Exception:  # noqa: BLE001 - best effort detail only
-                pass
-            if e.code in (401, 403):
-                raise AnthropicKeyError(
-                    "Anthropic rejected the API key saved in your Krama profile. Update it on the Profile page."
-                ) from None
-            if e.code == 404:
-                raise AnthropicKeyError(
-                    f"Model {self.model!r} is not available to this API key. Choose another model on the Profile page."
-                ) from None
-            if e.code == 400:
-                raise ValueError(f"Anthropic refused the request: {detail or 'bad request'}") from None
-            raise RuntimeError(f"Anthropic API {e.code}: {detail}") from None  # 429 / 5xx: retried by Temporal
+            detail = http_error_detail(e)
+            log.warning("%s HTTP %s for model %s: %s", "Anthropic", e.code, self.model, detail)
+            raise_for_status("Anthropic", self.model, e.code, detail)
         if stop_reason == "max_tokens":
             raise ValueError(
                 "The documents are too large for one pass: Claude reached its output limit. "

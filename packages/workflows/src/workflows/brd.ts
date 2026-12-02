@@ -22,7 +22,7 @@ const ai = proxyActivities<AiActivities>({
     initialInterval: "5 seconds",
     backoffCoefficient: 2,
     maximumInterval: "1 minute",
-    nonRetryableErrorTypes: ["ValueError", "ValidationError", "AnthropicKeyError"],
+    nonRetryableErrorTypes: ["ValueError", "ValidationError", "AnthropicKeyError", "ProviderKeyError"],
   },
 });
 

@@ -7,12 +7,15 @@ never logged.
 from __future__ import annotations
 
 import json
+import logging
 import urllib.error
 import urllib.request
 
 from krama_ai.gateway import ModelRequest, ModelResponse
-from krama_ai.providers.anthropic import AnthropicKeyError
 from krama_ai.providers.bedrock import parse_json_object
+from krama_ai.providers.http_errors import USER_AGENT, http_error_detail, raise_for_status
+
+log = logging.getLogger(__name__)
 
 
 class OpenAICompatProvider:
@@ -53,6 +56,8 @@ class OpenAICompatProvider:
                 "authorization": f"Bearer {self.api_key}",
                 "content-type": "application/json",
                 "accept": "text/event-stream",
+                # Some API gateways refuse Python's default "Python-urllib" user agent with HTTP 403.
+                "user-agent": USER_AGENT,
             },
         )
         text: list[str] = []
@@ -78,22 +83,9 @@ class OpenAICompatProvider:
                         input_tokens = int(usage.get("prompt_tokens", input_tokens) or 0)
                         output_tokens = int(usage.get("completion_tokens", output_tokens) or 0)
         except urllib.error.HTTPError as e:
-            detail = ""
-            try:
-                detail = json.loads(e.read().decode("utf-8")).get("error", {}).get("message", "")
-            except Exception:  # noqa: BLE001 - best effort detail only
-                pass
-            if e.code in (401, 403):
-                raise AnthropicKeyError(
-                    f"{self.name} rejected the API key saved in your Krama profile. Update it on the Profile page."
-                ) from None
-            if e.code == 402:
-                raise AnthropicKeyError(
-                    f"{self.name}: the account has no balance left. Top it up and try again."
-                ) from None
-            if e.code in (400, 404, 422):
-                raise ValueError(f"{self.name} refused the request ({self.model}): {detail or 'bad request'}") from None
-            raise RuntimeError(f"{self.name} API {e.code}: {detail}") from None  # 429 / 5xx: retried by Temporal
+            detail = http_error_detail(e)
+            log.warning("%s HTTP %s for model %s: %s", self.name, e.code, self.model, detail)
+            raise_for_status(self.name, self.model, e.code, detail)
         if finish == "length":
             raise ValueError(
                 f"{self.name} reached its output limit before finishing. Split the documents or choose a larger model."

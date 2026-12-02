@@ -126,3 +126,25 @@ def test_deep_audit_is_normalised_not_failed():
     assert [g["severity"] for g in r["adversarial_gap_matrix"]] == ["CRITICAL_BLOCKER"]
     assert r["sign_off_blocker_questions"][0]["priority_rank"] == 1
     assert normalise_audit({})["readiness_assessment"]["status"] == "NEEDS_CLARIFICATION"
+
+
+def test_http_errors_say_what_happened_and_send_a_user_agent():
+    import pytest
+
+    from krama_ai.providers.http_errors import ProviderKeyError, raise_for_status
+    from krama_ai.providers.openai_compat import OpenAICompatProvider
+
+    with pytest.raises(ProviderKeyError, match="HTTP 403.*proxy or firewall"):
+        raise_for_status("DeepSeek", "deepseek-v4-pro", 403, "HTML page (likely a proxy, firewall or gateway): <html>")
+    with pytest.raises(ProviderKeyError, match="HTTP 401.*Authentication Fails"):
+        raise_for_status("DeepSeek", "deepseek-v4-pro", 401, "Authentication Fails, Your api key is invalid")
+
+    seen = {}
+
+    def fake(req, timeout=None):
+        seen["ua"] = req.headers.get("User-agent")
+        raise RuntimeError("stop")
+
+    with mock.patch("urllib.request.urlopen", fake), pytest.raises(RuntimeError):
+        OpenAICompatProvider("DeepSeek", "https://api.deepseek.com", "sk-x", "deepseek-v4-pro").generate(_req({}))
+    assert seen["ua"].startswith("Krama-AI-Worker")
