@@ -169,7 +169,7 @@ export interface DeepAuditOutput {
 }
 
 /** One model task outside the BRD workflow (UI/UX design brief, API specification, test cases). */
-export type AiTaskName = "draft_fsd" | "draft_design" | "draft_api_spec" | "draft_test_cases";
+export type AiTaskName = "draft_fsd" | "draft_design" | "draft_api_spec" | "draft_test_cases" | "chat";
 export interface AiTaskInput extends AiCallContext {
   task: AiTaskName;
   tenantId: string;

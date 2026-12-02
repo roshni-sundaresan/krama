@@ -16,7 +16,9 @@ from typing import Any
 from temporalio import activity
 
 from krama_ai.gateway import ModelGateway
+from krama_ai.instructions import InstructionSource
 from krama_ai.prompts import SYSTEM, build_prompt
+from krama_ai.providers.router import TASK_CAPABILITY
 
 LENSES = {"L1", "L2", "L3", "L4", "L5", "L6"}
 SEVERITIES = {"LOW", "MEDIUM", "HIGH"}
@@ -115,12 +117,17 @@ def normalise_audit(report: dict[str, Any]) -> dict[str, Any]:
 
 
 class AiActivities:
-    def __init__(self, gateway: ModelGateway) -> None:
+    def __init__(self, gateway: ModelGateway, instructions: InstructionSource | None = None) -> None:
         self.gateway = gateway
+        self.instructions = instructions
 
     def _call(self, task: str, payload: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         if not isinstance(payload, dict):
             raise ValueError("activity input must be a JSON object")
+        if self.instructions is not None:
+            memory = self.instructions.get(str(payload.get("projectId") or ""), TASK_CAPABILITY.get(task, "brd"))
+            if memory:
+                payload = {**payload, "instructions": memory}
         data, usage = self.gateway.complete(task, SYSTEM[task], build_prompt(task, payload), payload)
         return data, [usage.to_dict()]
 
@@ -184,7 +191,7 @@ class AiActivities:
     def run_task(self, payload: dict[str, Any]) -> dict[str, Any]:
         """One model task for a later phase (UI/UX brief, API specification, test cases). The API normalises it."""
         task = str(payload.get("task", ""))
-        if task not in {"draft_fsd", "draft_design", "draft_api_spec", "draft_test_cases"}:
+        if task not in {"draft_fsd", "draft_design", "draft_api_spec", "draft_test_cases", "chat"}:
             raise ValueError(f"unknown task {task!r}")
         data, usage = self._call(task, {k: v for k, v in payload.items() if k != "task"})
         return {"data": _clean(data), "usage": usage}

@@ -80,6 +80,8 @@ export const PERMISSIONS = {
   "check.run": ["Developer", "TechArchitect"],
   "exception.request": ["Developer", "BA", "BALead"],
   "exception.decide": ["TechArchitect", "BALead"],
+  /** Organisation-wide Krama memory (standing instructions for every project): the leads and any Super Admin. */
+  "memory.org": ["TechArchitect", "BALead", "UIUXLead", "LeadTester", "InfraLead"],
 } as const satisfies Record<string, readonly Role[]>;
 export type Permission = keyof typeof PERMISSIONS;
 

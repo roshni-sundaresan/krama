@@ -204,6 +204,23 @@ export class BrdService {
     return { paused: true, kept: { requirements: reqs, questions: qs } };
   }
 
+  /**
+   * Stops BRD drafting for good: like a pause, but the run is marked stopped. What it found is kept; Try again
+   * continues from there when the intake pack is unchanged.
+   */
+  async stopDraft(user: AuthUser, projectId: string) {
+    await this.projects.getOrThrow(user, projectId);
+    const run = await this.prisma.workflowRun.findFirst({ where: { projectId, workflowType: "brdDraft", status: { in: ["RUNNING", "PAUSED"] } }, orderBy: { startedAt: "desc" } });
+    if (!run) throw new ConflictException("No drafting is running or paused for this project");
+    const documentId = (run.input as { documentId?: string }).documentId;
+    await this.prisma.workflowRun.update({ where: { id: run.id }, data: { status: "FAILED", error: `Stopped by ${user.name}`, finishedAt: run.finishedAt ?? new Date() } });
+    if (documentId) await this.prisma.document.updateMany({ where: { id: documentId, status: "DRAFTING" }, data: { status: "DRAFT" } });
+    if (run.temporalWorkflowId && run.status === "RUNNING") await this.temporal.cancel(run.temporalWorkflowId);
+    await this.log(run.id, "error", `Stopped by ${user.name}.`);
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.draft_stopped", entityType: "document", entityId: documentId ?? run.id, projectId, data: { stage: run.stage } });
+    return { stopped: true };
+  }
+
   /** Adds one line to a run's progress log (atomic append, so concurrent events never overwrite each other). */
   private async log(runId: string, kind: "info" | "ok" | "warn" | "error", text: string) {
     const entry = JSON.stringify([{ at: new Date().toISOString(), kind, text }]);

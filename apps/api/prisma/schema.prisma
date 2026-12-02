@@ -770,3 +770,60 @@ model QcSignoff {
 
   @@index([tenantId, projectId])
 }
+
+/// A standing instruction Krama applies to AI steps ("Always include negative and edge-case test cases").
+/// ORG applies to every project; PROJECT to one project. Every change is kept in AiMemoryVersion.
+model AiMemory {
+  id           String   @id @default(cuid())
+  tenantId     String
+  scope        String
+  projectId    String?
+  text         String
+  /// Krama tasks it applies to (brd, fsd, audit, design, apispec, testcases); empty = all.
+  capabilities String[] @default([])
+  active       Boolean  @default(true)
+  /// Deleted instructions are kept (hidden) so their history stays auditable.
+  deletedAt    DateTime?
+  version      Int      @default(1)
+  createdById  String
+  updatedById  String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  versions AiMemoryVersion[]
+
+  @@index([tenantId, scope])
+  @@index([projectId])
+}
+
+model AiMemoryVersion {
+  id           String   @id @default(cuid())
+  memoryId     String
+  memory       AiMemory @relation(fields: [memoryId], references: [id], onDelete: Cascade)
+  version      Int
+  /// created, edited, disabled, enabled, deleted
+  action       String
+  text         String
+  capabilities String[] @default([])
+  active       Boolean
+  changedById  String
+  changedAt    DateTime @default(now())
+
+  @@index([memoryId])
+}
+
+/// The Krama chat of one person on one project; the conversation continues across visits.
+model ChatMessage {
+  id        String   @id @default(cuid())
+  tenantId  String
+  projectId String
+  userId    String
+  /// user or assistant
+  role      String
+  content   String
+  /// Proposed actions (ChatAction[]), model, tokens.
+  meta      Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  @@index([projectId, userId, createdAt])
+}

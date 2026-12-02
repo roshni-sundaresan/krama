@@ -28,6 +28,7 @@ TASK_CAPABILITY = {
     "draft_design": "design",
     "draft_api_spec": "apispec",
     "draft_test_cases": "testcases",
+    "chat": "chat",
 }
 PROVIDER_NAMES = {
     "anthropic": "Anthropic",

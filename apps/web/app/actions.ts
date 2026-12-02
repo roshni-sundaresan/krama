@@ -21,7 +21,8 @@ async function mutate(back: string, ok: string | ((result: unknown) => string), 
   const [path, hash] = back.split("#");
   revalidatePath(path!.split("?")[0]!);
   const sep = path!.includes("?") ? "&" : "?";
-  redirect(`${path}${sep}${error ? `error=${encodeURIComponent(error)}` : `ok=${encodeURIComponent(typeof ok === "string" ? ok : "Done")}`}${hash ? `#${hash}` : ""}`);
+  const q = error ? `error=${encodeURIComponent(error)}` : ok === "" ? "" : `ok=${encodeURIComponent(typeof ok === "string" ? ok : "Done")}`;
+  redirect(`${path}${q ? `${sep}${q}` : ""}${hash ? `#${hash}` : ""}`);
 }
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
@@ -750,4 +751,47 @@ export async function setTheme(fd: FormData) {
   (await cookies()).set("krama-theme", theme, { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", httpOnly: false });
   revalidatePath("/", "layout");
   redirect(`/profile?ok=${encodeURIComponent(theme === "system" ? "Theme now follows your device" : `${theme === "dark" ? "Dark" : "Light"} mode on`)}`);
+}
+
+// ---------- Krama chat and memory ----------
+const chatBack = (projectId: string) => `/projects/${projectId}/chat#end`;
+
+export async function sendChat(projectId: string, fd: FormData) {
+  const message = str(fd, "message");
+  if (!message) redirect(chatBack(projectId));
+  await mutate(chatBack(projectId), "", () => post(`/projects/${projectId}/chat`, { message, consent: fd.get("consent") === "on" }));
+}
+
+export async function chatAct(projectId: string, messageId: string, index: number, decision: "APPROVE" | "REJECT", fd?: FormData) {
+  const scope = String(fd?.get("scope") ?? "");
+  await mutate(chatBack(projectId), (r) => (r as { result?: string })?.result ?? "Done", () =>
+    post(`/projects/${projectId}/chat/${messageId}/actions/${index}`, { decision, ...(scope === "ORG" || scope === "PROJECT" ? { scope } : {}) }),
+  );
+}
+
+export async function stopDraft(projectId: string, back?: string) {
+  await mutate(back ?? `/projects/${projectId}/brd`, "Drafting stopped. What it found is kept; Try again continues from there.", () => post(`/projects/${projectId}/brd/stop`));
+}
+
+export async function pauseFromChat(projectId: string) {
+  await mutate(chatBack(projectId), "Drafting paused; what it found is kept.", () => post(`/projects/${projectId}/brd/pause`));
+}
+
+export async function createMemory(back: string, fd: FormData) {
+  const scope = str(fd, "scope") === "ORG" ? "ORG" : "PROJECT";
+  await mutate(back, "Saved to Krama memory. It applies to the next AI steps.", () =>
+    post("/memory", { scope, projectId: scope === "PROJECT" ? str(fd, "projectId") || undefined : undefined, text: str(fd, "text"), capabilities: fd.getAll("capabilities").map(String) }),
+  );
+}
+
+export async function updateMemory(id: string, back: string, fd: FormData) {
+  await mutate(back, "Instruction updated (new version saved)", () => patch(`/memory/${id}`, { text: str(fd, "text"), capabilities: fd.getAll("capabilities").map(String) }));
+}
+
+export async function toggleMemory(id: string, active: boolean, back: string) {
+  await mutate(back, active ? "Instruction turned on" : "Instruction turned off", () => patch(`/memory/${id}`, { active }));
+}
+
+export async function deleteMemory(id: string, back: string) {
+  await mutate(back, "Instruction deleted (kept in the history)", () => api(`/memory/${id}`, { method: "DELETE" }));
 }

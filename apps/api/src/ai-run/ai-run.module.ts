@@ -35,7 +35,7 @@ export function projectContext(p: Project): ProjectContext {
 
 /** Guardrail verticals that bear on each task, besides the non-waivable and blocking rules of every vertical. */
 const TASK_VERTICALS: Record<AiCapability, string[]> = {
-  brd: ["BA"], fsd: ["BA"], audit: ["BA"], design: ["DESIGN"], apispec: ["TECHNOLOGY"], testcases: ["TESTING"],
+  brd: ["BA"], fsd: ["BA"], audit: ["BA"], design: ["DESIGN"], apispec: ["TECHNOLOGY"], testcases: ["TESTING"], chat: ["BA"],
 };
 
 /**
@@ -83,7 +83,7 @@ export class AiRunService {
     try {
       const out = await this.temporal.runAiTask({
         runId,
-        input: { task, tenantId: project.tenantId, projectId: project.id, project: projectContext(project), requestedBy: user.id, guardrails: await this.guardrailBrief(project, cap), ...payload },
+        input: { task, tenantId: project.tenantId, projectId: project.id, project: projectContext(project), requestedBy: user.id, ...(cap === "chat" ? {} : { guardrails: await this.guardrailBrief(project, cap) }), ...payload },
       });
       await this.usage(project, runId, out.usage);
       return { data: out.data, engine };

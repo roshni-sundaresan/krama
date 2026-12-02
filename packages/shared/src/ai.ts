@@ -61,7 +61,7 @@ export const AI_PROVIDER_INFO: Record<AiProvider, AiProviderInfo> = {
 };
 
 /** Krama tasks that call a model. Each can use a different provider and model. */
-export const AI_CAPABILITIES = ["brd", "fsd", "audit", "design", "apispec", "testcases"] as const;
+export const AI_CAPABILITIES = ["brd", "fsd", "audit", "design", "apispec", "testcases", "chat"] as const;
 export type AiCapability = (typeof AI_CAPABILITIES)[number];
 export const AI_CAPABILITY_LABELS: Record<AiCapability, string> = {
   brd: "BRD drafting (requirements, lenses, 20 sections)",
@@ -70,13 +70,14 @@ export const AI_CAPABILITY_LABELS: Record<AiCapability, string> = {
   design: "UI/UX design brief",
   apispec: "API specification",
   testcases: "Test case generation",
+  chat: "Krama chat",
 };
 
 /** Model task name (Python worker) → capability. Keep in step with workers/ai/src/krama_ai/providers/router.py. */
 export const AI_TASK_CAPABILITY: Record<string, AiCapability> = {
   extract_requirements: "brd", lens_findings: "brd", draft_brd: "brd",
   draft_fsd: "fsd", deep_audit: "audit",
-  draft_design: "design", draft_api_spec: "apispec", draft_test_cases: "testcases",
+  draft_design: "design", draft_api_spec: "apispec", draft_test_cases: "testcases", chat: "chat",
 };
 
 /** What the person chose for one task. provider "rules" = Krama's placeholder rules (no model). */
@@ -108,6 +109,7 @@ const TASK_SHAPE: Record<AiCapability, { inputPasses: number; output: number }> 
   design: { inputPasses: 1, output: 8_000 },
   apispec: { inputPasses: 1, output: 12_000 },
   testcases: { inputPasses: 1, output: 20_000 },
+  chat: { inputPasses: 1, output: 1_500 },
 };
 /** Fixed part of every call: instructions, guardrails and blueprints. */
 const PROMPT_OVERHEAD = 6_000;
@@ -128,3 +130,39 @@ export function estimateAiRun(cap: AiCapability, inputChars: number, provider: A
   const costUsd = m ? Math.round(((inputTokens * m.priceIn + outputTokens * m.priceOut) / 1_000_000) * 100) / 100 : null;
   return { inputTokens, outputTokens, costUsd };
 }
+
+// ---------- Krama memory: standing instructions applied to every AI step ----------
+
+export const MEMORY_SCOPES = ["ORG", "PROJECT"] as const;
+export type MemoryScope = (typeof MEMORY_SCOPES)[number];
+export const MEMORY_SCOPE_LABELS: Record<MemoryScope, string> = { ORG: "All projects (organisation)", PROJECT: "This project" };
+
+/** A standing instruction as sent to the model. */
+export interface MemoryInstruction {
+  scope: MemoryScope;
+  text: string;
+}
+
+/** Whether an instruction applies to a task: no capabilities listed means every task. */
+export const memoryApplies = (capabilities: readonly string[], cap: AiCapability) => capabilities.length === 0 || capabilities.includes(cap);
+
+/** Actions the chat may propose. Nothing runs until the person approves it in the chat. */
+export const CHAT_ACTIONS = ["remember", "regenerate_brd", "regenerate_fsd", "pause", "resume", "stop"] as const;
+export type ChatActionType = (typeof CHAT_ACTIONS)[number];
+export interface ChatAction {
+  type: ChatActionType;
+  /** remember: the instruction to save; regenerate_*: the change request. */
+  text?: string;
+  scope?: MemoryScope;
+  capabilities?: AiCapability[];
+  status?: "PROPOSED" | "DONE" | "REJECTED";
+  result?: string;
+}
+export const CHAT_ACTION_LABELS: Record<ChatActionType, string> = {
+  remember: "Save to Krama memory",
+  regenerate_brd: "Regenerate the BRD and FSD with this change",
+  regenerate_fsd: "Regenerate the FSD with this change",
+  pause: "Pause drafting",
+  resume: "Resume drafting",
+  stop: "Stop drafting",
+};

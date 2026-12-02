@@ -34,7 +34,9 @@ async def main() -> None:
     provider = PerUserProvider(build_provider(settings), settings.api_url, settings.internal_token)
     gateway = ModelGateway(provider, DEFAULT_PRICING)
     client = await Client.connect(settings.temporal_address, namespace=settings.temporal_namespace)
-    activities = AiActivities(gateway)
+    from krama_ai.instructions import InstructionSource
+
+    activities = AiActivities(gateway, InstructionSource(settings.api_url, settings.internal_token))
     worker = Worker(
         client,
         task_queue=settings.task_queue,

@@ -206,3 +206,33 @@ def test_pause_stops_a_streaming_call():
         progress._state.at = 0.0
         with pytest.raises(progress.Paused):
             OpenAICompatProvider("DeepSeek", "https://api.deepseek.com", "sk-x", "deepseek-v4-pro").generate(_req({}))
+
+
+def test_memory_instructions_are_added_to_the_prompt():
+    from krama_ai.activities import AiActivities
+    from krama_ai.config import DEFAULT_PRICING
+    from krama_ai.gateway import ModelGateway
+
+    seen = {}
+
+    class Spy:
+        name = "spy"
+
+        def generate(self, request):
+            seen["prompt"] = request.prompt
+            from krama_ai.gateway import ModelResponse
+
+            return ModelResponse(
+                data={"reply": "ok", "actions": []}, provider="spy", model_id="m", input_tokens=1, output_tokens=1
+            )
+
+    class Mem:
+        def get(self, project_id, capability):
+            seen["args"] = (project_id, capability)
+            return [{"scope": "ORG", "text": "Always follow the Idealake BRD template."}]
+
+    acts = AiActivities(ModelGateway(Spy(), DEFAULT_PRICING, hooks=[]), Mem())
+    out = acts.run_task({"task": "chat", "projectId": "p1", "message": "hi"})
+    assert out["data"]["reply"] == "ok"
+    assert seen["args"] == ("p1", "chat")
+    assert "Always follow the Idealake BRD template." in seen["prompt"]

@@ -510,7 +510,12 @@ def no_model(payload: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def chat(payload: dict[str, Any]) -> dict[str, Any]:
+    return {"reply": "The chat needs an AI key: add one on your profile.", "actions": []}
+
+
 HANDLERS = {
+    "chat": chat,
     "draft_design": no_model,
     "draft_api_spec": no_model,
     "draft_test_cases": no_model,

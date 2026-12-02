@@ -81,6 +81,13 @@ export class BrdController {
     return this.brd.pauseDraft(user, projectId);
   }
 
+  @Post("projects/:projectId/brd/stop")
+  @HttpCode(200)
+  @RequirePermission("brd.draft")
+  stop(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string) {
+    return this.brd.stopDraft(user, projectId);
+  }
+
   @Patch("requirements/:id")
   @RequirePermission("brd.draft")
   updateRequirement(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodPipe(RequirementUpdateSchema)) body: z.infer<typeof RequirementUpdateSchema>) {
@@ -165,5 +172,5 @@ export class InternalRunsController {
   }
 }
 
-@Module({ imports: [SourcesModule, FsdModule], controllers: [BrdController, InternalRunsController], providers: [BrdService] })
+@Module({ imports: [SourcesModule, FsdModule], controllers: [BrdController, InternalRunsController], providers: [BrdService], exports: [BrdService] })
 export class BrdModule {}
