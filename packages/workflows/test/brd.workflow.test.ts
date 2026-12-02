@@ -29,6 +29,9 @@ const ai: AiActivities = {
   async lensFindings() {
     return { findings: [{ lens: "L4", category: "governance", description: "No retention", severity: "HIGH", question: "How long?", proposedDefault: "3 years", relatedRequirementCodes: [], blocking: false }], usage: [] };
   },
+  async fixRequirements(input) {
+    return { requirements: input.requirements.map((r) => ({ ...r, acceptanceCriteria: [{ given: "a user", when: "they log in", then: "they see the dashboard" }] })), usage: [] };
+  },
   async draftBrd(input) {
     return { document: { title: `BRD v${input.version}`, sections: [] }, usage: [] };
   },
@@ -82,6 +85,36 @@ describe.skipIf(skip)("BRD workflows", () => {
         resume: { requirements: [{ code: "FR-001", title: "Login", description: "Users must log in", type: "FUNCTIONAL", priority: "MUST", citations: [{ sourceItemId: "s1", quote: "log in" }], acceptanceCriteria: [] }], findings: [] } }],
     });
     expect(events.map((e) => e.type === "stage" ? e.stage : e.type)).toEqual(["DRAFTING", "brd", "DRAFTING_FSD", "document"]);
+  });
+
+  it("quick draft: requirements and the BRD only, no lens pass and no FSD", async () => {
+    events.length = 0;
+    await env.client.workflow.execute("brdDraftWorkflow", {
+      taskQueue: ORCHESTRATION_TASK_QUEUE, workflowId: "tq",
+      args: [{ tenantId: "t", projectId: "p", runId: "rq", version: 1, mode: "quick", project, sources: [{ id: "s1", title: "MOM", kind: "UPLOAD", docType: "MOM", version: "1", text: "Users must log in." }] }],
+    });
+    expect(events.map((e) => e.type === "stage" ? e.stage : e.type)).toEqual(["EXTRACTING", "requirements", "DRAFTING", "brd", "document"]);
+    expect((events.at(-1) as Extract<RunEvent, { type: "document" }>).skipFsd).toBe(true);
+  });
+
+  it("fix: rewrites only the flagged requirements and sections, keeps the rest", async () => {
+    events.length = 0;
+    const req = (code: string, description: string) => ({ code, title: code, description, type: "FUNCTIONAL" as const, priority: "MUST" as const, citations: [{ sourceItemId: "s1", quote: "x" }], acceptanceCriteria: [] });
+    const previous = { title: "BRD", sections: [{ heading: "Scope", statements: [{ text: "kept", citations: [], requirementCodes: [], aiSuggested: true }] }] };
+    await env.client.workflow.execute("brdDraftWorkflow", {
+      taskQueue: ORCHESTRATION_TASK_QUEUE, workflowId: "tf",
+      args: [{ tenantId: "t", projectId: "p", runId: "rf", version: 2, mode: "fix", project, previousDocument: previous, previousVersion: 1,
+        sources: [{ id: "s1", title: "MOM", kind: "UPLOAD", docType: "MOM", version: "1", text: "x" }],
+        resume: { requirements: [req("FR-001", "Users log in"), req("FR-002", "Users log out")], findings: [] },
+        fix: { issues: [{ rule: "BA-G05", refs: ["FR-002"], text: "no GWT" }], requirementCodes: ["FR-002"], sections: ["Glossary"] } }],
+    });
+    expect(events.map((e) => e.type === "stage" ? e.stage : e.type)).toEqual(["FIXING_REQUIREMENTS", "requirements", "findings", "FIXING_SECTIONS", "brd", "document"]);
+    const reqs = (events[1] as Extract<RunEvent, { type: "requirements" }>).requirements;
+    expect(reqs.map((r) => [r.code, r.acceptanceCriteria.length])).toEqual([["FR-001", 0], ["FR-002", 1]]);
+    const doc = (events.at(-1) as Extract<RunEvent, { type: "document" }>);
+    expect(doc.skipFsd).toBe(true);
+    expect(doc.document.sections).toHaveLength(20);
+    expect(doc.document.sections.find((x) => x.heading === "Scope")?.statements[0]?.text).toBe("kept");
   });
 
   it("records a failure event when the AI step fails", async () => {

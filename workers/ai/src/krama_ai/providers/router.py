@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 # Model task -> Krama capability. Keep in step with AI_TASK_CAPABILITY in packages/shared/src/ai.ts.
 TASK_CAPABILITY = {
     "extract_requirements": "brd",
+    "fix_requirements": "brd",
     "lens_findings": "brd",
     "draft_brd": "brd",
     "draft_fsd": "fsd",

@@ -38,7 +38,7 @@ export async function AiRun({ projectId, task, label, action, back, searchParams
   const box = (autoFocus = false) => feedback && (
     <label className="f">
       {feedback.label}
-      <textarea name="feedback" className="input" rows={5} required={feedback.required} placeholder={feedback.placeholder} autoFocus={autoFocus} maxLength={20000} />
+      <textarea name="feedback" className="input" rows={5} required={feedback.required} placeholder={feedback.placeholder} autoFocus={autoFocus} maxLength={2000000} />
     </label>
   );
   const p = await load<Preview>(`/projects/${projectId}/ai/preview?task=${task}`).catch(() => null);

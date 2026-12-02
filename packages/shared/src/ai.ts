@@ -75,7 +75,7 @@ export const AI_CAPABILITY_LABELS: Record<AiCapability, string> = {
 
 /** Model task name (Python worker) → capability. Keep in step with workers/ai/src/krama_ai/providers/router.py. */
 export const AI_TASK_CAPABILITY: Record<string, AiCapability> = {
-  extract_requirements: "brd", lens_findings: "brd", draft_brd: "brd",
+  extract_requirements: "brd", fix_requirements: "brd", lens_findings: "brd", draft_brd: "brd",
   draft_fsd: "fsd", deep_audit: "audit",
   draft_design: "design", draft_api_spec: "apispec", draft_test_cases: "testcases", chat: "chat",
 };

@@ -19,6 +19,7 @@ TIERS: tuple[Tier, ...] = ("haiku", "sonnet", "opus")
 # Default tier per task. Override per call with `tier=`.
 TASK_TIERS: dict[str, Tier] = {
     "extract_requirements": "sonnet",
+    "fix_requirements": "sonnet",
     "lens_findings": "sonnet",
     "draft_brd": "sonnet",
     "draft_fsd": "sonnet",

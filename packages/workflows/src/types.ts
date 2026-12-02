@@ -17,6 +17,7 @@ export const PROMPT_VERSIONS = {
   draftApiSpec: "api-spec/1",
   draftTestCases: "test-cases/1",
   deepAudit: "deep-audit/1",
+  fixRequirements: "fix-req/1",
 } as const;
 
 export interface SourceInput {
@@ -79,6 +80,19 @@ export interface ExtractRequirementsInput extends AiCallContext {
 export interface ExtractRequirementsOutput {
   requirements: ExtractedRequirement[];
   usage: TokenUsageRecord[];
+}
+
+/** One guardrail issue the AI is asked to fix (rule id, what it points at, and what is wrong). */
+export interface GuardrailIssue {
+  rule: string;
+  refs: string[];
+  text: string;
+}
+
+/** Rewrites the requirements a guardrail check flagged (and adds missing ones), keeping their codes. */
+export interface FixRequirementsInput extends ExtractRequirementsInput {
+  requirements: ExtractedRequirement[];
+  issues: GuardrailIssue[];
 }
 
 export interface LensFindingsInput extends AiCallContext {
@@ -192,6 +206,7 @@ export interface AiActivities {
   lensFindings(input: LensFindingsInput): Promise<LensFindingsOutput>;
   draftBrd(input: DraftBrdInput): Promise<DraftBrdOutput>;
   draftFsd(input: DraftFsdInput): Promise<DraftFsdOutput>;
+  fixRequirements(input: FixRequirementsInput): Promise<ExtractRequirementsOutput>;
   runTask(input: AiTaskInput): Promise<AiTaskOutput>;
   deepAudit(input: DeepAuditInput): Promise<DeepAuditOutput>;
 }
@@ -213,6 +228,8 @@ export type RunEvent =
       fsd?: Record<string, unknown> | null;
       fsdUsage?: TokenUsageRecord[];
       fsdError?: string;
+      /** Quick draft and guardrail fixes leave the FSD alone: it is generated later from the FSD page. */
+      skipFsd?: boolean;
     }
   | { type: "failed"; error: string };
 
@@ -228,6 +245,13 @@ export interface BrdDraftWorkflowInput extends AiCallContext {
    * extracted, and the lens questions when they were raised too).
    */
   resume?: { requirements: ExtractedRequirement[]; findings?: LensFinding[] };
+  /**
+   * full: requirements, client questions (lenses), the BRD, then the FSD.
+   * quick: requirements, then the BRD; no lens questions and no FSD (generated later from the FSD page).
+   * fix: rewrites only what the guardrail check flagged (in fix), starting from previousDocument and resume.
+   */
+  mode?: "full" | "quick" | "fix";
+  fix?: { issues: GuardrailIssue[]; requirementCodes: string[]; sections: string[] };
   /** Changes or extra requirements the BA asked for in this version (also saved as an intake note). */
   feedback?: string;
   /** The version being revised, so the model keeps what still holds and changes what the feedback asks. */

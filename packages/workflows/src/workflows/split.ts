@@ -135,3 +135,46 @@ export function mergeFsd(parts: (Raw | null)[]): Raw | null {
   });
   return out;
 }
+
+/**
+ * Applies a guardrail fix to the requirement list: a returned requirement with an existing code replaces it, a new
+ * one is added with the next free FR / NFR / CON code. Requirements the fix did not return stay as they were.
+ */
+export function applyRequirementFix(current: ExtractedRequirement[], fixed: ExtractedRequirement[]): ExtractedRequirement[] {
+  const byCode = new Map(current.map((r) => [r.code, r]));
+  const next: Record<string, number> = { FUNCTIONAL: 0, NON_FUNCTIONAL: 0, CONSTRAINT: 0 };
+  for (const r of current) {
+    const n = Number(/-(\d+)$/.exec(r.code)?.[1] ?? 0);
+    if (n > next[r.type]!) next[r.type] = n;
+  }
+  const added: ExtractedRequirement[] = [];
+  const seen = new Set(current.map((r) => norm(r.description || r.title)));
+  for (const r of fixed) {
+    const old = byCode.get(r.code);
+    if (old && old.type === r.type) {
+      byCode.set(r.code, { ...r, code: old.code });
+      continue;
+    }
+    const key = norm(r.description || r.title);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    added.push({ ...r, code: `${PREFIX[r.type]}-${String(++next[r.type]!).padStart(3, "0")}` });
+  }
+  return [...current.map((r) => byCode.get(r.code)!), ...added];
+}
+
+/**
+ * Replaces (or adds) only the given sections of a BRD with newly written ones, keeping every other section as it was,
+ * in blueprint order. Used when a guardrail fix rewrites a few sections instead of the whole document.
+ */
+export function replaceSections(previous: DocumentContent, written: DocumentContent[], headings: string[]): DocumentContent {
+  const find = (sections: DocumentContent["sections"], heading: string) =>
+    sections.find((x) => norm(x.heading).includes(norm(heading)) || norm(heading).includes(norm(x.heading)));
+  const fresh = written.flatMap((d) => d?.sections ?? []);
+  const sections = BRD_SECTION_GROUPS.flat().map((heading) => {
+    const rewritten = headings.some((h) => norm(h) === norm(heading)) ? find(fresh, heading) : undefined;
+    const kept = find(previous.sections, heading);
+    return rewritten ? { ...rewritten, heading } : kept ? { ...kept, heading } : { heading, statements: [] };
+  });
+  return { title: previous.title || "BRD", sections };
+}

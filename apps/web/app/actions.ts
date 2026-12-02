@@ -161,6 +161,26 @@ export async function startDraft(projectId: string, fd?: FormData) {
   );
 }
 
+/** Quick draft: requirements and the BRD only, for a fast first read (the FSD is generated later from its page). */
+export async function startQuickDraft(projectId: string, fd?: FormData) {
+  await mutate(
+    `/projects/${projectId}/brd`,
+    (r) => ((r as { engine?: string })?.engine && (r as { engine?: string }).engine !== "rules"
+      ? "Quick draft started: the AI is writing the requirements and the BRD (no FSD, no separate client-question pass)."
+      : "Krama is drafting the BRD with the placeholder rules."),
+    () => post(`/projects/${projectId}/brd/draft`, { ...consentOf(fd), mode: "quick" }),
+  );
+}
+
+/** A new BRD version that changes only what the guardrail check flagged. */
+export async function fixGuardrails(projectId: string, fd?: FormData) {
+  await mutate(
+    `/projects/${projectId}/brd`,
+    "The AI is fixing the guardrail issues: only the flagged requirements and sections are rewritten.",
+    () => post(`/projects/${projectId}/brd/draft`, { confirmTokens: fd?.get("confirmTokens") === "yes", mode: "fix" }),
+  );
+}
+
 export async function pauseDraft(projectId: string) {
   await mutate(`/projects/${projectId}/brd`, (r) => {
     const k = (r as { kept?: { requirements: number; questions: number } } | null)?.kept;

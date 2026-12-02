@@ -134,6 +134,15 @@ class AiActivities:
     @activity.defn(name="extractRequirements")
     def extract_requirements(self, payload: dict[str, Any]) -> dict[str, Any]:
         data, usage = self._call("extract_requirements", payload)
+        return {"requirements": self._requirements(data, payload), "usage": usage}
+
+    @activity.defn(name="fixRequirements")
+    def fix_requirements(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Guardrail fix: rewrites the flagged requirements (same codes) and adds missing ones."""
+        data, usage = self._call("fix_requirements", payload)
+        return {"requirements": self._requirements(data, payload), "usage": usage}
+
+    def _requirements(self, data: dict[str, Any], payload: dict[str, Any]) -> list[dict[str, Any]]:
         known = _source_ids(payload)
         requirements = []
         for req in data.get("requirements", []):
@@ -150,7 +159,7 @@ class AiActivities:
                     "acceptanceCriteria": req.get("acceptanceCriteria") or [],
                 }
             )
-        return {"requirements": requirements, "usage": usage}
+        return requirements
 
     @activity.defn(name="lensFindings")
     def lens_findings(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -207,6 +216,7 @@ class AiActivities:
     def all(self) -> list[Any]:
         return [
             self.extract_requirements,
+            self.fix_requirements,
             self.lens_findings,
             self.draft_brd,
             self.draft_fsd,

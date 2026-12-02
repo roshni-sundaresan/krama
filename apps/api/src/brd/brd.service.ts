@@ -1,7 +1,7 @@
 import { NotifyService } from "../notify/notify.module.js";
 import { FsdService } from "../fsd/fsd.service.js";
 import { aiFailureMessage, AiRunService } from "../ai-run/ai-run.module.js";
-import { pagesInScope } from "@krama/shared";
+import { AI_FIXABLE_RULES, guardrailFixPlan, pagesInScope } from "@krama/shared";
 import { assertInScope } from "../common/stage-docs.js";
 import { BadGatewayException, BadRequestException, ConflictException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { Document as Doc, Prisma, Project } from "@prisma/client";
@@ -38,7 +38,11 @@ const STAGE_TEXT: Record<string, string> = {
   LENSES: "Checking the requirements through the six lenses (scope, actors, negative journeys, governance, data, defaults) for questions to the client",
   DRAFTING: "Writing the 20 BRD sections, applying the project's guardrails",
   DRAFTING_FSD: "Writing the FSD from the new BRD: functions, screens, validations and integrations",
+  FIXING_REQUIREMENTS: "Fixing the requirements the guardrail check flagged (sources, Given / When / Then, measurable values, missing topics)",
+  FIXING_SECTIONS: "Rewriting only the BRD sections the guardrail check flagged; every other section is kept",
 };
+
+export type DraftMode = "full" | "quick" | "fix";
 
 
 export function projectContext(p: Project): ProjectContext {
@@ -89,7 +93,12 @@ export class BrdService {
 
   // ---------- drafting ----------
 
-  async startDraft(user: AuthUser, projectId: string, consent?: unknown, feedback?: string) {
+  /**
+   * Generates the BRD. full: requirements, client questions, the BRD and the FSD. quick: requirements and the BRD only
+   * (no lens questions, no FSD), for a fast first read. fix: a new version that changes only what the last guardrail
+   * check flagged, keeping everything else.
+   */
+  async startDraft(user: AuthUser, projectId: string, consent?: unknown, feedback?: string, mode: DraftMode = "full") {
     const project = await this.projects.getOrThrow(user, projectId);
     assertInScope(project, "brd", "The BRD");
     const readiness = await this.sources.readiness(user, projectId);
@@ -106,6 +115,8 @@ export class BrdService {
     // Regenerating is always possible (BRD-02): only a draft still being written blocks it. A version in review is
     // withdrawn from review and superseded; an approved or signed-off version stays in force until the new one replaces it.
     if (prev?.status === "DRAFTING") throw new ConflictException(`BRD v${prev.version} is still being written; wait for it to finish`);
+    const fixing = mode === "fix" ? await this.fixPlan(prev) : null;
+    if (fixing) feedback = undefined; // the guardrail issues are the change request; nothing is added to the intake pack
     // Intake and guardrails are checked first; only then does the person agree to spend tokens.
     await this.ai.keys.assertConsent(user.id, "brd", consent);
 
@@ -122,9 +133,9 @@ export class BrdService {
       text: i.maskedText ?? "", // masked text only (BRD-DG-02)
     }));
     // A draft whose run failed has no sections: retry it as the same version instead of superseding it.
-    const retry = prev && prev.status === "DRAFT" && content(prev).sections.length === 0 ? prev : null;
+    const retry = !fixing && prev && prev.status === "DRAFT" && content(prev).sections.length === 0 ? prev : null;
     const version = retry ? retry.version : (prev?.version ?? 0) + 1;
-    const resume = retry && !note ? await this.resumable(retry.id, projectId, items.map((i) => i.id)) : null;
+    const resume = fixing ? fixing.resume : retry && !note ? await this.resumable(retry.id, projectId, items.map((i) => i.id)) : null;
     const runId = randomUUID();
     const doc = await this.prisma.$transaction(async (tx) => {
       if (prev && !retry && (EDITABLE.has(prev.status) || prev.status === "IN_REVIEW")) await tx.document.update({ where: { id: prev.id }, data: { status: "SUPERSEDED" } });
@@ -132,7 +143,7 @@ export class BrdService {
         ? await tx.document.update({ where: { id: retry.id }, data: { status: "DRAFTING" } })
         : await tx.document.create({ data: { tenantId: user.tenantId, projectId, type: "BRD", version, status: "DRAFTING", createdById: user.id } });
       await tx.workflowRun.create({
-        data: { id: runId, tenantId: user.tenantId, projectId, workflowType: "brdDraft", startedById: user.id, input: { documentId: d.id, sourceIds: items.map((i) => i.id), ...(note ? { feedback: feedback!.trim() } : {}) } },
+        data: { id: runId, tenantId: user.tenantId, projectId, workflowType: "brdDraft", startedById: user.id, input: { documentId: d.id, sourceIds: items.map((i) => i.id), mode, ...(note ? { feedback: feedback!.trim() } : {}), ...(fixing ? { feedback: fixing.feedback, fixedFrom: prev!.version } : {}) } },
       });
       return d;
     });
@@ -143,6 +154,8 @@ export class BrdService {
         ...(note ? { feedback: feedback!.trim() } : {}),
         ...(previous ? { previousDocument: previous, previousVersion: prev!.version } : {}),
         ...(resume ? { resume } : {}),
+        mode,
+        ...(fixing ? { feedback: fixing.feedback, fix: fixing.fix } : {}),
       });
       await this.prisma.workflowRun.update({ where: { id: runId }, data: { temporalWorkflowId: wfId } });
     } catch (err) {
@@ -154,9 +167,37 @@ export class BrdService {
     const engine = await this.ai.keys.engine(user.id, "brd");
     if (resume)
       await this.log(runId, "ok", `Continuing from where the last run stopped: ${resume.requirements.length} requirements${resume.findings ? ` and ${resume.findings.length} client questions` : ""} already found are kept`);
+    if (mode === "quick") await this.log(runId, "info", "Quick draft: requirements and the BRD only. Client questions come from the Deep Audit, and the FSD is generated from the FSD page.");
+    if (fixing)
+      await this.log(runId, "info", `Fixing BRD v${prev!.version}: ${fixing.fix.requirementCodes.length} requirement${fixing.fix.requirementCodes.length === 1 ? "" : "s"}${fixing.fix.sections.length ? ` and ${fixing.fix.sections.length} section${fixing.fix.sections.length === 1 ? "" : "s"} (${fixing.fix.sections.join(", ")})` : ""}; everything else is carried over unchanged`);
     await this.log(runId, "info", `Started by ${user.name} with ${engine.provider === "rules" ? "Krama's placeholder rules" : `${engine.providerLabel} · ${engine.model}`}: ${items.length} input${items.length === 1 ? "" : "s"} from the intake pack${note ? ", plus your change request" : ""}`);
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.draft_started", entityType: "document", entityId: doc.id, projectId, data: { version, sources: items.length, engine: engine.provider, model: engine.model } });
     return { documentId: doc.id, runId, version, engine: engine.provider };
+  }
+
+  /**
+   * What "Fix guardrail issues" sends to the AI: the issues it can fix from the BRD's guardrail check (re-run now),
+   * the requirements and sections they touch, and the current requirements and client questions to carry over.
+   */
+  private async fixPlan(prev: Doc | null) {
+    if (!prev || content(prev).sections.length === 0) throw new BadRequestException("Generate the BRD first; then fix what the guardrail check finds");
+    const check = await this.recordGuardrailCheck(prev.id);
+    const plan = guardrailFixPlan(check, content(prev));
+    if (!plan.issues.length)
+      throw new BadRequestException(plan.forPeople.length ? `Nothing for the AI to fix. The remaining guardrail items need a person: ${plan.forPeople.map((i) => i.rule).join(", ")}.` : "The BRD passes the guardrail check; nothing to fix");
+    const [reqs, findings] = await Promise.all([
+      this.prisma.requirement.findMany({ where: { documentId: prev.id }, orderBy: { code: "asc" } }),
+      this.prisma.lensFinding.findMany({ where: { documentId: prev.id }, orderBy: { code: "asc" } }),
+    ]);
+    const feedback = `Fix these guardrail issues in BRD v${prev.version} and change nothing else:\n${plan.issues.map((i) => `- ${i.rule} (${AI_FIXABLE_RULES[i.rule]}): ${i.text}${i.refs.length ? ` [${i.refs.slice(0, 40).join(", ")}${i.refs.length > 40 ? ", …" : ""}]` : ""}`).join("\n")}`;
+    return {
+      feedback,
+      fix: { issues: plan.issues, requirementCodes: plan.requirementCodes, sections: plan.sections },
+      resume: {
+        requirements: reqs.map((r) => ({ code: r.code, title: r.title, description: r.description, type: r.type, priority: r.priority, citations: r.citations as unknown as Citation[], acceptanceCriteria: r.acceptanceCriteria as unknown as AcceptanceCriterion[] })),
+        findings: findings.map((f) => ({ lens: f.lens, category: f.category, description: f.description, severity: f.severity, question: f.question, proposedDefault: f.proposedDefault, relatedRequirementCodes: f.relatedRequirementCodes, blocking: f.blocking })),
+      },
+    };
   }
 
   /**
@@ -308,7 +349,7 @@ export class BrdService {
         if (event.fsdError) await this.log(runId, "warn", `The AI could not write the FSD (${event.fsdError}); it is drafted from the BRD by rule instead.`);
         if (event.fsdUsage?.length) await usage(event.fsdUsage);
         if (event.fsdError) console.warn(`AI FSD for run ${runId} failed, drafting it by rule: ${event.fsdError}`);
-        const fsdNote = await this.draftFsdAlongside(documentId, run.startedById, event.fsd ? { content: event.fsd, model: event.fsdUsage?.[0]?.modelId ?? "unknown", provider: event.fsdUsage?.[0]?.provider ?? "unknown" } : undefined);
+        const fsdNote = event.skipFsd ? null : await this.draftFsdAlongside(documentId, run.startedById, event.fsd ? { content: event.fsd, model: event.fsdUsage?.[0]?.modelId ?? "unknown", provider: event.fsdUsage?.[0]?.provider ?? "unknown" } : undefined);
         if (fsdNote) await this.log(runId, fsdNote.kind, fsdNote.text);
         // The final step of every generation: the guardrail check on the BRD (and on the FSD, logged above).
         const brdCheck = await this.recordGuardrailCheck(documentId);
@@ -316,7 +357,9 @@ export class BrdService {
         if (fsdNote?.check) await this.log(runId, fsdNote.check.passed ? "ok" : "warn", guardrailCheckLine(`FSD v${fsdNote.version}`, fsdNote.check));
         // Completed only once the FSD is in place, so the page shows both together.
         await this.prisma.workflowRun.update({ where: { id: runId }, data: { status: "COMPLETED", stage: "COMPLETED", finishedAt: new Date() } });
-        await this.log(runId, "ok", "Done. Review the BRD and FSD, answer the client questions, then run the Deep Audit.");
+        await this.log(runId, "ok", event.skipFsd
+          ? `Done. Read the BRD${brdCheck.passed ? "" : "; use Fix guardrail issues for what the AI can correct"}. Generate the FSD from the FSD page when the BRD is ready.`
+          : "Done. Review the BRD and FSD, answer the client questions, then run the Deep Audit.");
         break;
       }
       case "failed":

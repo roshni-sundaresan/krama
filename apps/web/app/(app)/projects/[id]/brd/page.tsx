@@ -3,8 +3,8 @@ import { ChatPanel } from "@/components/chat-panel";
 import { AiRun } from "@/components/ai-run";
 import { WorkflowSteps } from "@/components/workflow-steps";
 import { outOfScope } from "@/components/scope";
-import { BRD_SECTIONS, LENS_LABELS, runBrdRuleChecks, type RuleFinding } from "@krama/shared";
-import { confirmAllRequirements, findingAction, pauseDraft, startDraft, statementAction, submitBrd, updateRequirement, draftFsdAction } from "@/app/actions";
+import { AI_FIXABLE_RULES, BRD_SECTIONS, guardrailFixPlan, LENS_LABELS, runBrdRuleChecks, type GuardrailCheck, type RuleFinding } from "@krama/shared";
+import { confirmAllRequirements, findingAction, fixGuardrails, pauseDraft, startDraft, startQuickDraft, statementAction, submitBrd, updateRequirement, draftFsdAction } from "@/app/actions";
 import { AutoRefresh } from "@/components/nav";
 import { RunLog, RunProgress } from "@/components/run-progress";
 import { GuardrailCheckNote } from "@/components/guardrail-check";
@@ -94,7 +94,8 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
               <p className="muted" style={{ margin: 0 }}>Upload the SOW and requirement documents to the Intake pack and clear its readiness check, then generate the BRD and FSD together.</p>
               <p className="small muted" style={{ margin: 0 }}>{engineNote}</p>
               <div className="row" style={{ gap: 8 }}>
-                {editor && <AiRun projectId={id} task="brd" label="Generate BRD + FSD" action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} />}
+                {editor && <AiRun projectId={id} task="brd" dialogKey="brd-quick" label="Quick draft (BRD only)" action={startQuickDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} title="Fastest first read: requirements and the BRD only. No separate client-question pass and no FSD (generate it later from the FSD page)." />}
+                {editor && <AiRun projectId={id} task="brd" label="Generate BRD + FSD" primary={false} action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} title="Full generation: requirements, client questions, the BRD and the FSD" />}
                 <Link className="btn" href={`/projects/${id}/intake`}>Open intake pack</Link>
               </div>
             </>
@@ -168,6 +169,9 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           ] : []),
         ]} />
         {editor && (
+          <AiRun projectId={id} task="brd" dialogKey="brd-quick" label="Quick redraft (BRD only)" primary={false} action={startQuickDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} title="Fastest: requirements and the BRD only, no client-question pass and no FSD; this version stays in the history" />
+        )}
+        {editor && (
           <AiRun projectId={id} task="brd" label="Regenerate BRD + FSD" primary={false} action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} title={editable ? "Writes a new BRD and FSD version from the intake pack; this version stays in the history" : `BRD v${doc.version} is ${doc.status.toLowerCase().replace(/_/g, " ")}: a new draft version is written; ${doc.status === "IN_REVIEW" ? "the review is withdrawn" : "this version stays in force until the new one is approved"}`} />
         )}
         {editable && can(user, "brd.submit") && (
@@ -202,6 +206,20 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
         </details>
       )}
       <GuardrailCheckNote check={(doc.generation as { guardrailCheck?: never } | null)?.guardrailCheck} doc={`BRD v${doc.version}`} />
+      {editor && (() => {
+        const plan = guardrailFixPlan((doc.generation as { guardrailCheck?: GuardrailCheck } | null)?.guardrailCheck, content);
+        if (!plan.issues.length) return null;
+        return (
+          <div className="notice warn between" style={{ gap: 8, flexWrap: "wrap" }}>
+            <span className="small">
+              <b>The AI can fix {plan.issues.length} guardrail issue{plan.issues.length === 1 ? "" : "s"}</b>: {plan.issues.map((i) => `${i.rule} ${AI_FIXABLE_RULES[i.rule]}`).join("; ")}.
+              {" "}Only {plan.requirementCodes.length ? `${plan.requirementCodes.length} requirement${plan.requirementCodes.length === 1 ? "" : "s"}` : ""}{plan.requirementCodes.length && plan.sections.length ? " and " : ""}{plan.sections.length ? `${plan.sections.length} section${plan.sections.length === 1 ? "" : "s"}` : ""} are rewritten, as a new version; everything else is kept.
+              {plan.forPeople.length > 0 && <> Still for a person: {plan.forPeople.map((i) => i.rule).join(", ")}.</>}
+            </span>
+            <AiRun projectId={id} task="brd" dialogKey="brd-fix" label="Fix guardrail issues" action={fixGuardrails.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} />
+          </div>
+        );
+      })()}
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>BA Lead comments:</b> {doc.reviewNote}</div>}
       {doc.unconfirmed > 0 && editable && <div className="notice warn">{doc.unconfirmed} AI-drafted statement{doc.unconfirmed === 1 ? "" : "s"} still need a BA to confirm, edit or remove {doc.unconfirmed === 1 ? "it" : "them"} before submission (BA-G10).</div>}
 

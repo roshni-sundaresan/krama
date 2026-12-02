@@ -155,3 +155,38 @@ export function guardrailCheckLine(doc: string, c: GuardrailCheck): string {
   const rules = c.items.filter((i) => i.level === "BLOCK").map((i) => i.rule);
   return `Guardrail check on ${doc}: ${c.passed ? "passed" : `${c.block} blocking`}${c.warn ? `, ${c.warn} warning${c.warn === 1 ? "" : "s"}` : ""}${rules.length ? ` (${[...new Set(rules)].join(", ")}). Blocking items must be fixed before submission.` : "."}`;
 }
+
+/** Guardrail rules the AI can fix on its own; the others need a person (confirming requirements, answering questions). */
+export const AI_FIXABLE_RULES: Record<string, string> = {
+  "BA-G01": "add the source quote",
+  "BA-G05": "add Given / When / Then",
+  "BA-G13": "replace vague words with measurable values",
+  "BA-G09": "add the missing non-functional requirement",
+  "BRD-G02": "write the missing sections",
+};
+
+export interface GuardrailFixPlan {
+  /** The issues the AI is asked to fix. */
+  issues: { rule: string; refs: string[]; text: string }[];
+  /** Requirements to rewrite. */
+  requirementCodes: string[];
+  /** BRD sections to rewrite (blueprint headings); the rest are kept as they are. */
+  sections: string[];
+  /** Issues only a person can settle, for example AI-drafted requirements still to confirm. */
+  forPeople: { rule: string; refs: string[]; text: string }[];
+}
+
+/** What "Fix guardrail issues" would change for a BRD, given its last guardrail check. */
+export function guardrailFixPlan(check: GuardrailCheck | null | undefined, document?: { sections: { heading: string; statements: unknown[] }[] }): GuardrailFixPlan {
+  const items = check?.items ?? [];
+  const issues: GuardrailFixPlan["issues"] = items.filter((i) => i.rule in AI_FIXABLE_RULES).map(({ rule, refs, text }) => ({ rule, refs, text }));
+  const forPeople: GuardrailFixPlan["forPeople"] = items.filter((i) => !(i.rule in AI_FIXABLE_RULES)).map(({ rule, refs, text }) => ({ rule, refs, text }));
+  const requirementCodes = [...new Set(issues.filter((i) => ["BA-G01", "BA-G05", "BA-G13"].includes(i.rule)).flatMap((i) => i.refs))];
+  const sections = new Set<string>();
+  if (issues.some((i) => i.rule === "BA-G09")) sections.add("Non-functional requirements");
+  const have = (document?.sections ?? []).filter((s) => s.statements.length > 0).map((s) => s.heading.toLowerCase());
+  if (document) for (const h of BRD_SECTIONS) if (!have.some((x) => x.includes(h.toLowerCase()))) sections.add(h);
+  if (sections.size && !issues.some((i) => i.rule === "BRD-G02") && [...sections].some((s) => s !== "Non-functional requirements"))
+    issues.push({ rule: "BRD-G02", refs: ["Document"], text: `Empty sections: ${[...sections].filter((s) => s !== "Non-functional requirements").join(", ")}.` });
+  return { issues, requirementCodes, sections: BRD_SECTIONS.filter((h) => sections.has(h)), forPeople };
+}

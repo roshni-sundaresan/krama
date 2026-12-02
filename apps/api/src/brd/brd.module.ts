@@ -69,9 +69,10 @@ export class BrdController {
 
   @Post("projects/:projectId/brd/draft")
   @RequirePermission("brd.draft")
-  draft(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Body() body: { confirmTokens?: boolean; feedback?: string } | undefined) {
-    const feedback = typeof body?.feedback === "string" ? body.feedback.slice(0, 20_000) : undefined;
-    return this.brd.startDraft(user, projectId, body?.confirmTokens, feedback);
+  draft(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Body() body: { confirmTokens?: boolean; feedback?: string; mode?: string } | undefined) {
+    const feedback = typeof body?.feedback === "string" ? body.feedback.slice(0, 2_000_000) : undefined;
+    const mode = body?.mode === "quick" || body?.mode === "fix" ? body.mode : "full";
+    return this.brd.startDraft(user, projectId, body?.confirmTokens, feedback, mode);
   }
 
   @Post("projects/:projectId/brd/pause")

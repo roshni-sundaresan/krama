@@ -48,6 +48,18 @@ SYSTEM = {
     "Extract every requirement in the sources: numbered requirement tables (such as BRD-QA-01 or FR-12), scope "
     "lists, user stories, statements of work deliverables and meeting decisions. Keep the source's own id in the "
     "title when it has one. Do not turn headings or document-control text into requirements." + DETAIL,
+    "fix_requirements": COMMON
+    + " input_data.issues lists what Idealake's guardrail check found wrong (rule id, the requirement codes or "
+    "section it points at, and the problem). input_data.requirements are the flagged requirements. Fix them: "
+    "give every FUNCTIONAL requirement at least one Given/When/Then criterion (BA-G05), replace vague words with "
+    "measurable values from the sources (BA-G13), and cite the source with an exact quote (BA-G01). Keep each "
+    "requirement's code, type and meaning. For a missing topic (BA-G09), add a NON_FUNCTIONAL requirement for it "
+    "from the sources with a new code, or, when the sources say nothing, one marked as an open question in its "
+    "description. Return ONLY the fixed and added requirements. Schema: "
+    '{"requirements":[{"code":"FR-001|NFR-001|CON-001","title":str,"description":str,'
+    '"type":"FUNCTIONAL|NON_FUNCTIONAL|CONSTRAINT","priority":"MUST|SHOULD|COULD",'
+    '"citations":[{"sourceItemId":str,"quote":str,"location":str}],'
+    '"acceptanceCriteria":[{"given":str,"when":str,"then":str}]}]}.' + DETAIL,
     "lens_findings": COMMON
     + " Apply the six lenses: L1 scope and cost traps, L2 actors and tenancy, L3 negative journeys, "
     "L4 governance (residency, retention, audit, AI and third-party data, VAPT gate, RTO and RPO), "
