@@ -36,6 +36,15 @@ export class TemporalService implements OnModuleDestroy {
     return startBrdDraftWorkflow(await this.getClient(), input);
   }
 
+  /** Asks a running workflow to stop (used to pause BRD drafting). Unknown or finished workflows are ignored. */
+  async cancel(workflowId: string): Promise<void> {
+    try {
+      await (await this.getClient()).workflow.getHandle(workflowId).cancel();
+    } catch {
+      // already finished or not found
+    }
+  }
+
   async runAiTask(input: AiTaskWorkflowInput): Promise<AiTaskOutput> {
     return runAiTaskWorkflow(await this.getClient(), input);
   }

@@ -1,4 +1,4 @@
-import { ApplicationFailure, proxyActivities } from "@temporalio/workflow";
+import { ApplicationFailure, isCancellation, proxyActivities } from "@temporalio/workflow";
 import type { ExtractedRequirement, LensFinding } from "@krama/shared";
 import {
   AI_TASK_QUEUE,
@@ -18,6 +18,8 @@ const ai = proxyActivities<AiActivities>({
   taskQueue: AI_TASK_QUEUE,
   // A long document can take many minutes (and a cut-off answer is retried once with a larger limit).
   startToCloseTimeout: "45 minutes",
+  // The worker heartbeats while a model streams, so pausing (cancelling) stops the call within seconds.
+  heartbeatTimeout: "2 minutes",
   retry: {
     maximumAttempts: 3,
     initialInterval: "5 seconds",
@@ -73,6 +75,8 @@ export async function brdDraftWorkflow(input: BrdDraftWorkflowInput): Promise<vo
       findings: lens.findings,
       sources: input.sources,
     });
+    await orch.recordRunEvent(input.runId, { type: "brd", document: draft.document, usage: draft.usage, promptVersions: { ...PROMPT_VERSIONS } });
+
     // The FSD is written hand in hand with the BRD. If it fails, the BRD still lands and the API drafts the FSD by rule.
     await orch.recordRunEvent(input.runId, { type: "stage", stage: "DRAFTING_FSD" });
     let fsd: Record<string, unknown> | null = null;
@@ -94,13 +98,15 @@ export async function brdDraftWorkflow(input: BrdDraftWorkflowInput): Promise<vo
     await orch.recordRunEvent(input.runId, {
       type: "document",
       document: draft.document,
-      usage: draft.usage,
+      usage: [], // already recorded with the "brd" event
       promptVersions: { ...PROMPT_VERSIONS },
       fsd,
       fsdUsage,
       fsdError,
     });
   } catch (err) {
+    // Paused by the person: the API already recorded it; nothing to report.
+    if (isCancellation(err)) throw err;
     // Show the AI worker's own message (for example a rejected API key), not Temporal's "Activity task failed".
     const cause = err instanceof Error && err.cause instanceof Error ? err.cause : null;
     const message = cause?.message || (err instanceof Error ? err.message : String(err));

@@ -161,7 +161,7 @@ export class BrdService {
    * intake pack has not changed since. Then a retry skips extraction (and the lenses, when those finished too).
    */
   private async resumable(documentId: string, projectId: string, sourceIds: string[]) {
-    const last = await this.prisma.workflowRun.findFirst({ where: { projectId, workflowType: "brdDraft", status: "FAILED", input: { path: ["documentId"], equals: documentId } }, orderBy: { startedAt: "desc" } });
+    const last = await this.prisma.workflowRun.findFirst({ where: { projectId, workflowType: "brdDraft", status: { in: ["FAILED", "PAUSED"] }, input: { path: ["documentId"], equals: documentId } }, orderBy: { startedAt: "desc" } });
     if (!last) return null;
     const lastIds = ((last.input as { sourceIds?: string[] }).sourceIds ?? []).slice().sort().join(",");
     const project = await this.prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: { intakeChangedAt: true } });
@@ -178,6 +178,32 @@ export class BrdService {
     };
   }
 
+  /**
+   * Pauses BRD drafting: the run stops, what it already found (requirements, client questions) is kept, and the
+   * BRD goes back to a draft. Resuming later — for example with another model — continues from that stage.
+   */
+  async pauseDraft(user: AuthUser, projectId: string) {
+    await this.projects.getOrThrow(user, projectId);
+    const run = await this.prisma.workflowRun.findFirst({ where: { projectId, workflowType: "brdDraft", status: "RUNNING" }, orderBy: { startedAt: "desc" } });
+    if (!run) throw new ConflictException("No drafting is running for this project");
+    const documentId = (run.input as { documentId?: string }).documentId;
+    await this.prisma.workflowRun.update({ where: { id: run.id }, data: { status: "PAUSED", finishedAt: new Date(), error: null } });
+    if (documentId) await this.prisma.document.updateMany({ where: { id: documentId, status: "DRAFTING" }, data: { status: "DRAFT" } });
+    if (run.temporalWorkflowId) await this.temporal.cancel(run.temporalWorkflowId);
+    const [reqs, qs, doc] = documentId
+      ? await Promise.all([this.prisma.requirement.count({ where: { documentId } }), this.prisma.lensFinding.count({ where: { documentId } }), this.prisma.document.findUnique({ where: { id: documentId } })])
+      : [0, 0, null];
+    const brdDone = !!doc && content(doc).sections.length > 0;
+    const kept = brdDone
+      ? `. The BRD was already written and is kept; resuming drafts the FSD`
+      : reqs
+        ? `. Kept: ${reqs} requirements${qs ? ` and ${qs} client questions` : ""}; resuming continues from ${qs || run.stage === "DRAFTING" ? "writing the BRD" : "the client questions"}`
+        : ". Nothing was extracted yet; resuming starts from the beginning";
+    await this.log(run.id, "warn", `Paused by ${user.name}${kept}.`);
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.draft_paused", entityType: "document", entityId: documentId ?? run.id, projectId, data: { stage: run.stage, requirements: reqs, questions: qs } });
+    return { paused: true, kept: { requirements: reqs, questions: qs } };
+  }
+
   /** Adds one line to a run's progress log (atomic append, so concurrent events never overwrite each other). */
   private async log(runId: string, kind: "info" | "ok" | "warn" | "error", text: string) {
     const entry = JSON.stringify([{ at: new Date().toISOString(), kind, text }]);
@@ -188,6 +214,8 @@ export class BrdService {
   async recordRunEvent(runId: string, event: RunEvent) {
     const run = await this.prisma.workflowRun.findUnique({ where: { id: runId } });
     if (!run) throw new NotFoundException("Run not found");
+    // A paused (or already finished) run ignores late events from the worker.
+    if (run.status !== "RUNNING") return;
     const documentId = (run.input as { documentId?: string }).documentId;
     if (!documentId) throw new BadRequestException("Run has no document");
     const base = { tenantId: run.tenantId, projectId: run.projectId };
@@ -229,12 +257,18 @@ export class BrdService {
           await this.log(runId, event.findings.length ? "warn" : "ok", event.findings.length ? `Raised ${event.findings.length} question${event.findings.length === 1 ? "" : "s"} for the client${blocking ? ` (${blocking} blocking)` : ""}. They are listed below; you can answer them once the draft is ready.` : "No open questions for the client.");
         }
         break;
-      case "document": {
+      case "brd": {
+        // Saved as soon as it is written: pausing during the FSD stage keeps the BRD.
         const generation = { model: event.usage[0]?.modelId ?? "unknown", provider: event.usage[0]?.provider ?? "unknown", promptVersions: event.promptVersions, sourceIds: (run.input as { sourceIds?: string[] }).sourceIds ?? [], startedBy: run.startedById, generatedAt: new Date().toISOString(), ...((run.input as { feedback?: string }).feedback ? { feedback: (run.input as { feedback?: string }).feedback } : {}) };
-        await this.prisma.document.update({ where: { id: documentId }, data: { content: event.document as unknown as Prisma.InputJsonValue, status: "DRAFT", generation } });
+        await this.prisma.document.update({ where: { id: documentId }, data: { content: event.document as unknown as Prisma.InputJsonValue, generation } });
         await usage(event.usage);
         await this.audit.record({ ...base, actorType: "worker", action: "brd.generated", entityType: "document", entityId: documentId, data: generation });
-        await this.log(runId, "ok", `BRD written: ${event.document.sections.length} sections`);
+        await this.log(runId, "ok", `BRD written: ${event.document.sections.length} sections (saved)`);
+        break;
+      }
+      case "document": {
+        await this.prisma.document.update({ where: { id: documentId }, data: { content: event.document as unknown as Prisma.InputJsonValue, status: "DRAFT" } });
+        if (event.usage.length) await usage(event.usage);
         if (event.fsdError) await this.log(runId, "warn", `The AI could not write the FSD (${event.fsdError}); it is drafted from the BRD by rule instead.`);
         if (event.fsdUsage?.length) await usage(event.fsdUsage);
         if (event.fsdError) console.warn(`AI FSD for run ${runId} failed, drafting it by rule: ${event.fsdError}`);
@@ -291,7 +325,7 @@ export class BrdService {
     ]);
     const changed = project.intakeChangedAt;
     const brdC = brd ? content(brd) : null;
-    const brdState = !brd ? "NOT_STARTED" : brd.status === "DRAFTING" || run?.status === "RUNNING" ? "GENERATING" : brdC && brdC.sections.length === 0 ? (run?.status === "FAILED" ? "FAILED" : "NOT_STARTED") : "COMPLETE";
+    const brdState = !brd ? "NOT_STARTED" : brd.status === "DRAFTING" || run?.status === "RUNNING" ? "GENERATING" : brdC && brdC.sections.length === 0 ? (run?.status === "FAILED" ? "FAILED" : run?.status === "PAUSED" ? "PAUSED" : "NOT_STARTED") : "COMPLETE";
     const fsdBrdVersion = (fsd?.content as { brdVersion?: number } | null)?.brdVersion ?? null;
     const doc = (d: Doc | null) => d && { id: d.id, version: d.version, status: d.status, createdAt: d.createdAt, generation: d.generation };
     return {

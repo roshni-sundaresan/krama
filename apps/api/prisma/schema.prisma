@@ -180,6 +180,8 @@ enum RunStatus {
   RUNNING
   COMPLETED
   FAILED
+  /// Stopped by the person (for example to change the model); a later run continues from the saved stage.
+  PAUSED
 }
 
 enum CapabilityKind {

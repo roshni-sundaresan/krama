@@ -74,6 +74,13 @@ export class BrdController {
     return this.brd.startDraft(user, projectId, body?.confirmTokens, feedback);
   }
 
+  @Post("projects/:projectId/brd/pause")
+  @HttpCode(200)
+  @RequirePermission("brd.draft")
+  pause(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string) {
+    return this.brd.pauseDraft(user, projectId);
+  }
+
   @Patch("requirements/:id")
   @RequirePermission("brd.draft")
   updateRequirement(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodPipe(RequirementUpdateSchema)) body: z.infer<typeof RequirementUpdateSchema>) {

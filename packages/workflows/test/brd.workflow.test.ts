@@ -69,7 +69,7 @@ describe.skipIf(skip)("BRD workflows", () => {
       taskQueue: ORCHESTRATION_TASK_QUEUE, workflowId: "t1",
       args: [{ tenantId: "t", projectId: "p", runId: "r1", version: 1, project, sources: [{ id: "s1", title: "MOM", kind: "UPLOAD", docType: "MOM", version: "1", text: "Users must log in." }] }],
     });
-    expect(events.map((e) => e.type)).toEqual(["stage", "requirements", "stage", "findings", "stage", "stage", "document"]);
+    expect(events.map((e) => e.type)).toEqual(["stage", "requirements", "stage", "findings", "stage", "brd", "stage", "document"]);
     const doc = events.at(-1) as Extract<RunEvent, { type: "document" }>;
     expect(doc.fsd?.title).toBe("FSD from BRD v1");
   });
@@ -81,7 +81,7 @@ describe.skipIf(skip)("BRD workflows", () => {
       args: [{ tenantId: "t", projectId: "p", runId: "r1b", version: 1, project, sources: [{ id: "s1", title: "MOM", kind: "UPLOAD", docType: "MOM", version: "1", text: "x" }],
         resume: { requirements: [{ code: "FR-001", title: "Login", description: "Users must log in", type: "FUNCTIONAL", priority: "MUST", citations: [{ sourceItemId: "s1", quote: "log in" }], acceptanceCriteria: [] }], findings: [] } }],
     });
-    expect(events.map((e) => e.type === "stage" ? e.stage : e.type)).toEqual(["DRAFTING", "DRAFTING_FSD", "document"]);
+    expect(events.map((e) => e.type === "stage" ? e.stage : e.type)).toEqual(["DRAFTING", "brd", "DRAFTING_FSD", "document"]);
   });
 
   it("records a failure event when the AI step fails", async () => {

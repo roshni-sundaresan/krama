@@ -39,7 +39,7 @@ function Card({ title, state, doc, viewHref, workspaceHref, downloads, extra }: 
 }
 
 const brdState = (s: DocSummary): { label: string; tone: Tone } =>
-  s.brdState === "GENERATING" ? { label: "Generating…", tone: "info" } : s.brdState === "FAILED" ? { label: "Failed", tone: "block" } : !s.brd ? { label: "Pending", tone: "grey" } : s.brd.outdated ? { label: "Complete · outdated", tone: "warn" } : { label: "Complete", tone: "ok" };
+  s.brdState === "GENERATING" ? { label: "Generating…", tone: "info" } : s.brdState === "FAILED" ? { label: "Failed", tone: "block" } : s.brdState === "PAUSED" ? { label: "Paused", tone: "warn" } : !s.brd ? { label: "Pending", tone: "grey" } : s.brd.outdated ? { label: "Complete · outdated", tone: "warn" } : { label: "Complete", tone: "ok" };
 const fsdState = (s: DocSummary): { label: string; tone: Tone } =>
   s.brdState === "GENERATING" ? { label: "Waiting for BRD", tone: "info" } : !s.fsd ? { label: "Pending", tone: "grey" } : s.fsd.outdated ? { label: "Complete · outdated", tone: "warn" } : { label: "Complete", tone: "ok" };
 

@@ -182,3 +182,27 @@ def test_output_limits_per_model():
     assert output_limits("deepseek", "deepseek-v4-pro") == (64000, 128000)
     assert output_limits("zenmux", "anthropic/claude-sonnet-5.5") == (32000, 128000)
     assert output_limits("zenmux", "anthropic/claude-haiku-4.5") == (32000, 64000)
+
+
+def test_pause_stops_a_streaming_call():
+    import pytest
+
+    from krama_ai.providers import progress
+    from krama_ai.providers.openai_compat import OpenAICompatProvider
+
+    class Resp(list):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    fake_activity = mock.MagicMock(in_activity=lambda: True, is_cancelled=lambda: True)
+    with (
+        mock.patch("urllib.request.urlopen", lambda req, timeout=None: Resp([b'data: {"choices":[]}\n'] * 3)),
+        mock.patch.dict("sys.modules", {"temporalio.activity": fake_activity}),
+        mock.patch("temporalio.activity", fake_activity, create=True),
+    ):
+        progress._state.at = 0.0
+        with pytest.raises(progress.Paused):
+            OpenAICompatProvider("DeepSeek", "https://api.deepseek.com", "sk-x", "deepseek-v4-pro").generate(_req({}))

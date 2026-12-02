@@ -1,5 +1,6 @@
 import { Chip } from "@/components/ui";
 import { Elapsed } from "@/components/elapsed";
+import { PendingButton } from "@/components/pending-button";
 import type { Finding, Requirement, RunLogLine } from "@/lib/types";
 
 const STAGES = [
@@ -18,12 +19,14 @@ const TYPE: Record<Requirement["type"], string> = { FUNCTIONAL: "Functional", NO
  * What the BRD + FSD run is doing right now: the stages with the current one highlighted, elapsed time, tokens
  * used so far, a live log, and partial results (requirements found, questions raised for the client).
  */
-export function RunProgress({ run, usage, engine, requirements, findings }: {
+export function RunProgress({ run, usage, engine, requirements, findings, pause }: {
   run: { stage: string; startedAt: string; log?: RunLogLine[] };
   usage?: { inputTokens: number; outputTokens: number; costUsd: number } | null;
   engine: string;
   requirements: Requirement[];
   findings: Finding[];
+  /** Pauses the run (keeps what it found); shown to people who may draft. */
+  pause?: () => Promise<void>;
 }) {
   const at = STAGES.findIndex(([k]) => k === run.stage);
   const current = at < 0 ? 0 : at;
@@ -47,7 +50,14 @@ export function RunProgress({ run, usage, engine, requirements, findings }: {
             </li>
           ))}
         </ol>
-        <p className="tiny muted" style={{ margin: 0 }}>With an AI model this usually takes 2–10 minutes, depending on the size of the documents. You can leave this page; the work continues and the page updates by itself.</p>
+        <div className="between" style={{ gap: 10, flexWrap: "wrap" }}>
+          <p className="tiny muted" style={{ margin: 0, flex: 1, minWidth: 260 }}>With an AI model this usually takes 2–10 minutes, depending on the size of the documents. You can leave this page; the work continues and the page updates by itself.</p>
+          {pause && (
+            <form action={pause}>
+              <PendingButton className="btn sm" pendingText="Pausing…" title="Stops the run and keeps what it has found; change the model if you like, then resume to continue from here">Pause drafting</PendingButton>
+            </form>
+          )}
+        </div>
       </section>
 
       <div className="grid2" style={{ alignItems: "start" }}>

@@ -14,6 +14,7 @@ import urllib.request
 from krama_ai.gateway import ModelRequest, ModelResponse
 from krama_ai.providers.bedrock import parse_json_object
 from krama_ai.providers.http_errors import USER_AGENT, http_error_detail, raise_for_status
+from krama_ai.providers.progress import tick
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +70,7 @@ class OpenAICompatProvider:
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as res:
                 for raw in res:
+                    tick()
                     line = raw.decode("utf-8").strip()
                     if not line.startswith("data:"):
                         continue

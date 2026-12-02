@@ -3,7 +3,7 @@ import { AiRun } from "@/components/ai-run";
 import { WorkflowSteps } from "@/components/workflow-steps";
 import { outOfScope } from "@/components/scope";
 import { BRD_SECTIONS, LENS_LABELS, runBrdRuleChecks, type RuleFinding } from "@krama/shared";
-import { confirmAllRequirements, findingAction, startDraft, statementAction, submitBrd, updateRequirement, draftFsdAction } from "@/app/actions";
+import { confirmAllRequirements, findingAction, pauseDraft, startDraft, statementAction, submitBrd, updateRequirement, draftFsdAction } from "@/app/actions";
 import { AutoRefresh } from "@/components/nav";
 import { RunLog, RunProgress } from "@/components/run-progress";
 import { DownloadMenu } from "@/components/menu";
@@ -47,11 +47,28 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
         {drafting && run ? (
           <>
             <AutoRefresh every={3000} />
-            <RunProgress run={run} usage={ws.runUsage} engine={engine && engine.provider !== "rules" ? `${engine.providerLabel} · ${engine.model}` : "placeholder rules"} requirements={requirements} findings={findings} />
+            <RunProgress run={run} usage={ws.runUsage} engine={engine && engine.provider !== "rules" ? `${engine.providerLabel} · ${engine.model}` : "placeholder rules"} requirements={requirements} findings={findings} pause={editor ? pauseDraft.bind(null, id) : undefined} />
           </>
         ) : (
         <section className="card col" style={{ maxWidth: 760 }}>
-          {run?.status === "FAILED" ? (
+          {run?.status === "PAUSED" ? (
+            <>
+              <h2>Drafting paused</h2>
+              <div className="notice ok small">
+                {requirements.length
+                  ? <>Kept from the paused run: {requirements.length} requirements{findings.length ? ` and ${findings.length} client questions` : ""}. <b>Resume drafting</b> continues from {findings.length || run.stage === "DRAFTING" ? "writing the BRD" : "the client questions"}, as long as the intake pack is unchanged.</>
+                  : <>Nothing was extracted before the pause, so resuming starts from the beginning.</>}
+              </div>
+              <p className="small muted" style={{ margin: 0 }}>{engineNote} <Link href="/profile#ai-tasks">Change the model</Link> first if you want a different one.</p>
+              {run.log && run.log.length > 0 && (
+                <details>
+                  <summary className="small" style={{ cursor: "pointer" }}>What happened in this run ({run.log.length} steps)</summary>
+                  <div style={{ marginTop: 8 }}><RunLog log={run.log} /></div>
+                </details>
+              )}
+              {editor && <AiRun projectId={id} task="brd" label="Resume drafting" action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} />}
+            </>
+          ) : run?.status === "FAILED" ? (
             <>
               <h2>Drafting did not finish</h2>
               <div className="notice err">{run.error ?? "The AI step failed."} Nothing was lost; try again.</div>
@@ -162,10 +179,10 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           <Link href={`/projects/${id}/fsd`} className="btn sm">Open FSD</Link>
         </div>
       ) : can(user, "fsd.draft") ? (
-        <form action={draftFsdAction.bind(null, id)} className="notice warn between" style={{ gap: 8 }}>
-          <span>No FSD yet. Krama drafts it from this BRD so both move forward together.</span>
-          <button className="btn sm primary">Draft FSD now</button>
-        </form>
+        <div className="notice warn between" style={{ gap: 8 }}>
+          <span>{run?.status === "PAUSED" ? "Drafting was paused after the BRD was written; the FSD is not written yet. Resume to write it (change the model first if you like)." : "No FSD yet. Krama drafts it from this BRD so both move forward together."}</span>
+          <AiRun projectId={id} task="fsd" dialogKey="fsd-resume" label={run?.status === "PAUSED" ? "Resume: write the FSD" : "Draft FSD now"} action={draftFsdAction.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} />
+        </div>
       ) : null)}
       {editable && (
         <div className="notice between" style={{ gap: 8 }}>

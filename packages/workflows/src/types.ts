@@ -196,6 +196,8 @@ export type RunEvent =
   | { type: "stage"; stage: string; note?: string }
   | { type: "requirements"; requirements: ExtractedRequirement[]; usage: TokenUsageRecord[] }
   | { type: "findings"; findings: LensFinding[]; usage: TokenUsageRecord[] }
+  /** The BRD is written (saved at once, so pausing during the FSD stage keeps it). */
+  | { type: "brd"; document: DocumentContent; usage: TokenUsageRecord[]; promptVersions: Record<string, string> }
   | {
       type: "document";
       document: DocumentContent;

@@ -5,7 +5,7 @@ import { fmtDate } from "@/lib/format";
 export interface DocSummary {
   project: { id: string; name: string; intakeChangedAt: string | null; inputs: number; fsdInScope: boolean };
   brd: { id: string; version: number; status: string; createdAt: string; generation: { provider?: string; model?: string } | null; outdated: boolean } | null;
-  brdState: "NOT_STARTED" | "GENERATING" | "FAILED" | "COMPLETE";
+  brdState: "NOT_STARTED" | "GENERATING" | "FAILED" | "PAUSED" | "COMPLETE";
   brdError: string | null;
   fsd: { id: string; version: number; status: string; createdAt: string; generation: { provider?: string; model?: string } | null; brdVersion: number | null; functions: number; outdated: boolean } | null;
 }
@@ -26,7 +26,7 @@ export async function WorkflowSteps({ projectId, active }: { projectId: string; 
     { key: "intake", label: "Intake pack", href: `${base}/intake`, note: `${s.project.inputs} input${s.project.inputs === 1 ? "" : "s"}`, done: s.project.inputs > 0 },
     {
       key: "brd", label: "BRD", href: `${base}/brd`,
-      note: s.brdState === "GENERATING" ? "generating…" : s.brdState === "FAILED" ? "failed" : s.brd ? `v${s.brd.version}${s.brd.outdated ? " · outdated" : ""}` : "not generated",
+      note: s.brdState === "GENERATING" ? "generating…" : s.brdState === "FAILED" ? "failed" : s.brdState === "PAUSED" ? "paused" : s.brd ? `v${s.brd.version}${s.brd.outdated ? " · outdated" : ""}` : "not generated",
       done: s.brdState === "COMPLETE" && !s.brd?.outdated,
     },
     ...(s.project.fsdInScope ? [{

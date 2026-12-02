@@ -160,6 +160,13 @@ export async function startDraft(projectId: string, fd?: FormData) {
   );
 }
 
+export async function pauseDraft(projectId: string) {
+  await mutate(`/projects/${projectId}/brd`, (r) => {
+    const k = (r as { kept?: { requirements: number; questions: number } } | null)?.kept;
+    return `Drafting paused${k?.requirements ? `: ${k.requirements} requirements${k.questions ? ` and ${k.questions} client questions` : ""} are kept` : ""}. Change the model on your profile if you like, then resume; it continues from where it stopped.`;
+  }, () => post(`/projects/${projectId}/brd/pause`));
+}
+
 export async function updateRequirement(projectId: string, requirementId: string, back: string, fd: FormData) {
   const gwt: AcceptanceCriterion[] = [];
   const given = fd.getAll("given").map(String), when = fd.getAll("when").map(String), then = fd.getAll("then").map(String);
