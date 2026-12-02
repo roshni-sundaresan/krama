@@ -29,7 +29,12 @@ TASK_CAPABILITY = {
     "draft_api_spec": "apispec",
     "draft_test_cases": "testcases",
 }
-PROVIDER_NAMES = {"anthropic": "Anthropic", "deepseek": "DeepSeek", "openai_compatible": "OpenAI-compatible service"}
+PROVIDER_NAMES = {
+    "anthropic": "Anthropic",
+    "deepseek": "DeepSeek",
+    "zenmux": "ZenMux",
+    "openai_compatible": "OpenAI-compatible service",
+}
 
 
 class PerUserProvider:

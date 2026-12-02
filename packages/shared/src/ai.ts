@@ -1,7 +1,7 @@
 // AI providers and per-task model choice. Each person saves their own API keys (one per provider) and chooses,
 // per Krama task, which provider and model to use. Without a key a task uses Krama's placeholder rules.
 
-export const AI_PROVIDERS = ["anthropic", "deepseek", "openai_compatible"] as const;
+export const AI_PROVIDERS = ["anthropic", "deepseek", "zenmux", "openai_compatible"] as const;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
 
 export interface AiProviderInfo {
@@ -37,6 +37,20 @@ export const AI_PROVIDER_INFO: Record<AiProvider, AiProviderInfo> = {
       { id: "deepseek-flash", label: "DeepSeek Flash (fastest, lowest cost)", priceIn: 0.3, priceOut: 1.2 },
     ],
     keyHint: "sk-…", keyPattern: /^sk-[A-Za-z0-9_-]{16,}$/, consoleUrl: "platform.deepseek.com",
+  },
+  zenmux: {
+    // ZenMux (zenmux.ai): one key for Claude, DeepSeek and other models, OpenAI-compatible. The full model list is
+    // read live from ZenMux with the saved key; these are the usual picks.
+    id: "zenmux", label: "ZenMux (Claude, DeepSeek and more)", protocol: "openai", defaultBaseUrl: "https://zenmux.ai/api/v1",
+    defaultModel: "deepseek/deepseek-v4-pro",
+    models: [
+      { id: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro via ZenMux (recommended)", priceIn: 1.32, priceOut: 3.96 },
+      { id: "anthropic/claude-sonnet-5.5", label: "Claude Sonnet 5.5 via ZenMux", priceIn: 2, priceOut: 10 },
+      { id: "anthropic/claude-opus-5.5", label: "Claude Opus 5.5 via ZenMux (most thorough)", priceIn: 4, priceOut: 20 },
+      { id: "anthropic/claude-haiku-5.5", label: "Claude Haiku 5.5 via ZenMux (fastest)", priceIn: 0.1, priceOut: 0.5 },
+      { id: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash via ZenMux (lowest cost)", priceIn: 0.3, priceOut: 1.2 },
+    ],
+    keyHint: "ZenMux API key", keyPattern: /^\S{16,}$/, consoleUrl: "zenmux.ai",
   },
   openai_compatible: {
     id: "openai_compatible", label: "Other (OpenAI-compatible API)", protocol: "openai", defaultBaseUrl: null,

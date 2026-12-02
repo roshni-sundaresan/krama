@@ -730,7 +730,10 @@ export async function removeAiKey(provider: string) {
 }
 
 export async function saveAiRouting(capabilities: string[], fd: FormData) {
-  const routing = Object.fromEntries(capabilities.map((c) => [c, { provider: str(fd, `provider_${c}`), model: str(fd, `model_${c}`) }]));
+  const routing = Object.fromEntries(capabilities.map((c) => {
+    const [provider, model] = str(fd, `route_${c}`).split("::");
+    return [c, { provider: provider || "rules", model: str(fd, `custom_${c}`) || model || "" }];
+  }));
   await mutate("/profile#ai-tasks", "Model choices saved", () => api("/me/ai/routing", { method: "PUT", body: JSON.stringify({ routing }) }));
 }
 

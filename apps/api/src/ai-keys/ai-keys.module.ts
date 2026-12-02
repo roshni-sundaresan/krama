@@ -103,10 +103,45 @@ export class AiKeysService {
     return { provider: r.provider, providerLabel: AI_PROVIDER_INFO[r.provider].label, model: r.model, hint: keys.find((k) => k.provider === r.provider)?.hint ?? null };
   }
 
+  private readonly modelCache = new Map<string, { until: number; ids: string[] }>();
+
+  /**
+   * The models this key can use, read live from the provider (cached for 10 minutes). Empty when the provider
+   * cannot be reached; the profile then falls back to Krama's suggestions.
+   */
+  private async liveModels(k: { userId: string; provider: string; keyEnc: string; baseUrl: string | null; updatedAt: Date }): Promise<string[]> {
+    const cacheKey = `${k.userId}:${k.provider}:${k.updatedAt.getTime()}`;
+    const hit = this.modelCache.get(cacheKey);
+    if (hit && hit.until > Date.now()) return hit.ids;
+    const info = AI_PROVIDER_INFO[k.provider as AiProvider];
+    const apiKey = info ? this.decrypt(k.keyEnc) : null;
+    const base = (k.baseUrl ?? info?.defaultBaseUrl ?? "").replace(/\/+$/, "");
+    let ids: string[] = [];
+    if (apiKey && base) {
+      try {
+        const anthropic = info!.protocol === "anthropic";
+        const res = await fetch(anthropic ? `${base}/v1/models?limit=100` : `${base}/models`, {
+          headers: anthropic ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" } : { authorization: `Bearer ${apiKey}` },
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (res.ok) {
+          const body = (await res.json()) as { data?: { id?: string }[] };
+          ids = (body.data ?? []).map((m) => m.id ?? "").filter((x) => x && /^[A-Za-z0-9][A-Za-z0-9._\-:@/]{1,100}$/.test(x)).sort();
+        }
+      } catch {
+        ids = [];
+      }
+    }
+    this.modelCache.set(cacheKey, { until: Date.now() + (ids.length ? 600_000 : 60_000), ids });
+    return ids;
+  }
+
   async status(user: AuthUser) {
     const { routing, keys } = await this.load(user.id);
     const saved = keys.map((k) => k.provider as AiProvider);
+    const live = Object.fromEntries(await Promise.all(keys.map(async (k) => [k.provider, await this.liveModels({ ...k, userId: user.id })] as const)));
     return {
+      liveModels: live as Record<string, string[]>,
       keys: keys.map((k) => ({ provider: k.provider, label: AI_PROVIDER_INFO[k.provider as AiProvider]?.label ?? k.provider, hint: k.hint, baseUrl: k.baseUrl, model: k.model, updatedAt: k.updatedAt })),
       routing: AI_CAPABILITIES.map((cap) => ({ capability: cap, label: AI_CAPABILITY_LABELS[cap], ...resolveAiRoute(routing, saved, cap, keyModels(keys)) })),
       providers: AI_PROVIDERS.map((p) => {

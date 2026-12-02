@@ -20,3 +20,10 @@ describe("AI routing and estimates", () => {
     expect(c.cases[0]).toMatchObject({ id: "TC-001", type: "NEGATIVE", traces: ["FR-001"], aiDrafted: true, confirmed: false });
   });
 });
+
+describe("ZenMux", () => {
+  it("is a provider with a default model, so a ZenMux key works without extra settings", () => {
+    expect(resolveAiRoute(null, ["zenmux"], "brd")).toMatchObject({ provider: "zenmux", model: "deepseek/deepseek-v4-pro" });
+    expect(resolveAiRoute({ audit: { provider: "zenmux", model: "anthropic/claude-sonnet-5.5" } }, ["zenmux"], "audit").model).toBe("anthropic/claude-sonnet-5.5");
+  });
+});

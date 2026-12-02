@@ -15,6 +15,7 @@ interface Profile {
 }
 
 interface AiStatus {
+  liveModels: Record<string, string[]>;
   keys: { provider: string; label: string; hint: string; baseUrl: string | null; model: string | null; updatedAt: string }[];
   routing: { capability: string; label: string; provider: string; model: string | null; chosen: boolean }[];
   providers: { id: string; label: string; defaultModel: string; models: { id: string; label: string; priceIn: number; priceOut: number }[]; keyHint: string; consoleUrl: string | null; needsBaseUrl: boolean }[];
@@ -93,30 +94,42 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
               <Empty>Add a key under AI keys first.</Empty>
             ) : (
               <form action={saveAiRouting.bind(null, ai.routing.map((r) => r.capability))} className="col" style={{ gap: 10 }}>
-                <datalist id="ai-models">
-                  {ai.providers.filter((x) => saved.has(x.id)).flatMap((x) => x.models.map((m) => <option key={m.id} value={m.id}>{x.label}: {m.label} · ${m.priceIn} in / ${m.priceOut} out per million tokens</option>))}
-                </datalist>
                 <table className="t">
-                  <thead><tr><th>Task</th><th>Provider</th><th>Model</th></tr></thead>
+                  <thead><tr><th>Task</th><th>Key and model</th><th>Or type a model id</th></tr></thead>
                   <tbody>
-                    {ai.routing.map((r) => (
-                      <tr key={r.capability}>
-                        <td className="small">{r.label}{!r.chosen && <div className="tiny muted">Default</div>}</td>
-                        <td>
-                          <select name={`provider_${r.capability}`} className="input" defaultValue={r.provider} aria-label={`Provider for ${r.label}`}>
-                            {ai.keys.map((k) => <option key={k.provider} value={k.provider}>{providerLabel.get(k.provider) ?? k.provider}</option>)}
-                            <option value="rules">Placeholder rules (no tokens)</option>
-                          </select>
-                        </td>
-                        <td>
-                          <input name={`model_${r.capability}`} className="input" defaultValue={r.model ?? ""} list="ai-models" placeholder="Recommended model" aria-label={`Model for ${r.label}`} />
-                          {r.provider !== "rules" && !r.model && <div className="tiny" style={{ color: "var(--danger)" }}>Enter a model id: this provider has no default</div>}
-                        </td>
-                      </tr>
-                    ))}
+                    {ai.routing.map((r) => {
+                      const current = r.provider === "rules" ? "rules::" : `${r.provider}::${r.model ?? ""}`;
+                      return (
+                        <tr key={r.capability}>
+                          <td className="small">{r.label}{!r.chosen && <div className="tiny muted">Default</div>}</td>
+                          <td>
+                            <select name={`route_${r.capability}`} className="input" defaultValue={current} aria-label={`Key and model for ${r.label}`}>
+                              {ai.keys.map((k) => {
+                                const info = ai.providers.find((x) => x.id === k.provider);
+                                const known = new Map((info?.models ?? []).map((m) => [m.id, m.label]));
+                                const live = ai.liveModels[k.provider] ?? [];
+                                // Krama's picks first (those the key can use), then everything else the key offers.
+                                const picks = (info?.models ?? []).map((m) => m.id).filter((id) => !live.length || live.includes(id));
+                                const rest = live.filter((id) => !known.has(id));
+                                const ids = [...picks, ...rest, ...(r.provider === k.provider && r.model && !picks.includes(r.model) && !rest.includes(r.model) ? [r.model] : [])];
+                                return (
+                                  <optgroup key={k.provider} label={`${providerLabel.get(k.provider) ?? k.provider} · key ••••${k.hint}`}>
+                                    {ids.length === 0 && <option value={`${k.provider}::`}>Model saved with the key{k.model ? ` (${k.model})` : ""}</option>}
+                                    {ids.map((id) => <option key={id} value={`${k.provider}::${id}`}>{known.get(id) ?? id}</option>)}
+                                  </optgroup>
+                                );
+                              })}
+                              <option value="rules::">Placeholder rules (no tokens)</option>
+                            </select>
+                            {r.provider !== "rules" && !r.model && <div className="tiny" style={{ color: "var(--danger)" }}>No model set: pick one</div>}
+                          </td>
+                          <td><input name={`custom_${r.capability}`} className="input" placeholder="Optional, overrides the list" aria-label={`Custom model id for ${r.label}`} /></td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
-                <p className="tiny muted" style={{ margin: 0 }}>Type any model id your provider offers, or pick a suggestion. Leave it empty for the provider&apos;s recommended model; a model from another provider is reset to the recommended one.</p>
+                <p className="tiny muted" style={{ margin: 0 }}>The lists show the models each saved key can use, read live from the provider. A typed model id is used with the key chosen in the same row.</p>
                 <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Save choices</button>
               </form>
             )}
@@ -161,7 +174,7 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
               </label>
               <label className="f">
                 API key
-                <input name="apiKey" type="password" className="input" autoComplete="off" spellCheck={false} required placeholder="Paste the key (sk-ant-… for Anthropic, sk-… for DeepSeek)" />
+                <input name="apiKey" type="password" className="input" autoComplete="off" spellCheck={false} required placeholder="Paste the key (sk-ant-… Anthropic, sk-… DeepSeek, or your ZenMux key)" />
               </label>
               <label className="f">
                 Base URL (only for Other, OpenAI-compatible)
@@ -172,7 +185,7 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
                 <input name="model" className="input" placeholder="For example deepseek-v4-pro or claude-sonnet-5-5" list="ai-models-all" />
               </label>
               <datalist id="ai-models-all">{ai.providers.flatMap((x) => x.models.map((m) => <option key={m.id} value={m.id}>{x.label}: {m.label}</option>))}</datalist>
-              <p className="tiny muted" style={{ margin: 0 }}>For a DeepSeek key, choose <b>DeepSeek</b> as the provider (not Other): Krama then knows its address and models.</p>
+              <p className="tiny muted" style={{ margin: 0 }}>Choose the provider the key comes from: a key from platform.deepseek.com goes under <b>DeepSeek</b>, a ZenMux key under <b>ZenMux</b> (then pick Claude or DeepSeek models per task), and only other services under <b>Other</b>.</p>
               <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Save key</button>
             </form>
             <p className="tiny muted" style={{ margin: 0 }}>Keys: {ai.providers.filter((x) => x.consoleUrl).map((x) => `${x.label} at ${x.consoleUrl}`).join("; ")}. Usage is billed to your own account with the provider. Personal data in documents is masked before it is sent.</p>
