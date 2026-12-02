@@ -101,8 +101,8 @@ export function resolveAiRoute(
 
 /** Model calls a task makes and the output each typically writes (tokens), for the estimate shown before a run. */
 const TASK_SHAPE: Record<AiCapability, { inputPasses: number; output: number }> = {
-  // extract, lenses, BRD sections, then the FSD: the documents are read about four times.
-  brd: { inputPasses: 4, output: 30_000 },
+  // extract, lenses, four BRD section groups in parallel, then the FSD: the documents are read about seven times.
+  brd: { inputPasses: 7, output: 30_000 },
   fsd: { inputPasses: 1, output: 12_000 },
   audit: { inputPasses: 1, output: 6_000 },
   design: { inputPasses: 1, output: 8_000 },

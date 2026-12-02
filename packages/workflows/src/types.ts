@@ -94,6 +94,8 @@ export interface LensFindingsOutput {
 }
 
 export interface DraftBrdInput extends AiCallContext {
+  /** Write only these sections (the BRD is written in parallel groups); all 20 when absent. */
+  sections?: string[];
   previousDocument?: DocumentContent;
   previousVersion?: number;
   tenantId: string;
@@ -110,6 +112,10 @@ export interface DraftBrdOutput {
 }
 
 export interface DraftFsdInput extends AiCallContext {
+  /** Write functions and screens only for these functional requirement codes (the FSD is written in batches). */
+  focusCodes?: string[];
+  /** Whether this batch also writes the shared parts: integrations, non-functional behaviour, open questions. */
+  includeShared?: boolean;
   /** The FSD being revised (FSD feedback), so unchanged functions and screens are kept. */
   previousFsd?: Record<string, unknown>;
   tenantId: string;

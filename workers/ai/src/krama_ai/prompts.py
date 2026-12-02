@@ -22,7 +22,11 @@ COMMON = (
     "When input_data.feedback is present it is the BA's change request for this version: apply every point "
     "(add, correct or remove content as asked), unless it contradicts a guardrail, in which case keep the "
     "guardrail and add an open question. When input_data.previousDocument or input_data.previousFsd is present, "
-    "revise that version: keep what still holds, change what the feedback or the sources now require."
+    "revise that version: keep what still holds, change what the feedback or the sources now require. "
+    "When input_data.sections is present, write ONLY those sections, in that order, with those exact headings "
+    "(the other sections are written by parallel calls). When input_data.focusCodes is present, write functions "
+    "and screens ONLY for those functional requirement codes; write integrations, non-functional behaviour and "
+    "open questions only when input_data.includeShared is true, otherwise leave those lists empty."
 )
 
 DETAIL = (
