@@ -320,6 +320,8 @@ model Project {
 
   @@unique([tenantId, code])
   @@index([tenantId])
+  /// Last change to the intake pack (form, uploads, notes, removals). A BRD or FSD generated before it is outdated.
+  intakeChangedAt       DateTime?
 }
 
 model SourceItem {
@@ -354,6 +356,10 @@ model SourceItem {
   @@index([tenantId, projectId])
   /// Set when the BA leaves this input out of drafting (kept for history and citations).
   excludedAt           DateTime?
+  /// Removed by the BA. Kept (hidden from the list) only when an earlier BRD cites it.
+  removedAt            DateTime?
+  /// The newer upload that replaced this one.
+  replacedById         String?
 }
 
 model SourceChunk {

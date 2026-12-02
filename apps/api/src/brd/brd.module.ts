@@ -57,6 +57,11 @@ export class BrdController {
     res.send(zip.toBuffer());
   }
 
+  @Get("projects/:projectId/documents/summary")
+  summary(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string) {
+    return this.brd.summary(user, projectId);
+  }
+
   @Get("projects/:projectId/brd")
   workspace(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string) {
     return this.brd.workspace(user, projectId);

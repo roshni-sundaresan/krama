@@ -67,9 +67,14 @@ export class SourcesService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
+  /** Marks the intake pack as changed: a BRD or FSD generated before this moment is shown as outdated (WF-04). */
+  private touch(projectId: string) {
+    return this.prisma.project.update({ where: { id: projectId }, data: { intakeChangedAt: new Date() } });
+  }
+
   async list(user: AuthUser, projectId: string) {
     await this.projects.getOrThrow(user, projectId);
-    const items = await this.prisma.sourceItem.findMany({ where: { tenantId: user.tenantId, projectId }, orderBy: { createdAt: "asc" }, select: SOURCE_SELECT });
+    const items = await this.prisma.sourceItem.findMany({ where: { tenantId: user.tenantId, projectId, removedAt: null }, orderBy: { createdAt: "asc" }, select: SOURCE_SELECT });
     // Typed notes come back with their own text so they can be edited in place.
     const notes = new Map((await this.prisma.sourceItem.findMany({ where: { projectId, kind: "NOTE" }, select: { id: true, text: true } })).map((n) => [n.id, n.text]));
     return items.map((i) => (i.kind === "NOTE" ? { ...i, noteText: notes.get(i.id) ?? "" } : i));
@@ -102,6 +107,7 @@ export class SourcesService {
       },
       select: SOURCE_SELECT,
     });
+    await this.touch(projectId);
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "source.uploaded", entityType: "source_item", entityId: item.id, projectId, data: { title: item.title, sizeBytes: file.size, scan: scan.engine, piiFound: piiCount } });
     return item;
   }
@@ -121,6 +127,7 @@ export class SourcesService {
       },
       select: SOURCE_SELECT,
     });
+    await this.touch(projectId);
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "source.note_added", entityType: "source_item", entityId: item.id, projectId, data: { title: item.title, piiFound: piiCount } });
     return item;
   }
@@ -140,6 +147,7 @@ export class SourcesService {
       },
       select: SOURCE_SELECT,
     });
+    await this.touch(projectId);
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "source.note_edited", entityType: "source_item", entityId: sourceId, projectId, data: { title: item.title, version: item.version } });
     return item;
   }
@@ -148,8 +156,42 @@ export class SourcesService {
   async setExcluded(user: AuthUser, projectId: string, sourceId: string, excluded: boolean) {
     await this.projects.getOrThrow(user, projectId);
     const item = await this.prisma.sourceItem.update({ where: { id: sourceId, projectId }, data: { excludedAt: excluded ? new Date() : null }, select: SOURCE_SELECT });
+    await this.touch(projectId);
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: excluded ? "source.excluded" : "source.included", entityType: "source_item", entityId: sourceId, projectId, data: { title: item.title } });
     return item;
+  }
+
+  /**
+   * Removes an input. If an earlier BRD was drafted from it, it is hidden but kept, so that version's sources
+   * still resolve; otherwise it is deleted.
+   */
+  async remove(user: AuthUser, projectId: string, sourceId: string) {
+    await this.projects.getOrThrow(user, projectId);
+    const item = await this.prisma.sourceItem.findFirst({ where: { id: sourceId, projectId, removedAt: null } });
+    if (!item) throw new NotFoundException("Input not found");
+    const used = await this.prisma.workflowRun.count({ where: { projectId, input: { path: ["sourceIds"], array_contains: [sourceId] } } });
+    if (used) await this.prisma.sourceItem.update({ where: { id: sourceId }, data: { removedAt: new Date(), excludedAt: item.excludedAt ?? new Date() } });
+    else await this.prisma.sourceItem.delete({ where: { id: sourceId } });
+    await this.touch(projectId);
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "source.removed", entityType: "source_item", entityId: sourceId, projectId, data: { title: item.title, keptForHistory: used > 0 } });
+    return { removed: true, keptForHistory: used > 0 };
+  }
+
+  /** Uploads a newer copy of a document: it takes over the tags (version + 1) and the old copy is removed. */
+  async replace(user: AuthUser, projectId: string, sourceId: string, file: Express.Multer.File) {
+    const old = await this.prisma.sourceItem.findFirst({ where: { id: sourceId, projectId, removedAt: null } });
+    if (!old) throw new NotFoundException("Input not found");
+    if (old.kind !== "UPLOAD") throw new BadRequestException("Only uploaded files can be replaced; edit a note in place");
+    const created = await this.upload(user, projectId, file);
+    const n = Number(old.version);
+    const next = await this.prisma.sourceItem.update({
+      where: { id: created.id },
+      data: { docType: old.docType, provider: old.provider, version: Number.isFinite(n) && old.version ? String(n + 1) : (old.version ? `${old.version}+` : "2"), docDate: new Date().toISOString().slice(0, 10) },
+      select: SOURCE_SELECT,
+    });
+    await this.prisma.sourceItem.update({ where: { id: old.id }, data: { removedAt: new Date(), excludedAt: old.excludedAt ?? new Date(), replacedById: next.id } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "source.replaced", entityType: "source_item", entityId: next.id, projectId, data: { replaced: old.title, by: next.title } });
+    return next;
   }
 
   listIdhiMeetings(user: AuthUser, query?: string) {
@@ -170,6 +212,7 @@ export class SourcesService {
       },
       select: SOURCE_SELECT,
     });
+    await this.touch(projectId);
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "source.idhi_imported", entityType: "source_item", entityId: item.id, projectId, data: { meetingId } });
     return item;
   }
@@ -181,6 +224,7 @@ export class SourcesService {
       data: { ...input, maskingConfirmedAt: input.personalData ? undefined : null },
       select: SOURCE_SELECT,
     });
+    await this.touch(projectId);
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "source.tagged", entityType: "source_item", entityId: sourceId, projectId, data: input });
     return item;
   }
@@ -266,6 +310,21 @@ export class SourcesController {
   @RequirePermission("intake.edit")
   updateNote(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Param("sourceId") sourceId: string, @Body(new ZodPipe(NoteSchema)) body: NoteInput) {
     return this.sources.updateNote(user, projectId, sourceId, body);
+  }
+
+  @Post("projects/:projectId/sources/:sourceId/remove")
+  @RequirePermission("intake.edit")
+  remove(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Param("sourceId") sourceId: string) {
+    return this.sources.remove(user, projectId, sourceId);
+  }
+
+  @Post("projects/:projectId/sources/:sourceId/replace")
+  @RequirePermission("intake.edit")
+  @ApiConsumes("multipart/form-data")
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: 210 * 1024 * 1024 } }))
+  replace(@CurrentUser() user: AuthUser, @Param("projectId") projectId: string, @Param("sourceId") sourceId: string, @UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException("file is required (multipart field 'file')");
+    return this.sources.replace(user, projectId, sourceId, file);
   }
 
   @Post("projects/:projectId/sources/:sourceId/exclude")

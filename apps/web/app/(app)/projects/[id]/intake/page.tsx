@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { AiRun } from "@/components/ai-run";
+import { WorkflowSteps } from "@/components/workflow-steps";
+import { PendingButton } from "@/components/pending-button";
 import { Fragment } from "react";
 import { ActionsMenu } from "@/components/menu";
 import { BRAND_FLOW_LABELS, DOC_TAGS, DOC_TAG_LABELS, DOMAIN_LABELS, ENTITY_LABELS, INTAKE_DOCS, pagesInScope, PROJECT_TYPE_LABELS, type DocTag } from "@krama/shared";
-import { addIntakeNote, confirmMasking, excludeSource, importIdhi, startDraft, tagSource, updateIntake, updateIntakeNote, uploadSource } from "@/app/actions";
+import { addIntakeNote, confirmMasking, excludeSource, removeSource, replaceSource, importIdhi, startDraft, tagSource, updateIntake, updateIntakeNote, uploadSource } from "@/app/actions";
 import { IntakeForm } from "@/components/intake-form";
 import { Chip, Empty, Flash, LEVEL_LABEL, NotFound, PageHead, one, type SP } from "@/components/ui";
 import { api, load } from "@/lib/api";
@@ -14,8 +16,8 @@ import type { Project, Readiness, Source } from "@/lib/types";
 export default async function IntakePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
   const sp = await searchParams;
-  const openId = one(sp.tag) ?? one(sp.note) ?? one(sp.view);
-  const openKind = one(sp.tag) ? "tag" : one(sp.note) ? "note" : "view";
+  const openId = one(sp.tag) ?? one(sp.note) ?? one(sp.replace) ?? one(sp.view);
+  const openKind = one(sp.tag) ? "tag" : one(sp.note) ? "note" : one(sp.replace) ? "replace" : "view";
   const user = await requireUser();
   const p = await load<Project>(`/projects/${id}`);
   if (!p) return <NotFound />;
@@ -62,6 +64,7 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
           ))}
       </PageHead>
       <Flash searchParams={searchParams} />
+      {scope.includes("brd") && <WorkflowSteps projectId={id} active="intake" />}
 
       <div className="grid2" style={{ gridTemplateColumns: "minmax(0,3fr) minmax(0,2fr)" }}>
         <section className="card col" style={{ gap: 14 }}>
@@ -147,8 +150,8 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
               )}
               <form action={uploadSource.bind(null, id)} className="row" style={{ gap: 6 }}>
                 <label className="sr-only" htmlFor="file">File</label>
-                <input id="file" type="file" name="file" required className="small" accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.wsdl,.xsd,.json,.yaml,.yml,.zip" />
-                <button className="btn">Upload file</button>
+                <input id="file" type="file" name="file" required multiple className="small" accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.wsdl,.xsd,.json,.yaml,.yml,.zip" />
+                <PendingButton className="btn" pendingText="Uploading and scanning…">Upload files</PendingButton>
               </form>
             </div>
           )}
@@ -157,7 +160,7 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
           <div style={{ padding: "0 20px 20px" }}><Empty>No inputs yet. Upload the SOW and at least one MOM or client document.</Empty></div>
         ) : (
           <table className="t">
-            <thead><tr><th>File</th><th>Type</th><th>Version / date</th><th>Provided by</th><th>Personal data</th><th>Status</th><th /></tr></thead>
+            <thead><tr><th>File</th><th>Format</th><th>Type</th><th>Version / date</th><th>Provided by</th><th>Personal data</th><th>Status</th><th /></tr></thead>
             <tbody>
               {sources.map((s) => {
                 const tagged = Boolean(s.docType && s.version && s.docDate && s.provider);
@@ -172,6 +175,7 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
                         <div className="tiny muted">{s.kind === "IDHI_MEETING" ? "iDhi meeting" : s.kind === "NOTE" ? "Typed note" : "Upload"} · added {fmtDay(s.createdAt)}{s.excludedAt ? " · left out of drafting" : ""}</div>
                         {s.injectionFlags.length > 0 && <div className="tiny" style={{ color: "var(--danger)" }}>Instruction-like text found; Krama treats it as data only.</div>}
                       </td>
+                      <td className="small">{s.kind === "NOTE" ? "Text" : s.kind === "IDHI_MEETING" ? "Transcript" : (s.title.includes(".") ? s.title.split(".").pop()!.toUpperCase() : "File")}{s.sizeBytes ? <div className="tiny muted">{s.sizeBytes > 1048576 ? `${(s.sizeBytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(s.sizeBytes / 1024))} KB`}</div> : null}</td>
                       <td>{s.docType ? DOC_TAG_LABELS[s.docType as DocTag] : <Chip tone="warn">Not tagged</Chip>}</td>
                       <td className="small">{s.version ? `v${s.version}` : "—"}{s.docDate ? ` · ${s.docDate}` : ""}</td>
                       <td className="small">{s.provider ?? "—"}</td>
@@ -192,9 +196,11 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
                               <form action={confirmMasking.bind(null, id, s.id)}><button className="menu-item" role="menuitem">Confirm masking</button></form>
                             </>
                           )}
+                          {edit && s.kind === "UPLOAD" && <Link className="menu-item" role="menuitem" href={`/projects/${id}/intake?replace=${s.id}#inputs`}>Replace with a newer file</Link>}
                           {edit && (
                             <>
                               <div className="menu-sep" />
+                              <form action={removeSource.bind(null, id, s.id)}><button className="menu-item" role="menuitem">Remove</button></form>
                               <form action={excludeSource.bind(null, id, s.id, !s.excludedAt)}><button className="menu-item" role="menuitem">{s.excludedAt ? "Include in drafting again" : "Leave out of drafting"}</button></form>
                             </>
                           )}
@@ -203,8 +209,16 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
                     </tr>
                     {open && (
                       <tr>
-                        <td colSpan={7} style={{ background: "var(--surface-2)" }}>
-                          {open === "note" && edit && s.kind === "NOTE" ? (
+                        <td colSpan={8} style={{ background: "var(--surface-2)" }}>
+                          {open === "replace" && edit ? (
+                            <form action={replaceSource.bind(null, id, s.id)} className="row" style={{ gap: 8, alignItems: "flex-end" }}>
+                              <label className="f" style={{ minWidth: 320 }}>Newer file for “{s.title}” (keeps its tags, version goes up)
+                                <input type="file" name="file" required className="small" accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.wsdl,.xsd,.json,.yaml,.yml,.zip" />
+                              </label>
+                              <PendingButton pendingText="Uploading…">Replace file</PendingButton>
+                              <Link className="btn" href={`/projects/${id}/intake#inputs`}>Cancel</Link>
+                            </form>
+                          ) : open === "note" && edit && s.kind === "NOTE" ? (
                             <form action={updateIntakeNote.bind(null, id, s.id)} className="col" style={{ gap: 8 }}>
                               <label className="f">Title<input name="title" className="input" required minLength={3} maxLength={200} defaultValue={s.title} /></label>
                               <label className="f">Requirements or notes<textarea name="text" className="input" rows={8} required minLength={10} defaultValue={s.noteText ?? ""} /></label>

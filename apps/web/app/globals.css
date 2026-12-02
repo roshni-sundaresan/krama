@@ -163,3 +163,14 @@ div.f { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-w
 
 /* Bulleted lists (Tailwind resets list styles). */
 .bul ul, ul.bul { list-style: disc; padding-left: 20px; margin: 4px 0; } .bul li, ul.bul li { margin: 2px 0; }
+.spin { display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
+.steps { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.steps .step { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 13px; color: var(--muted); text-decoration: none; }
+.steps .step b { color: var(--ink); font-weight: 600; }
+.steps .step.on { border-color: var(--blue); background: var(--surface-2); }
+.steps .step .num { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; background: var(--surface-2); color: var(--ink); }
+.steps .step.done .num { background: var(--success); color: #fff; }
+.steps .step.on .num { background: var(--blue); color: var(--on-primary); }
+.steps .sep { color: var(--muted); }

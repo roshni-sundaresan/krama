@@ -89,8 +89,9 @@ export class BrdService {
       throw new ConflictException({ code: "READINESS", message: `Intake is not ready: ${failing.map((r) => `${r.id} ${r.title}`).join("; ")}` });
     }
     const prev = await this.latest(projectId);
-    if (prev && ["DRAFTING", "IN_REVIEW", "APPROVED", "CLIENT_SIGNED_OFF"].includes(prev.status))
-      throw new ConflictException(`BRD v${prev.version} is ${prev.status.toLowerCase().replace(/_/g, " ")}; a new draft cannot start now`);
+    // Regenerating is always possible (BRD-02): only a draft still being written blocks it. A version in review is
+    // withdrawn from review and superseded; an approved or signed-off version stays in force until the new one replaces it.
+    if (prev?.status === "DRAFTING") throw new ConflictException(`BRD v${prev.version} is still being written; wait for it to finish`);
     // Intake and guardrails are checked first; only then does the person agree to spend tokens.
     await this.ai.keys.assertConsent(user.id, "brd", consent);
 
@@ -99,7 +100,7 @@ export class BrdService {
     const note = feedback?.trim() ? await this.sources.addNote(user, projectId, { title: `Changes requested for BRD v${(prev?.version ?? 0) + 1}`, text: feedback.trim() }) : null;
     if (note?.personalData)
       throw new ConflictException(`Your change request contains personal data. It was saved to the intake pack as "${note.title}": check its masked copy there, then generate again.`);
-    const previous = prev && prev.status !== "DRAFTING" && content(prev).sections.length ? content(prev) : undefined;
+    const previous = prev && content(prev).sections.length ? content(prev) : undefined;
 
     const items = await this.prisma.sourceItem.findMany({ where: { projectId, excludedAt: null, maskedText: { not: null } }, orderBy: { createdAt: "asc" } });
     const sourceInputs: SourceInput[] = items.map((i) => ({
@@ -111,7 +112,7 @@ export class BrdService {
     const version = retry ? retry.version : (prev?.version ?? 0) + 1;
     const runId = randomUUID();
     const doc = await this.prisma.$transaction(async (tx) => {
-      if (prev && !retry && EDITABLE.has(prev.status)) await tx.document.update({ where: { id: prev.id }, data: { status: "SUPERSEDED" } });
+      if (prev && !retry && (EDITABLE.has(prev.status) || prev.status === "IN_REVIEW")) await tx.document.update({ where: { id: prev.id }, data: { status: "SUPERSEDED" } });
       const d = retry
         ? await tx.document.update({ where: { id: retry.id }, data: { status: "DRAFTING" } })
         : await tx.document.create({ data: { tenantId: user.tenantId, projectId, type: "BRD", version, status: "DRAFTING", createdById: user.id } });
@@ -208,6 +209,32 @@ export class BrdService {
     } catch (e) {
       console.warn(`FSD draft alongside BRD ${brdId} skipped: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+
+  /**
+   * Where the project stands across Intake → BRD → FSD: latest versions, when they were generated, whether a run is
+   * going or failed, and whether they are older than the intake pack (WF-04) or, for the FSD, the BRD (FSD-08).
+   */
+  async summary(user: AuthUser, projectId: string) {
+    const project = await this.projects.getOrThrow(user, projectId);
+    const [brd, fsd, run, inputs] = await Promise.all([
+      this.latest(projectId),
+      this.prisma.document.findFirst({ where: { projectId, type: "FSD" }, orderBy: { version: "desc" } }),
+      this.prisma.workflowRun.findFirst({ where: { projectId, workflowType: "brdDraft" }, orderBy: { startedAt: "desc" } }),
+      this.prisma.sourceItem.count({ where: { projectId, excludedAt: null } }),
+    ]);
+    const changed = project.intakeChangedAt;
+    const brdC = brd ? content(brd) : null;
+    const brdState = !brd ? "NOT_STARTED" : brd.status === "DRAFTING" || run?.status === "RUNNING" ? "GENERATING" : brdC && brdC.sections.length === 0 ? (run?.status === "FAILED" ? "FAILED" : "NOT_STARTED") : "COMPLETE";
+    const fsdBrdVersion = (fsd?.content as { brdVersion?: number } | null)?.brdVersion ?? null;
+    const doc = (d: Doc | null) => d && { id: d.id, version: d.version, status: d.status, createdAt: d.createdAt, generation: d.generation };
+    return {
+      project: { id: project.id, name: project.name, intakeChangedAt: changed, inputs, fsdInScope: pagesInScope(project).includes("fsd") },
+      brd: brd && brdState === "COMPLETE" ? { ...doc(brd), outdated: !!changed && changed > brd.createdAt } : null,
+      brdState,
+      brdError: brdState === "FAILED" ? run?.error ?? "The last generation failed" : null,
+      fsd: fsd ? { ...doc(fsd), brdVersion: fsdBrdVersion, functions: ((fsd.content as { functions?: unknown[] } | null)?.functions ?? []).length, outdated: (!!brd && brdState === "COMPLETE" && fsdBrdVersion !== null && fsdBrdVersion < brd.version) || (!!changed && changed > fsd.createdAt) } : null,
+    };
   }
 
   // ---------- workspace ----------

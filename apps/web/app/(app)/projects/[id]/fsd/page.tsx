@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { outOfScope } from "@/components/scope";
 import { AiRun } from "@/components/ai-run";
+import { WorkflowSteps } from "@/components/workflow-steps";
 import { FSD_REVIEW_ROLES, type FsdContent } from "@krama/shared";
 import {
   addFsdValidation,
@@ -56,6 +57,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
       <>
         <PageHead eyebrow={`${p.name} · Specification`} title="Functional specification (FSD)" />
         <Flash searchParams={searchParams} />
+        <WorkflowSteps projectId={id} active="fsd" />
         <section className="card col" style={{ maxWidth: 760 }}>
           {brd ? (
             <>
@@ -99,13 +101,14 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
       >
         <Link className="btn" href={`/projects/${id}/fsd/view?doc=${doc.id}`}>Read full FSD</Link>
         <DownloadMenu label="Download" items={[...wordPdf(`/fsd/${doc.id}/export`), { label: "Markdown", hint: ".md", path: `/fsd/${doc.id}/export?format=md` }, { label: "BRD + FSD · Word", hint: ".zip", path: `/projects/${id}/documents/bundle?format=docx` }, { label: "BRD + FSD · PDF", hint: ".zip", path: `/projects/${id}/documents/bundle?format=pdf` }]} />
-        {editable && <AiRun projectId={id} task="fsd" dialogKey="fsd-redraft" label={`Regenerate from BRD v${brd?.version ?? c.brdVersion}`} primary={false} action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd`} searchParams={searchParams} title="Writes a new FSD version from the latest BRD; this draft stays in the version history" />}
+        {can(user, "fsd.draft") && <AiRun projectId={id} task="fsd" dialogKey="fsd-redraft" label={`Regenerate from BRD v${brd?.version ?? c.brdVersion}`} primary={false} action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd`} searchParams={searchParams} title="Writes a new FSD version from the latest BRD; this draft stays in the version history" />}
         {editable && (
           <form action={submitFsd.bind(null, id, doc.id)}>
             <button className="btn primary" disabled={blocks.length > 0} aria-disabled={blocks.length > 0} title={blocks.length ? "Clear the blocking rules first" : undefined}>Submit for review</button>
           </form>
         )}
       </PageHead>
+      <WorkflowSteps projectId={id} active="fsd" />
       <p className="muted" style={{ margin: "-10px 0 0" }}>Built from BRD v{c.brdVersion}. {c.functions.length} functions · {c.screens.length} screens · {c.validations.length} validations · {c.integrations.length} integrations.</p>
       <Flash searchParams={searchParams} />
       {ws.brdNewer && can(user, "fsd.draft") && (doc.status === "DRAFT" || doc.status === "CHANGES_REQUESTED") && (
@@ -120,9 +123,9 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
         {" · "}{ws.engine && ws.engine.provider !== "rules" ? <>AI: {ws.engine.providerLabel} ({ws.engine.model})</> : <>AI: placeholder rules (<Link href="/profile#ai">add a key</Link> to write the FSD with AI)</>}
       </p>
       {c.functions.length === 0 && <div className="notice warn">This FSD has no functions because BRD v{c.brdVersion} has no functional requirements yet. Add requirements to the intake pack or the BRD, then regenerate.</div>}
-      {editable && (
+      {can(user, "fsd.draft") && (
         <details className="card col" style={{ gap: 10 }}>
-          <summary style={{ cursor: "pointer" }}><b>Request changes to the FSD</b> <span className="small muted">— describe corrections or additions; a new version is written with them</span></summary>
+          <summary style={{ cursor: "pointer" }}><b>Request changes to the FSD</b> <span className="small muted">— functional requirements, screens, workflows or technical details</span></summary>
           <AiRun projectId={id} task="fsd" dialogKey="fsd-feedback" label="Apply changes and regenerate FSD" action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd`} searchParams={searchParams}
             feedback={{ label: "What should change", placeholder: "For example: add a screen to upload KYC documents with PDF/JPG up to 5 MB; the approver role is Credit Manager, not Branch Head; add an error message when the PAN service is down.", required: true }} />
         </details>

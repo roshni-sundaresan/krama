@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AiRun } from "@/components/ai-run";
+import { WorkflowSteps } from "@/components/workflow-steps";
 import { outOfScope } from "@/components/scope";
 import { BRD_SECTIONS, LENS_LABELS, runBrdRuleChecks, type RuleFinding } from "@krama/shared";
 import { confirmAllRequirements, findingAction, startDraft, statementAction, submitBrd, updateRequirement, draftFsdAction } from "@/app/actions";
@@ -41,6 +42,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
       <>
         <PageHead eyebrow={`${p.name} · Requirements`} title="BRD" />
         <Flash searchParams={searchParams} />
+        <WorkflowSteps projectId={id} active="brd" />
         <section className="card col" style={{ maxWidth: 760 }}>
           {drafting ? (
             <>
@@ -132,8 +134,8 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
             { label: "BRD + FSD · PDF", hint: ".zip", path: `/projects/${id}/documents/bundle?format=pdf` },
           ] : []),
         ]} />
-        {editable && (
-          <AiRun projectId={id} task="brd" label="Regenerate BRD + FSD" primary={false} action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} title="Writes a new BRD and FSD version from the intake pack; this draft is replaced" />
+        {editor && (
+          <AiRun projectId={id} task="brd" label="Regenerate BRD + FSD" primary={false} action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} title={editable ? "Writes a new BRD and FSD version from the intake pack; this version stays in the history" : `BRD v${doc.version} is ${doc.status.toLowerCase().replace(/_/g, " ")}: a new draft version is written; ${doc.status === "IN_REVIEW" ? "the review is withdrawn" : "this version stays in force until the new one is approved"}`} />
         )}
         {editable && can(user, "brd.submit") && (
           <AiRun projectId={id} task="audit" label="Run Deep Audit & submit" action={submitBrd.bind(null, id, doc.id)} back={`/projects/${id}/brd`} searchParams={searchParams} />
@@ -141,6 +143,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
         {!editable && <Link href={`/projects/${id}/audit`} className="btn primary">Deep Audit & approval</Link>}
       </PageHead>
       <Flash searchParams={searchParams} />
+      <WorkflowSteps projectId={id} active="brd" />
       {(fsd ? (
         <div className="notice ok between" style={{ gap: 8 }}>
           <span>FSD v{fsd.version} is drafted alongside this BRD ({fsd.content.functions.length} functions, {fsd.content.screens.length} screens, from BRD v{fsd.content.brdVersion}).{fws?.brdNewer ? " The BRD has changed since; redraft it from the FSD page." : ""} Download both from <b>Download</b>.</span>
@@ -157,8 +160,8 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           <span className="small">{engineNote} This version: {doc.generation?.provider && doc.generation.provider !== "stub" && doc.generation.provider !== "krama-rules" ? `${doc.generation.provider} (${doc.generation.model})` : "placeholder rules"}. Versions: {ws.versions.filter((v) => v.status !== "DRAFTING").map((v, i) => <span key={v.id}>{i ? ", " : ""}<Link href={`/projects/${id}/brd/view?doc=${v.id}`}>v{v.version}</Link></span>)}.</span>
         </div>
       )}
-      {editable && (
-        <details className="card col" style={{ gap: 10 }}>
+      {editor && (
+        <details className="card col" style={{ gap: 10 }} open={(await searchParams).fb === "1"}>
           <summary style={{ cursor: "pointer" }}><b>Request changes or add requirements</b> <span className="small muted">— a new BRD version is written with them, and the FSD is redrafted to match</span></summary>
           <p className="small muted" style={{ margin: 0 }}>Your request is saved in the intake pack as a note (so later versions keep it) and given to the AI as the change request for this version. This version stays in the history.</p>
           <AiRun projectId={id} task="brd" dialogKey="brd-feedback" label="Apply changes and regenerate BRD + FSD" action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams}

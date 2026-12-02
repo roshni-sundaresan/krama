@@ -128,8 +128,6 @@ export class FsdService {
     const brd = await this.signedOffBrd(projectId);
     if (!brd) throw new ConflictException("Draft the BRD first; the FSD is drafted from it");
     const prev = await this.latest(projectId);
-    if (prev && ["IN_REVIEW", "APPROVED", "CLIENT_SIGNED_OFF"].includes(prev.status))
-      throw new ConflictException(`FSD v${prev.version} is ${prev.status.toLowerCase().replace(/_/g, " ")}; a new draft cannot start now`);
     const change = feedback?.trim();
     const engine = await this.ai.keys.engine(user.id, "fsd");
     if (engine.provider === "rules") {
@@ -142,7 +140,9 @@ export class FsdService {
       brdVersion: brd.version,
       requirements: reqs.map((x) => ({ code: x.code, title: x.title, description: x.description, type: x.type, priority: x.priority, acceptanceCriteria: x.acceptanceCriteria })),
       document: brd.content,
-      sources: [],
+      // The intake pack too (masked text only), so the FSD reflects the latest documents and notes.
+      sources: (await this.prisma.sourceItem.findMany({ where: { projectId, excludedAt: null, maskedText: { not: null } }, orderBy: { createdAt: "asc" } }))
+        .map((i) => ({ id: i.id, title: i.title, kind: i.kind, docType: i.docType, version: i.version, text: i.maskedText ?? "" })),
       ...(change ? { feedback: change } : {}),
       ...(prev?.content ? { previousFsd: prev.content } : {}),
     });
@@ -164,8 +164,8 @@ export class FsdService {
     const brd = await this.signedOffBrd(projectId);
     if (!brd) throw new ConflictException("Draft the BRD first; the FSD is drafted from it");
     const prev = await this.latest(projectId);
-    if (prev && ["IN_REVIEW", "APPROVED", "CLIENT_SIGNED_OFF"].includes(prev.status))
-      throw new ConflictException(`FSD v${prev.version} is ${prev.status.toLowerCase().replace(/_/g, " ")}; a new draft cannot start now`);
+    // Regenerating is always possible (FSD-02): a version in review is superseded; an approved or signed-off one stays
+    // in force until the new version replaces it.
     const reqs = await this.prisma.requirement.findMany({ where: { documentId: brd.id }, orderBy: { code: "asc" } });
     const requirements = reqs.map((r) => ({ code: r.code, title: r.title, description: r.description, type: r.type, acceptanceCriteria: r.acceptanceCriteria as unknown as { given: string; when: string; then: string }[] }));
     // Prefer the FSD Claude wrote alongside the BRD; fall back to the rule-based draft from the BRD.
@@ -173,7 +173,7 @@ export class FsdService {
     const content = fromAi ?? draftFsd({ projectName: project.name, brdVersion: brd.version, integrations: project.integrations, requirements });
     const version = (prev?.version ?? 0) + 1;
     const doc = await this.prisma.$transaction(async (tx) => {
-      if (prev && EDITABLE.has(prev.status)) await tx.document.update({ where: { id: prev.id }, data: { status: "SUPERSEDED" } });
+      if (prev && (EDITABLE.has(prev.status) || prev.status === "IN_REVIEW")) await tx.document.update({ where: { id: prev.id }, data: { status: "SUPERSEDED" } });
       const d = await tx.document.create({
         data: {
           tenantId: user.tenantId, projectId, type: "FSD", version, status: "DRAFT", createdById: user.id,

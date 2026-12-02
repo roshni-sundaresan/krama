@@ -200,7 +200,7 @@ export class ProjectsService {
       throw new ForbiddenException("The project type and flow cannot change once the BRD or brand brief has started");
     const typed = input.projectType !== undefined ? { ...input, ...pickType(withTypeRules({ projectType: input.projectType, brandFlow: input.brandFlow, existingProduction: input.existingProduction ?? p.existingProduction })) } : input;
     const { code: _code, ...rest } = typed;
-    const updated = await this.prisma.project.update({ where: { id: projectId }, data: rest });
+    const updated = await this.prisma.project.update({ where: { id: projectId }, data: { ...rest, intakeChangedAt: new Date() } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "project.intake_updated", entityType: "project", entityId: projectId, projectId, data: { fields: Object.keys(rest) } });
     return updated;
   }

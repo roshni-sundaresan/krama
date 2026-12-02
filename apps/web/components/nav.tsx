@@ -45,6 +45,7 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
       label: "Specification",
       items: [
         { key: "fsd", label: "FSD", role: "BA", href: p("fsd") },
+        { key: "documents", label: "Review & download", role: "BA", href: p("documents") },
         { key: "design", label: "UI/UX design", role: "UI/UX Lead", href: p("design") },
         { key: "api-spec", label: "API specification", role: "Tech Architect", href: p("api-spec") },
       ],
@@ -69,7 +70,7 @@ export function Nav({ user, projects }: { user: { name: string; roleLabel: strin
   // With a project open, show only the phases that are part of its engagement type.
   const scope = project ? (pagesInScope(project) as string[]) : null;
   const shown = groups
-    .map((g) => ({ ...g, items: g.items.filter((it) => (it.key === "team" || it.key === "overview" ? !!project : !PROJECT_KEYS.has(it.key) || (scope ? scope.includes(it.key) : it.key !== "brand-brief"))) }))
+    .map((g) => ({ ...g, items: g.items.filter((it) => (it.key === "team" || it.key === "overview" ? !!project : it.key === "documents" ? !!scope?.includes("brd") : !PROJECT_KEYS.has(it.key) || (scope ? scope.includes(it.key) : it.key !== "brand-brief"))) }))
     .filter((g) => g.items.length > 0);
 
   const active = (it: Item) =>

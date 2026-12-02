@@ -94,13 +94,31 @@ export async function updateIntake(projectId: string, fd: FormData) {
 }
 
 export async function uploadSource(projectId: string, fd: FormData) {
+  const files = fd.getAll("file").filter((f): f is File => f instanceof File && f.size > 0);
+  await mutate(`/projects/${projectId}/intake#inputs`, files.length > 1 ? `${files.length} files uploaded and scanned. Tag each one.` : "File uploaded and scanned. Tag it.", async () => {
+    if (!files.length) throw new Error("Choose at least one file to upload");
+    const failed: string[] = [];
+    for (const file of files) {
+      const body = new FormData();
+      body.set("file", file, file.name);
+      await post(`/projects/${projectId}/sources/upload`, body).catch((e: unknown) => failed.push(`${file.name}: ${e instanceof Error ? e.message : String(e)}`));
+    }
+    if (failed.length) throw new Error(`${files.length - failed.length} of ${files.length} uploaded. Not uploaded: ${failed.join("; ")}`);
+  });
+}
+
+export async function replaceSource(projectId: string, sourceId: string, fd: FormData) {
   const file = fd.get("file");
-  await mutate(`/projects/${projectId}/intake`, "File uploaded and scanned", async () => {
-    if (!(file instanceof File) || file.size === 0) throw new Error("Choose a file to upload");
+  await mutate(`/projects/${projectId}/intake#inputs`, "File replaced; the newer copy keeps the tags with a higher version. Regenerate the BRD and FSD to use it.", async () => {
+    if (!(file instanceof File) || file.size === 0) throw new Error("Choose the newer file");
     const body = new FormData();
     body.set("file", file, file.name);
-    await post(`/projects/${projectId}/sources/upload`, body);
+    await post(`/projects/${projectId}/sources/${sourceId}/replace`, body);
   });
+}
+
+export async function removeSource(projectId: string, sourceId: string) {
+  await mutate(`/projects/${projectId}/intake#inputs`, (r) => ((r as { keptForHistory?: boolean })?.keptForHistory ? "Removed. Earlier BRD versions still show it as their source." : "Removed."), () => post(`/projects/${projectId}/sources/${sourceId}/remove`));
 }
 
 export async function importIdhi(projectId: string, fd: FormData) {

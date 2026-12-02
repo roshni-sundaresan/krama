@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { load } from "@/lib/api";
 import { one, type SP } from "@/components/ui";
+import { PendingButton } from "@/components/pending-button";
 
 interface Preview {
   task: string;
@@ -46,7 +47,7 @@ export async function AiRun({ projectId, task, label, action, back, searchParams
     return (
       <form action={action} className={feedback ? "col" : undefined} style={feedback ? { gap: 8 } : undefined}>
         {box()}
-        <button className={cls} disabled={disabled} aria-disabled={disabled} title={title ?? "Uses Krama's placeholder rules; no tokens"} style={feedback ? { alignSelf: "flex-start" } : undefined}>{label}</button>
+        <PendingButton className={cls} pendingText="Generating…" disabled={disabled} title={title ?? "Uses Krama's placeholder rules; no tokens"} style={feedback ? { alignSelf: "flex-start" } : undefined}>{label}</PendingButton>
       </form>
     );
   }
@@ -77,7 +78,7 @@ export async function AiRun({ projectId, task, label, action, back, searchParams
         <p className="tiny muted" style={{ margin: 0 }}>The estimate is rough (about 4 characters per token, list prices). Personal data is masked before it is sent. You can change the provider and model per task on your <Link href="/profile#ai-tasks">profile</Link>.</p>
         <div className="row" style={{ gap: 8, justifyContent: "flex-end" }}>
           <Link className="btn" href={back} scroll={false}>Cancel</Link>
-          <button className="btn primary">Use tokens and continue</button>
+          <PendingButton pendingText="Generating… this can take a few minutes">Use tokens and continue</PendingButton>
         </div>
       </form>
     </div>
