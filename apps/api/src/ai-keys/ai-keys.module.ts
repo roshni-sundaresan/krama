@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Body, Controller, Delete, Get, Inject, Injectable, Module, Param, Put, Query, UseGuards } from "@nestjs/common";
+import { BadRequestException, ConflictException, Body, Controller, Delete, Get, Inject, Injectable, Module, NotFoundException, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
 import { ApiTags } from "@nestjs/swagger";
 import type { Prisma } from "@prisma/client";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
@@ -146,6 +146,52 @@ export class AiKeysService {
     return { ...(await this.status(user)), verified: v.verified };
   }
 
+  /**
+   * Sends one tiny request (a few tokens) with the saved key and model, the same way the AI worker does, and
+   * reports exactly what the provider answered. Used from the profile page to find out why runs fail.
+   */
+  async testKey(user: AuthUser, provider: string) {
+    const p = ProviderSchema.parse(provider);
+    const key = await this.prisma.userAiKey.findUnique({ where: { userId_provider: { userId: user.id, provider: p } } });
+    if (!key) throw new NotFoundException("No key saved for this provider");
+    const info = AI_PROVIDER_INFO[p];
+    const apiKey = this.decrypt(key.keyEnc);
+    if (!apiKey) return { ok: false, message: "The saved key can no longer be read (the encryption secret changed). Save it again." };
+    const model = key.model || info.defaultModel;
+    if (!model) return { ok: false, message: "No model is set for this key. Save it again with a model id." };
+    const base = (key.baseUrl ?? info.defaultBaseUrl ?? "").replace(/\/+$/, "");
+    const anthropic = info.protocol === "anthropic";
+    const url = anthropic ? `${base}/v1/messages` : `${base}/chat/completions`;
+    const headers: Record<string, string> = anthropic
+      ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json", "user-agent": "Krama-AI-Worker/1.0" }
+      : { authorization: `Bearer ${apiKey}`, "content-type": "application/json", "user-agent": "Krama-AI-Worker/1.0" };
+    const body = { model, max_tokens: 5, messages: [{ role: "user", content: "Reply with OK" }] };
+    let status = 0;
+    let detail = "";
+    try {
+      const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+      status = res.status;
+      const text = await res.text();
+      try {
+        const j = JSON.parse(text) as { error?: { message?: string } | string };
+        detail = typeof j.error === "string" ? j.error : j.error?.message ?? "";
+      } catch {
+        detail = text.trim().startsWith("<") ? "An HTML page came back instead of the API (a proxy or firewall in between?)" : text.slice(0, 200);
+      }
+    } catch (e) {
+      return { ok: false, message: `Krama could not reach ${url}: ${e instanceof Error ? e.message : String(e)}. Check the network from the Krama server.` };
+    }
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "ai.key_tested", entityType: "user", entityId: user.id, data: { provider: p, model, status } });
+    const ok = status >= 200 && status < 300;
+    const hint =
+      status === 401 ? " The provider does not recognise this key. Compare the last characters it shows with your key; make sure it was saved under the right provider (an OpenRouter key, sk-or-…, belongs under Other with https://openrouter.ai/api/v1)."
+      : status === 402 ? " The account has no balance left."
+      : status === 403 ? " The key may not have access to this model, or a proxy or firewall is blocking the call."
+      : status === 404 || status === 400 ? ` Check the model id (${model}) and the base URL.`
+      : "";
+    return { ok, status, model, url, message: ok ? `${info.label} accepted the key and answered with ${model}.` : `${info.label} answered HTTP ${status}${detail ? `: ${detail}` : ""}.${hint}` };
+  }
+
   async removeKey(user: AuthUser, provider: string) {
     const p = ProviderSchema.parse(provider);
     await this.prisma.userAiKey.deleteMany({ where: { userId: user.id, provider: p } });
@@ -218,6 +264,11 @@ export class AiKeysController {
   @Put("ai/keys")
   saveKey(@CurrentUser() user: AuthUser, @Body(new ZodPipe(SaveKeySchema)) body: SaveKeyInput) {
     return this.keys.saveKey(user, body);
+  }
+
+  @Post("ai/keys/:provider/test")
+  testKey(@CurrentUser() user: AuthUser, @Param("provider") provider: string) {
+    return this.keys.testKey(user, provider);
   }
 
   @Delete("ai/keys/:provider")

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { PROJECT_TYPE_LABELS, ROLE_CAN, ROLE_LABELS, type ProjectType, type Role } from "@krama/shared";
-import { removeAiKey, saveAiKey, saveAiRouting, setTheme } from "@/app/actions";
+import { removeAiKey, saveAiKey, saveAiRouting, setTheme, testAiKey } from "@/app/actions";
+import { PendingButton } from "@/components/pending-button";
 import { Chip, Empty, Flash, PageHead, type SP } from "@/components/ui";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
@@ -142,11 +143,14 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
             </p>
             {ai.keys.length === 0 && <div className="notice warn small">No key yet: every AI step uses Krama&apos;s placeholder rules, which only copy matching lines.</div>}
             {ai.keys.map((k) => (
-              <form key={k.provider} action={removeAiKey.bind(null, k.provider)} className="between small" style={{ gap: 8, borderBottom: "1px solid var(--line)", paddingBottom: 8 }}>
+              <div key={k.provider} className="between small" style={{ gap: 8, borderBottom: "1px solid var(--line)", paddingBottom: 8 }}>
                 <span className="col" style={{ gap: 0 }}><b>{k.label}</b><span className="tiny muted">Key ••••{k.hint}{k.baseUrl ? ` · ${k.baseUrl}` : ""}{k.model ? ` · model ${k.model}` : ""} · saved {fmtDate(k.updatedAt)}</span>
                   {k.provider === "openai_compatible" && !k.model && <span className="tiny" style={{ color: "var(--danger)" }}>No model set: save this key again with a model id, or choose one per task below.</span>}</span>
-                <button className="btn sm">Remove</button>
-              </form>
+                <span className="row" style={{ gap: 6 }}>
+                  <form action={testAiKey.bind(null, k.provider)}><PendingButton className="btn sm" pendingText="Testing…" title="Sends one tiny request (a few tokens) and shows exactly what the provider answers">Test</PendingButton></form>
+                  <form action={removeAiKey.bind(null, k.provider)}><button className="btn sm">Remove</button></form>
+                </span>
+              </div>
             ))}
             <form action={saveAiKey} className="col" style={{ gap: 8 }}>
               <label className="f">

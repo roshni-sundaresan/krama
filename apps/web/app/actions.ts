@@ -715,6 +715,16 @@ export async function saveAiKey(fd: FormData) {
   );
 }
 
+export async function testAiKey(provider: string) {
+  let r: { ok: boolean; message: string } = { ok: false, message: "Test failed" };
+  try {
+    r = await post<{ ok: boolean; message: string }>(`/me/ai/keys/${encodeURIComponent(provider)}/test`);
+  } catch (e) {
+    r = { ok: false, message: e instanceof Error ? e.message : String(e) };
+  }
+  redirect(`/profile?${r.ok ? "ok" : "error"}=${encodeURIComponent(r.message)}#ai`);
+}
+
 export async function removeAiKey(provider: string) {
   await mutate("/profile#ai", "API key removed. Tasks that used it now use the next saved key, or the placeholder rules.", () => api(`/me/ai/keys/${encodeURIComponent(provider)}`, { method: "DELETE" }));
 }
