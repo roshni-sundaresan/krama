@@ -39,15 +39,16 @@ PROVIDER_NAMES = {
 
 
 def output_limits(provider: str, model: str) -> tuple[int, int]:
-    """(first, larger) output-token limits. A call starts with the first; a cut-off answer is retried once with the
-    larger one. DeepSeek V4 allows up to 384K output tokens; current Claude models 128K (Haiku 4.5 and older: 64K)."""
+    """(base, per-part) output-token limits. Each part of an answer may use the larger limit; a cut-off answer is
+    continued from where it stopped. DeepSeek V4 allows up to 384K output tokens; current Claude models 128K
+    (Haiku 4.5 and older: 64K); unknown models keep 32K per part so the provider never refuses the request."""
     m = model.lower()
     if "deepseek" in m or provider == "deepseek":
         return 64_000, 128_000
     if "claude" in m or provider == "anthropic":
         older = any(x in m for x in ("haiku-4", "-4-5", "-4.5", "3-", "3.")) and "opus-4.5" not in m
         return 32_000, 64_000 if older else 128_000
-    return 32_000, 64_000
+    return 32_000, 32_000
 
 
 class PerUserProvider:

@@ -150,10 +150,11 @@ def test_http_errors_say_what_happened_and_send_a_user_agent():
     assert seen["ua"].startswith("Krama-AI-Worker")
 
 
-def test_cut_off_answer_is_retried_once_with_the_larger_limit():
+def test_cut_off_answer_is_continued_from_where_it_stopped():
+    from krama_ai.providers.continuation import CONTINUE, join_parts
     from krama_ai.providers.openai_compat import OpenAICompatProvider
 
-    limits = []
+    calls = []
 
     class Resp(list):
         def __enter__(self):
@@ -164,16 +165,27 @@ def test_cut_off_answer_is_retried_once_with_the_larger_limit():
 
     def fake(req, timeout=None):
         body = json.loads(req.data)
-        limits.append(body["max_tokens"])
-        if len(limits) == 1:
-            return Resp([b'data: {"choices":[{"delta":{"content":"{\\"a\\":"},"finish_reason":"length"}]}\n'])
-        return Resp([b'data: {"choices":[{"delta":{"content":"{\\"a\\": 1}"},"finish_reason":"stop"}]}\n'])
+        calls.append(body)
+        if len(calls) == 1:  # first part, cut off mid-JSON
+            return Resp(
+                [b'data: {"choices":[{"delta":{"content":"{\\"items\\": [1, 2,"},"finish_reason":"length"}]}\n']
+            )
+        return Resp([b'data: {"choices":[{"delta":{"content":" 3]}"},"finish_reason":"stop"}]}\n'])
 
     with mock.patch("urllib.request.urlopen", fake):
         out = OpenAICompatProvider(
             "DeepSeek", "https://api.deepseek.com", "sk-x", "deepseek-v4-pro", 64000, 128000
         ).generate(_req({}))
-    assert limits == [64000, 128000] and out.data == {"a": 1}
+    assert out.data == {"items": [1, 2, 3]}
+    assert len(calls) == 2
+    assert calls[0]["response_format"] == {"type": "json_object"} and "response_format" not in calls[1]
+    assert calls[1]["messages"][-2] == {"role": "assistant", "content": '{"items": [1, 2,'}
+    assert calls[1]["messages"][-1]["content"] == CONTINUE
+    assert (
+        join_parts('{"a": "the quick brown fox jumps', 'the quick brown fox jumps over"}')
+        == '{"a": "the quick brown fox jumps over"}'
+    )
+    assert join_parts('{"a": [1, 2,', "```json\n 3]}") == '{"a": [1, 2, 3]}'
 
 
 def test_output_limits_per_model():
@@ -182,6 +194,7 @@ def test_output_limits_per_model():
     assert output_limits("deepseek", "deepseek-v4-pro") == (64000, 128000)
     assert output_limits("zenmux", "anthropic/claude-sonnet-5.5") == (32000, 128000)
     assert output_limits("zenmux", "anthropic/claude-haiku-4.5") == (32000, 64000)
+    assert output_limits("openai_compatible", "some-model") == (32000, 32000)
 
 
 def test_pause_stops_a_streaming_call():

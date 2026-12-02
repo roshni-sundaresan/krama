@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 from krama_ai.gateway import ModelRequest, ModelResponse
-from krama_ai.providers.bedrock import parse_json_object
+from krama_ai.providers.continuation import generate_with_continuation
 from krama_ai.providers.http_errors import USER_AGENT, ProviderKeyError, http_error_detail, raise_for_status
 from krama_ai.providers.progress import tick
 
@@ -38,7 +38,9 @@ class AnthropicProvider:
         self.ceiling = ceiling
         self.timeout = timeout
 
-    def _once(self, request: ModelRequest, max_tokens: int) -> tuple[str, int, int, bool]:
+    def _once(
+        self, request: ModelRequest, max_tokens: int, extra: list[dict[str, str]] | None = None, json_mode: bool = True
+    ) -> tuple[str, int, int, bool]:
         """One streamed call. Returns the text, input and output tokens, and whether it stopped at the limit."""
         body = {
             "model": self.model,
@@ -46,7 +48,7 @@ class AnthropicProvider:
             "temperature": 0,
             "stream": True,
             "system": request.system,
-            "messages": [{"role": "user", "content": request.prompt}],
+            "messages": [{"role": "user", "content": request.prompt}, *(extra or [])],
         }
         req = urllib.request.Request(
             API_URL,
@@ -90,30 +92,9 @@ class AnthropicProvider:
         return "".join(text), input_tokens, output_tokens, stop_reason == "max_tokens"
 
     def generate(self, request: ModelRequest) -> ModelResponse:
-        """Starts with a moderate output limit; if the answer is cut off, asks again once with the model's larger
-        limit (large intake packs produce long BRDs). Tokens of both attempts are counted."""
-        tin = tout = 0
-        limits = [self.max_output_tokens] + ([self.ceiling] if self.ceiling > self.max_output_tokens else [])
-        for i, limit in enumerate(limits):
-            try:
-                text, a, b, cut = self._once(request, limit)
-            except ValueError:
-                if i == 0:
-                    raise
-                break  # the larger limit was refused (HTTP 400): report the cut-off below
-            tin, tout = tin + a, tout + b
-            if not cut:
-                return ModelResponse(
-                    data=parse_json_object(text),
-                    provider=self.name,
-                    model_id=self.model,
-                    input_tokens=tin,
-                    output_tokens=tout,
-                )
-            log.warning("Anthropic answer cut off at %s output tokens; retrying with a larger limit", limit)
-        raise ValueError(
-            f"Anthropic reached its output limit ({limits[-1]:,} tokens) before finishing. "
-            "The documents are very large: "
-            "leave out inputs that are not needed (Intake pack, Leave out of drafting) or choose a model with a larger "
-            "output limit, then try again; the requirements and client questions already found are kept."
+        """Long answers never fail: a cut-off answer is continued from where it stopped and the parts are joined."""
+        return generate_with_continuation(
+            lambda extra, json_mode: self._once(request, max(self.max_output_tokens, self.ceiling), extra, json_mode),
+            self.name,
+            self.model,
         )
