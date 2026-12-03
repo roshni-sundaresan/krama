@@ -58,7 +58,7 @@ async function Deliverable({ projectId, item, back, searchParams }: { projectId:
         <dl className="kv small">
           <dt>Created by</dt><dd>{d.createdBy ? `${d.createdBy.name} (${d.createdBy.email})` : "—"}</dd>
           <dt>Sent by</dt><dd>{d.submittedBy ? `${d.submittedBy.name} · ${when(d.submittedAt)}` : "—"}</dd>
-          <dt>Approver</dt><dd>{d.approver ? `${d.approver.name} (${d.approver.email})` : `Any ${item.approverRole}`}</dd>
+          <dt>Approver</dt><dd>{d.approver ? `${d.approver.name} (${d.approver.email})` : d.status === "DRAFT" || d.status === "DRAFTING" ? `A ${item.approverRole}, chosen when it is sent` : `Any ${item.approverRole}`}</dd>
           {d.approvedBy && <><dt>Approved by</dt><dd>{d.approvedBy.name} · {when(d.approvedAt)}</dd></>}
           {item.signoff && <><dt>Client approval</dt><dd>{item.signoff.signedByName} ({item.signoff.signedByEmail}) on {item.signoff.signedOn}{item.signoff.evidenceName ? ` · evidence: ${item.signoff.evidenceName}` : ""}</dd></>}
         </dl>
