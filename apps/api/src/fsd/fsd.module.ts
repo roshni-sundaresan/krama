@@ -1,5 +1,6 @@
-import { Body, Controller, Delete, Get, HttpCode, Module, Param, Patch, Post, Query, Res } from "@nestjs/common";
-import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Module, Param, Patch, Post, Query, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { ApiBearerAuth, ApiConsumes, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import { z } from "zod";
 import { FSD_REVIEW_ROLES, SignoffSchema, type SignoffInput } from "@krama/shared";
@@ -109,8 +110,8 @@ export class FsdController {
   @Post("fsd/:id/submit")
   @HttpCode(200)
   @RequirePermission("fsd.draft")
-  submit(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-    return this.fsd.submit(user, id);
+  submit(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: { approverId?: string } | undefined) {
+    return this.fsd.submit(user, id, typeof body?.approverId === "string" ? body.approverId : undefined);
   }
 
   @Post("fsd/:id/review")
@@ -129,9 +130,14 @@ export class FsdController {
 
   @Post("fsd/:id/signoff")
   @HttpCode(200)
-  @RequirePermission("signoff.record")
-  signoff(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodPipe(SignoffSchema)) body: SignoffInput) {
-    return this.fsd.recordSignoff(user, id, body);
+  @RequirePermission("client.approve")
+  @ApiConsumes("multipart/form-data")
+  @UseInterceptors(FileInterceptor("evidence", { limits: { fileSize: 25 * 1024 * 1024 } }))
+  signoff(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() raw: Record<string, string>, @UploadedFile() evidence?: Express.Multer.File) {
+    // Accepts JSON or a form with an optional evidence file (the client's approval email).
+    const parsed = SignoffSchema.safeParse({ ...raw, note: raw?.note || undefined });
+    if (!parsed.success) throw new BadRequestException({ message: "Validation failed", issues: parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })) });
+    return this.fsd.recordSignoff(user, id, parsed.data as SignoffInput, evidence);
   }
 
   @Get("fsd/:id/export")

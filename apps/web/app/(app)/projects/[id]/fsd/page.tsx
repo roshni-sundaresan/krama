@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ChatPanel } from "@/components/chat-panel";
+import { ApprovalStatusNote, loadApprovals, SendForApprovalInline } from "@/components/approvals";
 import { outOfScope } from "@/components/scope";
 import { AiRun } from "@/components/ai-run";
 import { GuardrailCheckNote } from "@/components/guardrail-check";
@@ -49,7 +50,8 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
   const blocked = await outOfScope(id, "fsd");
   if (blocked) return blocked;
   const user = await requireUser();
-  const ws = await load<Workspace>(`/projects/${id}/fsd`);
+  const [ws, approvals] = await Promise.all([load<Workspace>(`/projects/${id}/fsd`), loadApprovals(id)]);
+  const approval = approvals?.items.find((i) => i.type === "FSD");
   if (!ws) return <NotFound />;
   const { project: p, brd, document: doc } = ws;
   const tab = (one((await searchParams).t) ?? "functions") as (typeof TABS)[number][0];
@@ -106,15 +108,13 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
         <Link className="btn" href={`/projects/${id}/fsd/view?doc=${doc.id}`}>Read full FSD</Link>
         <DownloadMenu label="Download" items={[...wordPdf(`/fsd/${doc.id}/export`), { label: "Markdown", hint: ".md", path: `/fsd/${doc.id}/export?format=md` }, { label: "BRD + FSD · Word", hint: ".zip", path: `/projects/${id}/documents/bundle?format=docx` }, { label: "BRD + FSD · PDF", hint: ".zip", path: `/projects/${id}/documents/bundle?format=pdf` }]} />
         {can(user, "fsd.draft") && <AiRun projectId={id} task="fsd" dialogKey="fsd-redraft" label={`Regenerate from BRD v${brd?.version ?? c.brdVersion}`} primary={false} action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd`} searchParams={searchParams} title="Writes a new FSD version from the latest BRD; this draft stays in the version history" />}
-        {editable && (
-          <form action={submitFsd.bind(null, id, doc.id)}>
-            <button className="btn primary" disabled={blocks.length > 0} aria-disabled={blocks.length > 0} title={blocks.length ? "Clear the blocking rules first" : undefined}>Submit for review</button>
-          </form>
-        )}
+        <Link className="btn" href={`/projects/${id}/approvals#FSD`}>Approval page</Link>
       </PageHead>
       <WorkflowSteps projectId={id} active="fsd" />
       <p className="muted" style={{ margin: "-10px 0 0" }}>Built from BRD v{c.brdVersion}. {c.functions.length} functions · {c.screens.length} screens · {c.validations.length} validations · {c.integrations.length} integrations.</p>
       <Flash searchParams={searchParams} />
+      <ApprovalStatusNote projectId={id} item={approval} />
+      {editable && <SendForApprovalInline item={approval} action={submitFsd.bind(null, id, doc.id)} blocked={blocks.length ? `Clear the ${blocks.length} blocking rule${blocks.length === 1 ? "" : "s"} first` : undefined} />}
       {ws.brdNewer && can(user, "fsd.draft") && (doc.status === "DRAFT" || doc.status === "CHANGES_REQUESTED") && (
         <div className="notice warn between" style={{ gap: 8 }}>
           <span>BRD v{brd?.version} is newer than the BRD this FSD was drafted from (v{doc.content.brdVersion}). Regenerate the FSD (button above) to bring in the BRD changes; this version stays in the history.</span>
@@ -311,16 +311,17 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
                 </div>
               </form>
             )}
-            {doc.status === "IN_REVIEW" && can(user, "fsd.approve") && (
+            {doc.status === "IN_REVIEW" && approval?.can.decide && (
               <form action={decideFsd.bind(null, id, doc.id)} className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-                <span className="small"><b>BA Lead decision</b>{!allOk && <span className="tiny muted"> · approval needs all three reviewers OK</span>}</span>
-                <textarea name="note" className="input" rows={2} placeholder="Note (needed when requesting changes)" />
+                <span className="small"><b>{approval.can.decideAs === "SELF" ? "Approve your own FSD (self-approval)" : approval.can.decideAs === "SUPER_ADMIN" ? "Decide as Super Admin" : "BA Lead decision"}</b>{!allOk && <span className="tiny muted"> · not every reviewer has said OK; their reviews are advice</span>}</span>
+                <textarea name="note" className="input" rows={2} placeholder="Comments (needed when requesting rework)" />
                 <div className="row" style={{ gap: 8 }}>
-                  <button className="btn sm primary" name="decision" value="APPROVE" disabled={!allOk} aria-disabled={!allOk}>Approve FSD</button>
-                  <button className="btn sm" name="decision" value="CHANGES">Request changes</button>
+                  <button className="btn sm primary" name="decision" value="APPROVE">Approve FSD</button>
+                  <button className="btn sm" name="decision" value="CHANGES">Request rework</button>
                 </div>
               </form>
             )}
+            {doc.status === "IN_REVIEW" && !approval?.can.decide && <p className="tiny muted" style={{ margin: 0 }}>Waiting for {approval?.document?.approver?.name ?? "the BA Lead"} to decide.</p>}
           </section>
 
           {(doc.status === "APPROVED" || doc.status === "CLIENT_SIGNED_OFF") && (
@@ -328,15 +329,17 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
               <h2>Client sign-off</h2>
               {ws.signoff ? (
                 <p className="small" style={{ margin: 0 }}>Signed off by {ws.signoff.signedByName} on {ws.signoff.signedOn}. UI/UX design and API specification are open.</p>
-              ) : can(user, "signoff.record") ? (
+              ) : can(user, "client.approve") ? (
                 <form action={signoffFsd.bind(null, id, doc.id)} className="col" style={{ gap: 8 }}>
                   <span className="tiny muted">Named owner: {p.clientSignoffOwner}</span>
                   <label className="f">Signed by (name)<input name="signedByName" className="input" required minLength={2} /></label>
                   <label className="f">Their email<input name="signedByEmail" type="email" className="input" required /></label>
                   <label className="f">Date signed<input name="signedOn" type="date" className="input" required /></label>
-                  <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Record client sign-off</button>
+                  <label className="f">Evidence (optional)<input name="evidence" type="file" className="small" /></label>
+                  <label className="f">Comments (optional)<textarea name="note" className="input" rows={2} /></label>
+                  <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Record client approval</button>
                 </form>
-              ) : <p className="small muted" style={{ margin: 0 }}>Waiting for the BA to record the client&apos;s sign-off.</p>}
+              ) : <p className="small muted" style={{ margin: 0 }}>Waiting for the BA Lead to record the client&apos;s approval.</p>}
             </section>
           )}
         </aside>

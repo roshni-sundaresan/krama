@@ -1,4 +1,5 @@
 import { NotifyService } from "../notify/notify.module.js";
+import { ApprovalsService } from "../approvals/approvals.module.js";
 import { FsdService } from "../fsd/fsd.service.js";
 import { aiFailureMessage, AiRunService } from "../ai-run/ai-run.module.js";
 import { AI_FIXABLE_RULES, guardrailFixPlan, pagesInScope } from "@krama/shared";
@@ -74,6 +75,7 @@ export class BrdService {
     private readonly fsd: FsdService,
     private readonly ai: AiRunService,
     private readonly notify: NotifyService,
+    private readonly approvals: ApprovalsService,
   ) {}
 
   private async latest(projectId: string) {
@@ -552,18 +554,22 @@ export class BrdService {
     return audit;
   }
 
-  async submit(user: AuthUser, documentId: string, consent?: unknown) {
+  /** Send for approval: the Deep Audit runs first (BRD-G11); the chosen BA Lead (possibly the sender) then decides. */
+  async submit(user: AuthUser, documentId: string, consent?: unknown, approverId?: string) {
     const doc = await this.docForUser(user, documentId);
     this.assertEditable(doc);
     const n = unconfirmedCount(content(doc));
     if (n > 0) fail("MSG-GEN-03", HttpStatus.CONFLICT, { n });
+    // Checked before the Deep Audit, so no tokens are spent when the approver is missing.
+    const approver = await this.approvals.chooseApprover(user, doc, approverId);
     const audit = await this.runAudit(user, documentId, consent);
     if (audit.status === "BLOCKED_HIGH_RISK") {
       return { submitted: false, audit, ...msg("MSG-DOC-01", { n: audit.criticalCount }) };
     }
-    await this.prisma.document.update({ where: { id: documentId }, data: { status: "IN_REVIEW", submittedAt: new Date() } });
+    const sent = await this.prisma.document.update({ where: { id: documentId }, data: { status: "IN_REVIEW", submittedAt: new Date() } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.submitted", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { auditStatus: audit.status } });
-    return { submitted: true, audit };
+    await this.approvals.submitted(user, sent, approver);
+    return { submitted: true, audit, approverId: approver, self: approver === user.id };
   }
 
   /** BA Lead decision (blueprint 5.2). Approval needs a non-blocked Deep Audit of this version. */
@@ -571,6 +577,7 @@ export class BrdService {
     const doc = await this.docForUser(user, documentId);
     if (doc.status !== "IN_REVIEW") throw new ConflictException("Only a BRD in review can be decided");
     if (input.decision === "CHANGES" && !input.note?.trim()) throw new BadRequestException("Say what needs to change");
+    const route = await this.approvals.assertCanDecide(user, doc);
     if (input.decision === "APPROVE") {
       const audit = await this.prisma.deepAudit.findFirst({ where: { documentId, documentVersion: doc.version }, orderBy: { createdAt: "desc" } });
       if (!audit || audit.status === "BLOCKED_HIGH_RISK") throw new ConflictException("The latest Deep Audit blocks approval (BRD-G11)");
@@ -582,7 +589,8 @@ export class BrdService {
         : { status: "CHANGES_REQUESTED", reviewNote: input.note },
     });
     if (input.decision === "APPROVE") await this.prisma.project.update({ where: { id: doc.projectId }, data: { phase: "CLIENT_SIGNOFF" } });
-    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: input.decision === "APPROVE" ? "brd.approved" : "brd.changes_requested", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { version: doc.version, note: input.note ?? "" } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: input.decision === "APPROVE" ? "brd.approved" : "brd.changes_requested", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { version: doc.version, note: input.note ?? "", route } });
+    await this.approvals.decided(user, doc, input.decision, route, input.note);
     if (input.decision === "CHANGES") void this.notify.changesRequested({ actor: user, projectId: doc.projectId, what: "BRD", version: doc.version, note: input.note!, page: "brd" });
     return updated;
   }
@@ -609,6 +617,7 @@ export class BrdService {
       return row;
     });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.client_signoff_recorded", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { signedBy: input.signedByEmail, matchesNamedOwner: matchesOwner, evidence: Boolean(evidence) } });
+    await this.approvals.clientApproval(user, doc, false, { ...input, evidence: Boolean(evidence) });
     return { ...s, matchesNamedOwner: matchesOwner };
   }
 
@@ -622,6 +631,7 @@ export class BrdService {
       this.prisma.project.update({ where: { id: doc.projectId }, data: { phase: "CLIENT_SIGNOFF" } }),
     ]);
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.client_signoff_withdrawn", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { note } });
+    await this.approvals.clientApproval(user, doc, true, { note });
     return { withdrawn: true };
   }
 

@@ -123,8 +123,8 @@ export class BrdController {
   @Post("documents/:id/submit")
   @HttpCode(200)
   @RequirePermission("brd.submit")
-  submit(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: { confirmTokens?: boolean } | undefined) {
-    return this.brd.submit(user, id, body?.confirmTokens);
+  submit(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: { confirmTokens?: boolean; approverId?: string } | undefined) {
+    return this.brd.submit(user, id, body?.confirmTokens, typeof body?.approverId === "string" ? body.approverId : undefined);
   }
 
   @Post("documents/:id/decision")
@@ -134,7 +134,7 @@ export class BrdController {
   }
 
   @Post("documents/:id/signoff")
-  @RequirePermission("signoff.record")
+  @RequirePermission("client.approve")
   @ApiConsumes("multipart/form-data")
   @UseInterceptors(FileInterceptor("evidence", { limits: { fileSize: 25 * 1024 * 1024 } }))
   signoff(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() raw: Record<string, string>, @UploadedFile() evidence?: Express.Multer.File) {
@@ -144,7 +144,7 @@ export class BrdController {
   }
 
   @Post("documents/:id/signoff/withdraw")
-  @RequirePermission("brd.approve")
+  @RequirePermission("client.approve")
   withdraw(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodPipe(WithdrawSchema)) body: z.infer<typeof WithdrawSchema>) {
     return this.brd.withdrawSignoff(user, id, body.note);
   }

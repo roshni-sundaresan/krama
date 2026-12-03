@@ -33,7 +33,7 @@ export const ROLE_LABELS: Record<Role, string> = {
 export const ROLE_CAN: Record<Role, string[]> = {
   SuperAdmin: ["Everything in Krama, in every project", "See the consolidated dashboard of all projects", "Add people, give and remove roles", "Add people to projects; close, reopen or delete projects", "Edit and publish every vertical's guardrails and blueprints"],
   TechArchitect: ["Select the tech stack and confirm the domain", "Generate and approve guardrail packs", "Approve the API specification", "Review FSDs as Lead Architect", "Decide guardrail exceptions", "Edit and publish the Technology guardrails and blueprints", "Add people to projects you are on"],
-  BALead: ["Approve BRDs (Deep Audit) and brand briefs", "Approve FSDs after the three reviews", "Decide guardrail exceptions", "Edit and publish the BA guardrails and blueprints"],
+  BALead: ["Approve BRDs (Deep Audit) and brand briefs", "Approve FSDs (the three reviews are advice)", "Approve your own BRD or FSD (recorded as self-approval)", "Record the client's approval of the BRD and FSD", "Decide guardrail exceptions", "Edit and publish the BA guardrails and blueprints"],
   BA: ["Create projects and fill the intake", "Draft BRDs, FSDs and brand briefs", "Record the client's sign-offs", "Request guardrail exceptions"],
   UIUXLead: ["Approve UI/UX designs", "Review FSDs as UI/UX Lead", "Edit and publish the Design guardrails and blueprints"],
   Designer: ["Work on UI/UX designs: links, states, tokens, accessibility notes"],
@@ -57,6 +57,8 @@ export const PERMISSIONS = {
   "brd.submit": ["BA", "BALead"],
   "brd.approve": ["BALead"],
   "signoff.record": ["BA", "BALead"],
+  /** Record the client's approval of the BRD or FSD (received outside Krama). The BA Lead confirms it (spec 11). */
+  "client.approve": ["BALead"],
   "fsd.draft": ["BA", "BALead"],
   "fsd.review": ["TechArchitect", "UIUXLead", "LeadTester"],
   "fsd.approve": ["BALead"],

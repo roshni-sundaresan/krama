@@ -47,6 +47,38 @@ export class NotifyService {
     return { project, people: [...users.values()].filter((u) => u.active && u.email) };
   }
 
+  /**
+   * An approval-workflow email to named people (the approver, the creator, the submitter). Never throws; the
+   * outcome goes to the audit log. The link opens the project's approval page.
+   */
+  async approvalNotice(n: { actor: AuthUser; projectId: string; toUserIds: (string | null | undefined)[]; subject: (code: string) => string; paragraphs: (p: { name: string; code: string; clientName: string }) => string[]; page?: string; label?: string; event: string }): Promise<void> {
+    try {
+      const ids = [...new Set(n.toUserIds.filter((x): x is string => !!x))];
+      if (!ids.length) return;
+      const [project, people] = await Promise.all([
+        this.prisma.project.findUniqueOrThrow({ where: { id: n.projectId } }),
+        this.prisma.user.findMany({ where: { id: { in: ids }, active: true } }),
+      ]);
+      const to = people.map((p) => p.email).filter(Boolean);
+      if (!to.length) return;
+      const url = `${this.config.APP_URL.replace(/\/+$/, "")}/projects/${project.id}/${n.page ?? "approvals"}`;
+      const paragraphs = n.paragraphs(project);
+      const res = await this.mail.send({
+        to,
+        subject: `Krama · ${project.code}: ${n.subject(project.code)}`,
+        text: `${paragraphs.join("\n\n")}\n\nOpen: ${url}`,
+        html: mailHtml(paragraphs, { label: n.label ?? "Open the approval page", url }, "Automatic approval notice from Krama, the Idealake AI Engineering Framework."),
+      });
+      await this.audit.record({
+        tenantId: project.tenantId, actorId: n.actor.id, actorType: "system", action: res.ok ? `notify.${n.event}` : "notify.failed",
+        entityType: "project", entityId: project.id, projectId: project.id,
+        data: { event: n.event, recipients: to.length, driver: res.driver, ...(res.error ? { error: res.error } : {}) },
+      });
+    } catch (e) {
+      this.log.error(`Approval email (${n.event}) not sent: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
   async changesRequested(r: ChangeRequest): Promise<void> {
     try {
       const { project, people } = await this.team(r.projectId, r.actor.id);

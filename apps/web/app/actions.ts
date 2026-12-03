@@ -26,6 +26,8 @@ async function mutate(back: string, ok: string | ((result: unknown) => string), 
 }
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
+/** A form value, or undefined when the field is empty or the form is absent. */
+const str0 = (fd: FormData | undefined, k: string) => (fd ? String(fd.get(k) ?? "").trim() || undefined : undefined);
 /** The person ticked "use my tokens" on the confirmation card (see components/ai-run.tsx). */
 const consentOf = (fd?: FormData) => {
   const feedback = String(fd?.get("feedback") ?? "").trim();
@@ -217,16 +219,16 @@ export async function findingAction(projectId: string, findingId: string, back: 
 
 export async function submitBrd(projectId: string, documentId: string, fd?: FormData) {
   let error: string | undefined;
-  let result: { submitted: boolean; message?: string } | undefined;
+  let result: { submitted: boolean; message?: string; self?: boolean } | undefined;
   try {
-    result = await post<{ submitted: boolean; message?: string }>(`/documents/${documentId}/submit`, consentOf(fd));
+    result = await post<{ submitted: boolean; message?: string; self?: boolean }>(`/documents/${documentId}/submit`, { ...consentOf(fd), approverId: str0(fd, "approverId") });
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
   revalidatePath(`/projects/${projectId}/brd`);
   if (error) redirect(`/projects/${projectId}/brd?error=${encodeURIComponent(error)}`);
   if (!result!.submitted) redirect(`/projects/${projectId}/audit?error=${encodeURIComponent(result!.message ?? "Submission blocked")}`);
-  redirect(`/projects/${projectId}/audit?ok=${encodeURIComponent("Deep Audit passed the gate. BRD submitted to the BA Lead")}`);
+  redirect(`/projects/${projectId}/approvals?ok=${encodeURIComponent(result!.self ? "Deep Audit passed the gate. The BRD is waiting for your own approval" : "Deep Audit passed the gate. BRD sent for approval; the approver has been emailed")}`);
 }
 
 export async function runAudit(projectId: string, documentId: string, fd?: FormData) {
@@ -439,8 +441,8 @@ export async function saveFsdIntegration(projectId: string, docId: string, intId
   await mutate(fsdBack(projectId, "integrations"), intId ? `${intId} saved` : "Integration added", () => (intId ? patch(`/fsd/${docId}/integrations/${intId}`, body) : post(`/fsd/${docId}/integrations`, body)));
 }
 
-export async function submitFsd(projectId: string, docId: string) {
-  await mutate(fsdBack(projectId), "FSD submitted for review", () => post(`/fsd/${docId}/submit`));
+export async function submitFsd(projectId: string, docId: string, fd?: FormData) {
+  await mutate(`/projects/${projectId}/approvals`, (r) => ((r as { self?: boolean })?.self ? "FSD is waiting for your own approval" : "FSD sent for approval; the approver has been emailed"), () => post(`/fsd/${docId}/submit`, { approverId: str0(fd, "approverId") }));
 }
 
 export async function reviewFsd(projectId: string, docId: string, fd: FormData) {
@@ -453,10 +455,51 @@ export async function decideFsd(projectId: string, docId: string, fd: FormData) 
   await mutate(fsdBack(projectId), decision === "APPROVE" ? "FSD approved" : "Changes requested", () => post(`/fsd/${docId}/decision`, { decision, note: str(fd, "note") || undefined }));
 }
 
-export async function signoffFsd(projectId: string, docId: string, fd: FormData) {
-  await mutate(fsdBack(projectId), "Client sign-off recorded; UI/UX design and API specification are open", () =>
-    post(`/fsd/${docId}/signoff`, { signedByName: str(fd, "signedByName"), signedByEmail: str(fd, "signedByEmail"), signedOn: str(fd, "signedOn"), note: str(fd, "note") || undefined }),
-  );
+export async function signoffFsd(projectId: string, docId: string, fd: FormData, back?: string) {
+  await mutate(back ?? fsdBack(projectId), "Client approval recorded; UI/UX design and API specification are open", () => post(`/fsd/${docId}/signoff`, signoffForm(fd)));
+}
+
+/** The client-approval form as multipart, with the optional evidence file (the client's approval email). */
+function signoffForm(fd: FormData) {
+  const body = new FormData();
+  for (const k of ["signedByName", "signedByEmail", "signedOn", "note"]) if (str(fd, k)) body.set(k, str(fd, k));
+  const ev = fd.get("evidence");
+  if (ev instanceof File && ev.size > 0) body.set("evidence", ev, ev.name);
+  return body;
+}
+
+// ---------- approvals (spec 11) ----------
+const approvalsBack = (projectId: string) => `/projects/${projectId}/approvals`;
+const DECIDE_PATH: Record<string, (id: string) => string> = { BRD: (id) => `/documents/${id}/decision`, FSD: (id) => `/fsd/${id}/decision`, UIUX_DESIGN: (id) => `/design/${id}/decision` };
+
+/** Approve or request rework from the approval page (assigned approver, self-approval or Super Admin). */
+export async function decideApproval(projectId: string, type: string, docId: string, fd: FormData) {
+  const decision = str(fd, "decision") === "CHANGES" ? "CHANGES" : "APPROVE";
+  const path = DECIDE_PATH[type];
+  await mutate(approvalsBack(projectId), decision === "APPROVE" ? "Approved. Next: record the client's approval when it arrives" : "Rework requested; the team has been emailed", async () => {
+    if (!path) throw new Error("This document has no approval step");
+    return post(path(docId), { decision, note: str(fd, "note") || undefined });
+  });
+}
+
+export async function reassignApprover(projectId: string, docId: string, fd: FormData) {
+  await mutate(approvalsBack(projectId), "Approver changed; they have been emailed", () => post(`/documents/${docId}/approver`, { approverId: str(fd, "approverId"), note: str(fd, "note") || undefined }));
+}
+
+/** Records the client's approval (received outside Krama) from the approval page. */
+export async function recordClientApproval(projectId: string, type: string, docId: string, fd: FormData) {
+  const back = approvalsBack(projectId);
+  if (type === "BRD") {
+    await mutate(back, "Client approval of the BRD recorded; the FSD can be sent for approval", () => post(`/documents/${docId}/signoff`, signoffForm(fd)));
+  } else if (type === "FSD") {
+    await signoffFsd(projectId, docId, fd, back);
+  } else {
+    await mutate(back, "Client approval of the design recorded", () => post(`/design/${docId}/signoff`, signoffOf(fd)));
+  }
+}
+
+export async function saveApprovalSettings(fd: FormData) {
+  await mutate("/access", "Approval settings saved", () => patch(`/approvals/settings`, { superAdminCanApprove: fd.get("superAdminCanApprove") === "on" }));
 }
 
 // ---------- shared review helpers for later phases ----------
@@ -485,8 +528,8 @@ export async function saveDesignSettings(projectId: string, docId: string, fd: F
   await mutate(designBack(projectId), "Design system link saved", () => patch(`/design/${docId}/settings`, { designSystem: str(fd, "designSystem") }));
 }
 
-export async function submitDesign(projectId: string, docId: string) {
-  await mutate(designBack(projectId), "Design sent to the UI/UX Lead for approval", () => post(`/design/${docId}/submit`));
+export async function submitDesign(projectId: string, docId: string, fd?: FormData) {
+  await mutate(`/projects/${projectId}/approvals`, "Design sent for approval; the UI/UX Lead has been emailed", () => post(`/design/${docId}/submit`, { approverId: str0(fd, "approverId") }));
 }
 
 export async function decideDesign(projectId: string, docId: string, fd: FormData) {

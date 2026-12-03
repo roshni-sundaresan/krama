@@ -1,5 +1,7 @@
+import Link from "next/link";
 import { DESIGN_STATES, designBasisLabel, type DesignContent } from "@krama/shared";
 import { ChatPanel } from "@/components/chat-panel";
+import { ApprovalStatusNote, loadApprovals, SendForApprovalInline } from "@/components/approvals";
 import { AiRun } from "@/components/ai-run";
 import { outOfScope } from "@/components/scope";
 import { addDesignScreen, decideDesign, saveDesignScreen, saveDesignSettings, signoffDesign, startDesign, submitDesign } from "@/app/actions";
@@ -24,7 +26,9 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
   const blocked = await outOfScope(id, "design");
   if (blocked) return blocked;
   const user = await requireUser();
-  const ws = await load<Workspace>(`/projects/${id}/design`);
+  const [ws, approvals] = await Promise.all([load<Workspace>(`/projects/${id}/design`), loadApprovals(id)]);
+  const fsdApproval = approvals?.items.find((i) => i.type === "FSD");
+  const approval = approvals?.items.find((i) => i.type === "UIUX_DESIGN");
   if (!ws) return <NotFound />;
   const { project: p, basis, document: doc } = ws;
   const head = `${p.name} · Specification`;
@@ -50,7 +54,19 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
         ) : (p as { projectType?: string }).projectType === "BRAND_REFRESH" ? (
           <NotYet title="Design starts after the client signs off the brand brief" text="Complete the brand brief, get it approved by the BA Lead and record the client's sign-off first." href={`/projects/${id}/brand-brief`} linkLabel="Open brand brief" />
         ) : (
-          <NotYet title="Design starts after the client signs off the FSD" text="Get the FSD reviewed, approved by the BA Lead and signed off by the client first." href={`/projects/${id}/fsd`} linkLabel="Open FSD" />
+          <NotYet title="Design starts after the client signs off the FSD" text="Get the FSD reviewed, approved by the BA Lead and signed off by the client first." href={`/projects/${id}/fsd`} linkLabel="Open FSD"
+            extra={<>
+              {fsdApproval?.document && (
+                <p className="small" style={{ margin: 0 }}>
+                  FSD v{fsdApproval.document.version}: <b>{fsdApproval.document.statusLabel}</b>
+                  {fsdApproval.document.status === "IN_REVIEW" ? ` · waiting for ${fsdApproval.document.approver?.name ?? "the BA Lead"}` : ""}
+                  {fsdApproval.document.status === "APPROVED" ? " · waiting for the client's approval to be recorded" : ""}
+                  {fsdApproval.document.status === "DRAFT" ? " · not sent for approval yet" : ""}
+                  {fsdApproval.document.status === "CHANGES_REQUESTED" ? " · rework required" : ""}
+                </p>
+              )}
+              <Link className="btn primary" href={`/projects/${id}/approvals#FSD`} style={{ alignSelf: "flex-start" }}>Go to Approval Page</Link>
+            </>} />
         )}
         {/* the chat is available before the document exists too */}
         <ChatPanel projectId={id} page="design" path={`/projects/${id}/design`} />
@@ -67,14 +83,12 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
     <>
       <PageHead eyebrow={head} title={<StageTitle name="Design" version={doc.version} status={doc.status} findings={ws.findings} />}>
         <DownloadMenu label="Export" items={[...wordPdf(`/design/${doc.id}/export`), { label: "Markdown", hint: ".md", path: `/design/${doc.id}/export?format=md` }]} />
-        {editable && (
-          <form action={submitDesign.bind(null, id, doc.id)}>
-            <button className="btn primary" disabled={blocks > 0} aria-disabled={blocks > 0} title={blocks ? "Clear the blocking rules first" : undefined}>Submit for approval</button>
-          </form>
-        )}
+        <Link className="btn" href={`/projects/${id}/approvals#UIUX_DESIGN`}>Approval page</Link>
       </PageHead>
       <p className="muted" style={{ margin: "-10px 0 0" }}>Built from {designBasisLabel(c)}. {ready} of {c.screens.length} screens ready for hand-off.</p>
       <Flash searchParams={searchParams} />
+      <ApprovalStatusNote projectId={id} item={approval} />
+      {editable && <SendForApprovalInline item={approval} action={submitDesign.bind(null, id, doc.id)} blocked={blocks ? `Clear the ${blocks} blocking rule${blocks === 1 ? "" : "s"} first` : undefined} />}
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
 
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 320px", gap: 20, alignItems: "start" }} className="brdgrid">
@@ -150,7 +164,7 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
 
         <aside className="col" style={{ gap: 16 }}>
           <RuleChecks findings={ws.findings} passText="All design rules pass." />
-          <ApprovalCard approverLabel="UI/UX Lead" status={doc.status} approvedBy={ws.approvedBy} reviewNote={doc.reviewNote} canDecide={can(user, "design.approve")} action={decideDesign.bind(null, id, doc.id)} approveLabel="Approve design" />
+          <ApprovalCard approverLabel="UI/UX Lead" status={doc.status} approvedBy={ws.approvedBy} reviewNote={doc.reviewNote} canDecide={!!approval?.can.decide} action={decideDesign.bind(null, id, doc.id)} approveLabel="Approve design" />
           {(doc.status === "APPROVED" || doc.status === "CLIENT_SIGNED_OFF") && (
             <section className="card col">
               <h2>Client sign-off</h2>

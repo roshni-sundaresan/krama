@@ -197,11 +197,13 @@ enum CapabilityStatus {
 }
 
 model Tenant {
-  id            String   @id @default(cuid())
-  slug          String   @unique
-  name          String
-  entraTenantId String?  @unique
-  createdAt     DateTime @default(now())
+  id                   String   @id @default(cuid())
+  slug                 String   @unique
+  name                 String
+  entraTenantId        String?  @unique
+  /// Super Admins may approve or send back documents awaiting approval (an alternative route, not an extra stage).
+  superAdminCanApprove Boolean  @default(true)
+  createdAt            DateTime @default(now())
 
   users     User[]
   projects  Project[]
@@ -307,25 +309,25 @@ model Project {
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt
 
-  members      ProjectMember[]
-  sourceItems  SourceItem[]
-  requirements Requirement[]
-  findings     LensFinding[]
-  documents    Document[]
-  audits       DeepAudit[]
-  signoffs     ClientSignoff[]
-  decisions    Decision[]
-  packs        GuardrailPack[]
-  checklists   ChecklistConfirmation[]
-  checks       ProjectCheck[]
-  exceptions   GuardrailException[]
-  runs         WorkflowRun[]
-  tokenUsages  TokenUsage[]
+  members         ProjectMember[]
+  sourceItems     SourceItem[]
+  requirements    Requirement[]
+  findings        LensFinding[]
+  documents       Document[]
+  audits          DeepAudit[]
+  signoffs        ClientSignoff[]
+  decisions       Decision[]
+  packs           GuardrailPack[]
+  checklists      ChecklistConfirmation[]
+  checks          ProjectCheck[]
+  exceptions      GuardrailException[]
+  runs            WorkflowRun[]
+  tokenUsages     TokenUsage[]
+  /// Last change to the intake pack (form, uploads, notes, removals). A BRD or FSD generated before it is outdated.
+  intakeChangedAt DateTime?
 
   @@unique([tenantId, code])
   @@index([tenantId])
-  /// Last change to the intake pack (form, uploads, notes, removals). A BRD or FSD generated before it is outdated.
-  intakeChangedAt       DateTime?
 }
 
 model SourceItem {
@@ -355,15 +357,15 @@ model SourceItem {
   createdById          String
   createdAt            DateTime   @default(now())
 
-  chunks SourceChunk[]
+  chunks       SourceChunk[]
+  /// Set when the BA leaves this input out of drafting (kept for history and citations).
+  excludedAt   DateTime?
+  /// Removed by the BA. Kept (hidden from the list) only when an earlier BRD cites it.
+  removedAt    DateTime?
+  /// The newer upload that replaced this one.
+  replacedById String?
 
   @@index([tenantId, projectId])
-  /// Set when the BA leaves this input out of drafting (kept for history and citations).
-  excludedAt           DateTime?
-  /// Removed by the BA. Kept (hidden from the list) only when an earlier BRD cites it.
-  removedAt            DateTime?
-  /// The newer upload that replaced this one.
-  replacedById         String?
 }
 
 model SourceChunk {
@@ -428,28 +430,32 @@ model LensFinding {
 }
 
 model Document {
-  id           String       @id @default(cuid())
-  tenantId     String
-  projectId    String
-  project      Project      @relation(fields: [projectId], references: [id])
-  type         DocumentType
-  version      Int
-  status       DocStatus    @default(DRAFTING)
-  content      Json         @default("{}")
+  id            String       @id @default(cuid())
+  tenantId      String
+  projectId     String
+  project       Project      @relation(fields: [projectId], references: [id])
+  type          DocumentType
+  version       Int
+  status        DocStatus    @default(DRAFTING)
+  content       Json         @default("{}")
   /// Model, prompt template version, source versions, user and time (BRD-DG-07).
-  generation   Json         @default("{}")
-  submittedAt  DateTime?
-  approvedById String?
-  approvedAt   DateTime?
-  reviewNote   String?
-  createdById  String
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
+  generation    Json         @default("{}")
+  submittedAt   DateTime?
+  /// Who sent this version for approval, and the approver they chose (BA Lead for BRD and FSD, UI/UX Lead for design).
+  submittedById String?
+  approverId    String?
+  approvedById  String?
+  approvedAt    DateTime?
+  reviewNote    String?
+  createdById   String
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
 
-  requirements Requirement[]
-  findings     LensFinding[]
-  audits       DeepAudit[]
-  signoffs     ClientSignoff[]
+  requirements   Requirement[]
+  findings       LensFinding[]
+  audits         DeepAudit[]
+  signoffs       ClientSignoff[]
+  approvalEvents ApprovalEvent[]
 
   @@unique([projectId, type, version])
   @@index([tenantId, projectId])
@@ -471,6 +477,39 @@ model DeepAudit {
   createdAt       DateTime    @default(now())
 
   @@index([tenantId, projectId])
+}
+
+enum ApprovalAction {
+  SUBMITTED
+  RESUBMITTED
+  REASSIGNED
+  APPROVED
+  REWORK_REQUESTED
+  CLIENT_APPROVED
+  CLIENT_APPROVAL_WITHDRAWN
+}
+
+/// Approval history of a document: insert-only (a database trigger blocks updates and deletes), kept across versions.
+model ApprovalEvent {
+  id         String         @id @default(cuid())
+  tenantId   String
+  projectId  String
+  documentId String
+  document   Document       @relation(fields: [documentId], references: [id])
+  docType    DocumentType
+  version    Int
+  action     ApprovalAction
+  actorId    String
+  /// The approver assigned at this point (after a submission or reassignment).
+  approverId String?
+  /// For APPROVED and REWORK_REQUESTED: SELF (the submitter decided on their own work), LEAD (the assigned approver) or SUPER_ADMIN.
+  route      String?
+  note       String?
+  data       Json           @default("{}")
+  createdAt  DateTime       @default(now())
+
+  @@index([tenantId, projectId])
+  @@index([documentId])
 }
 
 model ClientSignoff {
@@ -774,21 +813,21 @@ model QcSignoff {
 /// A standing instruction Krama applies to AI steps ("Always include negative and edge-case test cases").
 /// ORG applies to every project; PROJECT to one project. Every change is kept in AiMemoryVersion.
 model AiMemory {
-  id           String   @id @default(cuid())
+  id           String    @id @default(cuid())
   tenantId     String
   scope        String
   projectId    String?
   text         String
   /// Krama tasks it applies to (brd, fsd, audit, design, apispec, testcases); empty = all.
-  capabilities String[] @default([])
-  active       Boolean  @default(true)
+  capabilities String[]  @default([])
+  active       Boolean   @default(true)
   /// Deleted instructions are kept (hidden) so their history stays auditable.
   deletedAt    DateTime?
-  version      Int      @default(1)
+  version      Int       @default(1)
   createdById  String
   updatedById  String
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   versions AiMemoryVersion[]
 

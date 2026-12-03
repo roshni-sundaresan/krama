@@ -83,12 +83,17 @@ export function SignoffForm({ owner, action }: { owner: string; action: (fd: For
 }
 
 /** Shown before a phase can start. */
-export function NotYet({ title, text, href, linkLabel }: { title: string; text: string; href: string; linkLabel: string }) {
+export function NotYet({ title, text, href, linkLabel, extra }: { title: string; text: string; href: string; linkLabel: string; extra?: ReactNode }) {
   return (
     <section className="card col" style={{ maxWidth: 760 }}>
       <h2>{title}</h2>
       <p className="muted" style={{ margin: 0 }}>{text}</p>
-      <Link className="btn" href={href} style={{ alignSelf: "flex-start" }}>{linkLabel}</Link>
+      {extra ? (
+        <div className="col" style={{ gap: 8 }}>
+          {extra}
+          <Link className="btn" href={href} style={{ alignSelf: "flex-start" }}>{linkLabel}</Link>
+        </div>
+      ) : <Link className="btn" href={href} style={{ alignSelf: "flex-start" }}>{linkLabel}</Link>}
     </section>
   );
 }

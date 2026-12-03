@@ -1,8 +1,9 @@
 import { stageGuardrailCheck } from "@krama/shared";
 import { NotifyService } from "../notify/notify.module.js";
+import { ApprovalsService } from "../approvals/approvals.module.js";
 import { ConflictException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { Document as Doc, DocumentType, Phase, Prisma } from "@prisma/client";
-import { pagesInScope, PROJECT_TYPE_LABELS, type FsdContent, type FsdFinding, type ProjectPage, type ProjectType, type SignoffInput } from "@krama/shared";
+import { isApprovalDocType, pagesInScope, PROJECT_TYPE_LABELS, type FsdContent, type FsdFinding, type ProjectPage, type ProjectType, type SignoffInput } from "@krama/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import { ProjectsService } from "../projects/projects.service.js";
@@ -25,6 +26,7 @@ export class StageDocs {
     readonly audit: AuditService,
     readonly projects: ProjectsService,
     private readonly notify: NotifyService,
+    private readonly approvals: ApprovalsService,
   ) {}
 
   latest(projectId: string, type: DocumentType) {
@@ -106,18 +108,22 @@ export class StageDocs {
     return { documentId: doc.id, version };
   }
 
-  async submit(user: AuthUser, doc: Doc, label: string, findings: FsdFinding[], code: string, action: string) {
+  /** Send for approval. For the UI/UX design the sender chooses the UI/UX Lead who approves it (spec 11). */
+  async submit(user: AuthUser, doc: Doc, label: string, findings: FsdFinding[], code: string, action: string, approverId?: string) {
     this.assertEditable(doc, label);
+    const approver = isApprovalDocType(doc.type) ? await this.approvals.chooseApprover(user, doc, approverId) : null;
     const blocks = findings.filter((f) => f.level === "BLOCK");
     if (blocks.length) problem(`Fix the blocking rules first: ${blocks.map((b) => `${b.ruleId} (${b.refs.length})`).join(", ")}`, HttpStatus.CONFLICT, code);
-    await this.prisma.document.update({ where: { id: doc.id }, data: { status: "IN_REVIEW", submittedAt: new Date() } });
+    const sent = await this.prisma.document.update({ where: { id: doc.id }, data: { status: "IN_REVIEW", submittedAt: new Date() } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action, entityType: "document", entityId: doc.id, projectId: doc.projectId, data: { version: doc.version } });
-    return { submitted: true };
+    await this.approvals.submitted(user, sent, approver);
+    return { submitted: true, approverId: approver };
   }
 
   async decide(user: AuthUser, doc: Doc, label: string, input: { decision: "APPROVE" | "CHANGES"; note?: string }, actionPrefix: string) {
     if (doc.status !== "IN_REVIEW") throw new ConflictException(`Only a ${label} in review can be decided`);
     if (input.decision === "CHANGES" && !input.note?.trim()) problem("Say what needs to change", HttpStatus.BAD_REQUEST, "NOTE-REQUIRED");
+    const route = await this.approvals.assertCanDecide(user, doc);
     if (input.decision === "APPROVE")
       await this.prisma.document.updateMany({ where: { projectId: doc.projectId, type: doc.type, id: { not: doc.id }, status: { in: ["APPROVED", "CLIENT_SIGNED_OFF"] } }, data: { status: "SUPERSEDED" } });
     const updated = await this.prisma.document.update({
@@ -126,7 +132,8 @@ export class StageDocs {
         ? { status: "APPROVED", approvedById: user.id, approvedAt: new Date(), reviewNote: input.note ?? null }
         : { status: "CHANGES_REQUESTED", reviewNote: input.note },
     });
-    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: `${actionPrefix}.${input.decision === "APPROVE" ? "approved" : "changes_requested"}`, entityType: "document", entityId: doc.id, projectId: doc.projectId, data: { version: doc.version, note: input.note ?? "" } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: `${actionPrefix}.${input.decision === "APPROVE" ? "approved" : "changes_requested"}`, entityType: "document", entityId: doc.id, projectId: doc.projectId, data: { version: doc.version, note: input.note ?? "", route } });
+    await this.approvals.decided(user, doc, input.decision, route, input.note);
     if (input.decision === "CHANGES") {
       const page = ({ BRAND_BRIEF: "brand-brief", UIUX_DESIGN: "design", API_SPEC: "api-spec", TEST_CASES: "test-cases" } as Record<string, string>)[doc.type] ?? "";
       void this.notify.changesRequested({ actor: user, projectId: doc.projectId, what: label, version: doc.version, note: input.note!, page });
@@ -142,6 +149,7 @@ export class StageDocs {
       return row;
     });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action, entityType: "document", entityId: doc.id, projectId: doc.projectId, data: { signedBy: input.signedByEmail } });
+    await this.approvals.clientApproval(user, doc, false, input);
     return s;
   }
 

@@ -1,5 +1,6 @@
 import { ROLES, ROLE_LABELS, type Role } from "@krama/shared";
-import { addUser, updateUser } from "@/app/actions";
+import { addUser, saveApprovalSettings, updateUser } from "@/app/actions";
+import { PendingButton } from "@/components/pending-button";
 import Link from "next/link";
 import { ActionsMenu } from "@/components/menu";
 import { MultiSelect } from "@/components/multi-select";
@@ -23,13 +24,27 @@ export default async function AccessPage({ searchParams }: { searchParams: SP })
       </>
     );
   }
-  const [users, log] = await Promise.all([api<U[]>("/access/users"), api<Log[]>("/access/log")]);
+  const [users, log, approval] = await Promise.all([api<U[]>("/access/users"), api<Log[]>("/access/log"), api<{ superAdminCanApprove: boolean }>("/approvals/settings")]);
 
   return (
     <>
       <PageHead eyebrow="Admin" title="Access administration" />
       <p className="muted" style={{ margin: "-10px 0 0" }}>Only @idealake.com accounts can be given access. Sign-in is through Microsoft; Krama has no passwords. A role change applies on the person&apos;s next click.</p>
       <Flash searchParams={searchParams} />
+
+      <section className="card col" id="approval-settings">
+        <h2>Approval settings</h2>
+        <form action={saveApprovalSettings} className="col" style={{ gap: 8 }}>
+          <label className="small" style={{ display: "flex", flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
+            <input type="checkbox" name="superAdminCanApprove" defaultChecked={approval.superAdminCanApprove} style={{ marginTop: 3 }} />
+            <span>
+              <b>Super Admins can approve</b>: approve, request rework on, or change the approver of any BRD, FSD or UI/UX design waiting for approval.
+              <span className="tiny muted" style={{ display: "block" }}>An alternative route for when the approver is unavailable or an escalation is needed, not an extra approval stage. Recorded as Super Admin approval. Client approval is always recorded separately.</span>
+            </span>
+          </label>
+          <PendingButton className="btn sm" pendingText="Saving…" style={{ alignSelf: "flex-start" }}>Save approval settings</PendingButton>
+        </form>
+      </section>
 
       <section className="card flush">
         <div style={{ padding: "16px 20px" }}><h2>People and roles ({users.length})</h2></div>

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ChatPanel } from "@/components/chat-panel";
+import { ApprovalStatusNote, ApproverSelect, loadApprovals } from "@/components/approvals";
 import { AiRun } from "@/components/ai-run";
 import { WorkflowSteps } from "@/components/workflow-steps";
 import { outOfScope } from "@/components/scope";
@@ -17,8 +18,8 @@ import type { Finding, Requirement, Workspace } from "@/lib/types";
 
 const REQ_SECTION: Record<string, Requirement["type"]> = { "Functional requirements": "FUNCTIONAL", "Non-functional requirements": "NON_FUNCTIONAL", Constraints: "CONSTRAINT" };
 const STATUS: Record<string, [string, Tone]> = {
-  DRAFTING: ["Drafting", "info"], DRAFT: ["Draft", "grey"], IN_REVIEW: ["With BA Lead", "info"], CHANGES_REQUESTED: ["Changes requested", "warn"],
-  APPROVED: ["Approved", "ok"], CLIENT_SIGNED_OFF: ["Client signed off", "ok"], SUPERSEDED: ["Superseded", "grey"],
+  DRAFTING: ["Drafting", "info"], DRAFT: ["Draft", "grey"], IN_REVIEW: ["Pending approval", "info"], CHANGES_REQUESTED: ["Rework required", "warn"],
+  APPROVED: ["BA Lead approved", "ok"], CLIENT_SIGNED_OFF: ["Client approved", "ok"], SUPERSEDED: ["Superseded", "grey"],
 };
 const sevTone = (s: string): Tone => (s === "CRITICAL_BLOCKER" || s === "HIGH" ? "block" : s === "MEDIUM" ? "warn" : "grey");
 
@@ -27,11 +28,13 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
   const blocked = await outOfScope(id, "brd");
   if (blocked) return blocked;
   const user = await requireUser();
-  const [ws, fws] = await Promise.all([
+  const [ws, fws, approvals] = await Promise.all([
     load<Workspace>(`/projects/${id}/brd`),
     load<{ document: { id: string; version: number; status: string; content: { brdVersion: number; functions: unknown[]; screens: unknown[] } } | null; brdNewer?: boolean }>(`/projects/${id}/fsd`).catch(() => null),
+    loadApprovals(id),
   ]);
   const fsd = fws?.document ?? null;
+  const approval = approvals?.items.find((i) => i.type === "BRD");
   if (!ws) return <NotFound />;
   const { project: p, document: doc, requirements, findings, sources, run, engine } = ws;
   const editor = can(user, "brd.draft");
@@ -175,11 +178,13 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           <AiRun projectId={id} task="brd" label="Regenerate BRD + FSD" primary={false} action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} title={editable ? "Writes a new BRD and FSD version from the intake pack; this version stays in the history" : `BRD v${doc.version} is ${doc.status.toLowerCase().replace(/_/g, " ")}: a new draft version is written; ${doc.status === "IN_REVIEW" ? "the review is withdrawn" : "this version stays in force until the new one is approved"}`} />
         )}
         {editable && can(user, "brd.submit") && (
-          <AiRun projectId={id} task="audit" label="Run Deep Audit & submit" action={submitBrd.bind(null, id, doc.id)} back={`/projects/${id}/brd`} searchParams={searchParams} />
+          <AiRun projectId={id} task="audit" dialogKey="send-brd" label={doc.status === "CHANGES_REQUESTED" ? "Resubmit for approval" : "Send for approval"} title="Runs the Deep Audit, then sends the BRD to the approver you choose" action={submitBrd.bind(null, id, doc.id)} back={`/projects/${id}/brd`} searchParams={searchParams}
+            fields={<ApproverSelect candidates={approval?.candidates ?? []} role="BA Lead" defaultId={approval?.history.find((h) => h.approver)?.approver?.id} />} />
         )}
-        {!editable && <Link href={`/projects/${id}/audit`} className="btn primary">Deep Audit & approval</Link>}
+        {!editable && <Link href={`/projects/${id}/approvals#BRD`} className="btn primary">Approval page</Link>}
       </PageHead>
       <Flash searchParams={searchParams} />
+      <ApprovalStatusNote projectId={id} item={approval} />
       <WorkflowSteps projectId={id} active="brd" />
       {(fsd ? (
         <div className="notice ok between" style={{ gap: 8 }}>

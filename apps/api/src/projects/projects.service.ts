@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import type { Prisma, Project } from "@prisma/client";
-import { can, FSD_REVIEW_ROLES, hasEntityType, pagesInScope, PHASE_LABELS, PHASES, type CreateProjectInput, type Phase } from "@krama/shared";
+import { can, FSD_REVIEW_ROLES, hasEntityType, isSuperAdmin, type Role, pagesInScope, PHASE_LABELS, PHASES, type CreateProjectInput, type Phase } from "@krama/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import type { AuthUser } from "../common/auth-user.js";
@@ -336,9 +336,16 @@ export class ProjectsService {
     const items: { role: string; title: string; projectId: string; projectCode: string; href: string }[] = [];
     const projects = await this.prisma.project.findMany({ where, include: STATE_INCLUDE });
     const byId = new Map(projects.map((p) => [p.id, p]));
-    if (can(user.roles, "brd.approve")) {
-      const docs = await this.prisma.document.findMany({ where: { project: where, type: "BRD", status: "IN_REVIEW" } });
-      for (const d of docs) items.push({ role: "BA Lead", title: `Approve BRD v${d.version}`, projectId: d.projectId, projectCode: byId.get(d.projectId)?.code ?? "", href: `/projects/${d.projectId}/audit` });
+    // Approvals wait on the approver chosen when the document was sent (spec 11); older ones on anyone with the role.
+    const assignedToMe = (d: { approverId: string | null; submittedById: string | null }, role: Role) => d.approverId === user.id || (!d.approverId && user.roles.includes(role));
+    {
+      const docs = await this.prisma.document.findMany({ where: { project: where, type: "BRD", status: { in: ["IN_REVIEW", "APPROVED"] } } });
+      for (const d of docs) {
+        if (d.status === "IN_REVIEW" && assignedToMe(d, "BALead"))
+          items.push({ role: "BA Lead", title: `${d.submittedById === user.id ? "Approve your own" : "Approve"} BRD v${d.version}`, projectId: d.projectId, projectCode: byId.get(d.projectId)?.code ?? "", href: `/projects/${d.projectId}/approvals` });
+        if (d.status === "APPROVED" && can(user.roles, "client.approve") && !isSuperAdmin(user.roles))
+          items.push({ role: "BA Lead", title: `Record the client's approval of BRD v${d.version}`, projectId: d.projectId, projectCode: byId.get(d.projectId)?.code ?? "", href: `/projects/${d.projectId}/approvals` });
+      }
     }
     if (can(user.roles, "pack.approve")) {
       const packs = await this.prisma.guardrailPack.findMany({ where: { project: where, status: "SUBMITTED" } });
@@ -378,14 +385,17 @@ export class ProjectsService {
         if (d.type === "FSD") {
           const mine = FSD_REVIEW_ROLES.filter((r) => user.roles.includes(r) && !fsdReviews.some((x) => x.documentId === d.id && x.version === d.version && x.role === r));
           if (mine.length) push("Reviewer", `Review ${label}`, d);
-          const allOk = FSD_REVIEW_ROLES.every((r) => fsdReviews.some((x) => x.documentId === d.id && x.version === d.version && x.role === r && x.verdict === "OK"));
-          if (allOk && can(user.roles, "fsd.approve")) push("BA Lead", `Approve ${label}`, d);
+          if (assignedToMe(d, "BALead")) items.push({ role: "BA Lead", title: `Approve ${label}`, projectId: d.projectId, projectCode: byId.get(d.projectId)?.code ?? "", href: `/projects/${d.projectId}/approvals` });
+        } else if (d.type === "UIUX_DESIGN") {
+          if (assignedToMe(d, "UIUXLead")) items.push({ role: "UI/UX Lead", title: `Approve ${label}`, projectId: d.projectId, projectCode: byId.get(d.projectId)?.code ?? "", href: `/projects/${d.projectId}/approvals` });
         } else {
           const perm = ({ UIUX_DESIGN: "design.approve", API_SPEC: "api.approve", TEST_CASES: "tests.approve", BRAND_BRIEF: "brd.approve" } as const)[d.type as "UIUX_DESIGN"];
           const role = ({ UIUX_DESIGN: "UI/UX Lead", API_SPEC: "Tech Architect", TEST_CASES: "Lead Tester", BRAND_BRIEF: "BA Lead" } as Record<string, string>)[d.type]!;
           if (perm && can(user.roles, perm)) push(role, `Approve ${label}`, d);
         }
-      } else if (d.status === "APPROVED" && ["FSD", "UIUX_DESIGN", "BRAND_BRIEF"].includes(d.type) && can(user.roles, "signoff.record")) {
+      } else if (d.status === "APPROVED" && d.type === "FSD" && can(user.roles, "client.approve") && !isSuperAdmin(user.roles)) {
+        push("BA Lead", `Record the client's approval of ${label}`, d);
+      } else if (d.status === "APPROVED" && ["UIUX_DESIGN", "BRAND_BRIEF"].includes(d.type) && can(user.roles, "signoff.record")) {
         push("BA", `Record the client's sign-off on ${label}`, d);
       } else if (d.status === "CHANGES_REQUESTED") {
         const perm = ({ FSD: "fsd.draft", UIUX_DESIGN: "design.edit", API_SPEC: "api.edit", TEST_CASES: "tests.edit", BRAND_BRIEF: "brd.draft" } as const)[d.type as "FSD"];

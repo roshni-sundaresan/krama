@@ -25,6 +25,7 @@ import { AiRunModule } from "./ai-run/ai-run.module.js";
 import { NotifyModule } from "./notify/notify.module.js";
 import { MemoryModule } from "./memory/memory.module.js";
 import { ChatModule } from "./chat/chat.module.js";
+import { ApprovalsModule } from "./approvals/approvals.module.js";
 
 @Global()
 @Module({ providers: [{ provide: APP_CONFIG, useFactory: () => loadConfig() }], exports: [APP_CONFIG] })
@@ -54,7 +55,7 @@ class HealthController {
     DesignModule,
     ApiSpecModule,
     TestCasesModule,
-    TestingModule, AiRunModule, NotifyModule, MemoryModule, ChatModule, GuardrailsModule, PacksModule, DevModule],
+    TestingModule, AiRunModule, NotifyModule, MemoryModule, ChatModule, ApprovalsModule, GuardrailsModule, PacksModule, DevModule],
   controllers: [HealthController],
 })
 export class AppModule {}

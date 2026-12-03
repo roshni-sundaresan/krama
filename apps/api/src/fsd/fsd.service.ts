@@ -1,4 +1,7 @@
 import { NotifyService } from "../notify/notify.module.js";
+import { ApprovalsService } from "../approvals/approvals.module.js";
+import { StorageService } from "../storage/storage.service.js";
+import { randomUUID } from "node:crypto";
 import { assertInScope } from "../common/stage-docs.js";
 import { BadRequestException, ConflictException, ForbiddenException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { Document as Doc, Prisma } from "@prisma/client";
@@ -46,6 +49,8 @@ export class FsdService {
     private readonly projects: ProjectsService,
     private readonly ai: AiRunService,
     private readonly notify: NotifyService,
+    private readonly approvals: ApprovalsService,
+    private readonly storage: StorageService,
   ) {}
 
   /**
@@ -268,15 +273,18 @@ export class FsdService {
 
   // ---------- review and approval ----------
 
-  async submit(user: AuthUser, documentId: string) {
+  /** Send for approval to the chosen BA Lead (the sender themselves when a BA Lead approves their own FSD). */
+  async submit(user: AuthUser, documentId: string, approverId?: string) {
     const doc = await this.docForUser(user, documentId);
     this.assertEditable(doc);
+    const approver = await this.approvals.chooseApprover(user, doc, approverId);
     const brd = await this.signedOffBrd(doc.projectId);
     const blocks = runFsdRuleChecks(fsdContent(doc), brd ? await this.frCodes(brd.id) : []).filter((f) => f.level === "BLOCK");
     if (blocks.length) problem(`Fix the blocking rules first: ${blocks.map((b) => `${b.ruleId} (${b.refs.length})`).join(", ")}`, HttpStatus.CONFLICT, "FSD-BLOCKED");
-    await this.prisma.document.update({ where: { id: documentId }, data: { status: "IN_REVIEW", submittedAt: new Date() } });
+    const sent = await this.prisma.document.update({ where: { id: documentId }, data: { status: "IN_REVIEW", submittedAt: new Date() } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.submitted", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { version: doc.version } });
-    return { submitted: true };
+    await this.approvals.submitted(user, sent, approver);
+    return { submitted: true, approverId: approver, self: approver === user.id };
   }
 
   async review(user: AuthUser, documentId: string, input: { verdict: "OK" | "CHANGES"; note?: string; role?: FsdReviewRole }) {
@@ -294,17 +302,21 @@ export class FsdService {
     return { role, verdict: input.verdict };
   }
 
-  /** BA Lead decision; approval needs an OK from all three reviewers on this version. */
+  /**
+   * The approver's decision (the chosen BA Lead, the sender for self-approval, or a Super Admin). The three reviews
+   * (Lead Architect, UI/UX Lead, QA Lead) are advice shown to the approver; they no longer hold up approval.
+   */
   async decide(user: AuthUser, documentId: string, input: { decision: "APPROVE" | "CHANGES"; note?: string }) {
     const doc = await this.docForUser(user, documentId);
     if (doc.status !== "IN_REVIEW") throw new ConflictException("Only an FSD in review can be decided");
     if (input.decision === "CHANGES" && !input.note?.trim()) throw new BadRequestException("Say what needs to change");
+    const route = await this.approvals.assertCanDecide(user, doc);
+    let reviewsMissing: string[] = [];
     if (input.decision === "APPROVE") {
       const brd = await this.prisma.document.findFirst({ where: { projectId: doc.projectId, type: "BRD", status: { in: ["APPROVED", "CLIENT_SIGNED_OFF"] } } });
       if (!brd) throw new ConflictException("Approve the BRD first; the FSD is approved after the BRD it is built from");
       const reviews = await this.prisma.documentReview.findMany({ where: { documentId, version: doc.version }, orderBy: { createdAt: "desc" } });
-      const missing = FSD_REVIEW_ROLES.filter((r: FsdReviewRole) => reviews.find((x) => x.role === r)?.verdict !== "OK");
-      if (missing.length) throw new ConflictException(`Waiting for an OK from: ${missing.map((r) => FSD_REVIEW_LABELS[r].split(" (")[0]).join(", ")}`);
+      reviewsMissing = FSD_REVIEW_ROLES.filter((r: FsdReviewRole) => reviews.find((x) => x.role === r)?.verdict !== "OK").map((r) => FSD_REVIEW_LABELS[r].split(" (")[0]!);
     }
     const updated = await this.prisma.document.update({
       where: { id: documentId },
@@ -312,23 +324,30 @@ export class FsdService {
         ? { status: "APPROVED", approvedById: user.id, approvedAt: new Date(), reviewNote: input.note ?? null }
         : { status: "CHANGES_REQUESTED", reviewNote: input.note },
     });
-    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: input.decision === "APPROVE" ? "fsd.approved" : "fsd.changes_requested", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { version: doc.version, note: input.note ?? "" } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: input.decision === "APPROVE" ? "fsd.approved" : "fsd.changes_requested", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { version: doc.version, note: input.note ?? "", route, ...(reviewsMissing.length ? { approvedWithoutReviewOk: reviewsMissing.join(", ") } : {}) } });
+    await this.approvals.decided(user, doc, input.decision, route, input.note);
     if (input.decision === "CHANGES") void this.notify.changesRequested({ actor: user, projectId: doc.projectId, what: "FSD", version: doc.version, note: input.note!, page: "fsd" });
     return updated;
   }
 
-  async recordSignoff(user: AuthUser, documentId: string, input: SignoffInput) {
+  async recordSignoff(user: AuthUser, documentId: string, input: SignoffInput, evidence?: Express.Multer.File) {
     const doc = await this.docForUser(user, documentId);
     if (doc.status !== "APPROVED") throw new ConflictException("Client sign-off can be recorded only for an approved FSD");
     const brdSigned = await this.prisma.document.findFirst({ where: { projectId: doc.projectId, type: "BRD", status: "CLIENT_SIGNED_OFF" } });
     if (!brdSigned) throw new ConflictException("Record the client's sign-off on the BRD first (they can sign both the same day)");
+    let evidenceKey: string | undefined;
+    if (evidence) {
+      evidenceKey = `${user.tenantId}/${doc.projectId}/signoff/${randomUUID()}-${evidence.originalname.replace(/[^\w.-]/g, "_")}`;
+      await this.storage.put(evidenceKey, evidence.buffer, evidence.mimetype);
+    }
     const s = await this.prisma.$transaction(async (tx) => {
-      const row = await tx.clientSignoff.create({ data: { tenantId: user.tenantId, projectId: doc.projectId, documentId, ...input, recordedById: user.id } });
+      const row = await tx.clientSignoff.create({ data: { tenantId: user.tenantId, projectId: doc.projectId, documentId, ...input, evidenceKey, evidenceName: evidence?.originalname, recordedById: user.id } });
       await tx.document.update({ where: { id: documentId }, data: { status: "CLIENT_SIGNED_OFF" } });
       await tx.project.update({ where: { id: doc.projectId }, data: { phase: "DESIGN" } });
       return row;
     });
-    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.client_signoff_recorded", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { signedBy: input.signedByEmail } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.client_signoff_recorded", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { signedBy: input.signedByEmail, evidence: Boolean(evidence) } });
+    await this.approvals.clientApproval(user, doc, false, { ...input, evidence: Boolean(evidence) });
     return s;
   }
 

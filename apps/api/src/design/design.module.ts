@@ -118,9 +118,9 @@ export class DesignService {
     return this.s.save(user, doc, c, "design.settings_saved", {});
   }
 
-  async submit(user: AuthUser, id: string) {
+  async submit(user: AuthUser, id: string, approverId?: string) {
     const doc = await this.s.docForUser(user, id, "UIUX_DESIGN", LABEL);
-    return this.s.submit(user, doc, LABEL, await this.checks(doc.projectId, doc.content as unknown as DesignContent), "DESIGN-BLOCKED", "design.submitted");
+    return this.s.submit(user, doc, LABEL, await this.checks(doc.projectId, doc.content as unknown as DesignContent), "DESIGN-BLOCKED", "design.submitted", approverId);
   }
 
   async decide(user: AuthUser, id: string, input: { decision: "APPROVE" | "CHANGES"; note?: string }) {
@@ -182,7 +182,7 @@ export class DesignController {
   @Post("design/:id/submit")
   @HttpCode(200)
   @RequirePermission("design.edit")
-  submit(@CurrentUser() u: AuthUser, @Param("id") id: string) { return this.d.submit(u, id); }
+  submit(@CurrentUser() u: AuthUser, @Param("id") id: string, @Body() b: { approverId?: string } | undefined) { return this.d.submit(u, id, typeof b?.approverId === "string" ? b.approverId : undefined); }
 
   @Post("design/:id/decision")
   @HttpCode(200)
