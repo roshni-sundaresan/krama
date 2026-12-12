@@ -97,14 +97,29 @@ SYSTEM = {
     '"integrations":[{"system":str,"purpose":str,"direction":"INBOUND|OUTBOUND|BOTH","data":str,"fallback":str}],'
     '"nonFunctional":[{"nfrId":"NFR-001","behaviour":str}],"openQuestions":[str]}}',
     "draft_design": COMMON
-    + " You are a senior UI/UX designer. For every screen in input_data.screens (from the signed-off FSD in "
-    "input_data.fsd), write a design brief a designer can build in Figma: layout (regions and hierarchy), components "
+    + " You are a senior UI/UX designer. Read input_data.basis to know what to design from. "
+    "FSD: input_data.screens are the FSD's screens and input_data.fsd holds the FSD; design each screen. "
+    "BRD: input_data.brd holds the BRD and there is no screen list; propose the screens the BRD's requirements and "
+    "flows need, then design each. INTAKE: input_data.sources holds the client's masked documents and no BRD or FSD "
+    "exists; propose the screens the product needs, then design each. "
+    "For every screen write a design brief a designer can build in Figma: layout (regions and hierarchy), components "
     "(from a standard design system), content (labels, help text, empty-state text), interactions, what each of the "
     "empty, loading, error and success states shows, and accessibility notes (focus order, labels, contrast, "
     "screen-reader text; WCAG 2.2 AA when project.accessibilityRequired or project.government). Apply the DESIGN "
     "guardrails in input_data.guardrails (for example tokens only, all four states)." + DETAIL + " Schema: "
-    '{"screens":[{"scrId":"SCR-001","layout":str,"components":str,"content":str,"interactions":str,'
-    '"stateNotes":[str],"a11yNotes":str}]}',
+    '{"screens":[{"scrId":"SCR-001","title":str,"functionIds":["FN-001"],"layout":str,"components":str,"content":str,'
+    '"interactions":str,"stateNotes":[str],"a11yNotes":str}]}',
+    "draft_screen_visual": COMMON
+    + " You are a senior UI designer. Draw ONE screen of the product as it will look, from input_data.screen (title, "
+    "design brief, fields), input_data.lookAndFeel (the brand colours, fonts and style the team wants) and "
+    "input_data.otherScreens (so navigation matches). Output one complete, self-contained HTML document in "
+    "'html': inline <style> only; NO <script>, NO external files, fonts, images or links (use CSS, gradients and "
+    "inline SVG for icons and illustrations; system font stack unless the look and feel names a font). Show the "
+    "success state with realistic sample content for this product, a header with navigation, the main content and "
+    "a footer where a website would have one. Make it responsive (works from 360px to 1280px wide), use CSS "
+    "variables for the colours, spacing and type so the tokens are visible, keep contrast WCAG 2.2 AA, and label "
+    "every form control. Apply input_data.feedback when given. Keep the HTML under 30000 characters. Schema: "
+    '{"html":str,"summary":str}',
     "draft_api_spec": COMMON
     + " You are a senior API architect. Write the REST API contract for the signed-off FSD in input_data.fsd. "
     "Every function is served by at least one endpoint (functionIds); every integration has a contract (intId). "
@@ -140,11 +155,15 @@ SYSTEM = {
     "regenerate_brd (text = the change request; also redrafts the FSD); "
     "regenerate_fsd (text = the change request); regenerate_design, regenerate_apispec, regenerate_testcases "
     "(text = the change request for the UI/UX design brief, API specification or test cases); "
+    "redraw_screen (the person is not happy with one page of the design or wants an enhancement there: screen = its "
+    "id from input_data.context.designScreens such as DSN-003, text = the change to make on that page); "
+    "redraw_design (an overall look-and-feel change for the whole site, such as colours, fonts, density or style: "
+    "text = the change; the person then redraws all screens from the Design page); "
     "pause, resume, stop (BRD drafting). input_data.context.currentPage says which Krama page the person is on "
     '(brd, fsd, design, api-spec, test-cases or chat): when they say "this" or "here", they mean that document. '
     "Propose remember whenever the "
     "person states a lasting preference or standard, or asks you to remember something. Output ONLY one JSON object: "
-    '{"reply":str,"actions":[{"type":"remember|regenerate_brd|regenerate_fsd|pause|resume|stop","text":str,'
+    '{"reply":str,"actions":[{"type":"remember|regenerate_brd|regenerate_fsd|redraw_screen|redraw_design|pause|resume|stop","screen":str,"text":str,'
     '"scope":"PROJECT|ORG","capabilities":[str]}]}',
     "deep_audit": "You are a Principal Enterprise Business Architect and Commercial Scope Auditor. "
     "Audit the BRD in input_data.document (with input_data.requirements and input_data.findings) and output ONLY "

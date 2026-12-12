@@ -122,15 +122,24 @@ export function mergeFsd(parts: (Raw | null)[]): Raw | null {
     );
     for (const i of list(p.integrations)) {
       const k = norm(String(i.system ?? ""));
-      if (k && !seenInt.has(k)) (seenInt.add(k), (out.integrations as Raw[]).push(i));
+      if (k && !seenInt.has(k)) {
+        seenInt.add(k);
+        (out.integrations as Raw[]).push(i);
+      }
     }
     for (const n of list(p.nonFunctional)) {
       const k = String(n.nfrId ?? "") || norm(String(n.behaviour ?? ""));
-      if (k && !seenNfr.has(k)) (seenNfr.add(k), (out.nonFunctional as Raw[]).push(n));
+      if (k && !seenNfr.has(k)) {
+        seenNfr.add(k);
+        (out.nonFunctional as Raw[]).push(n);
+      }
     }
     for (const q of Array.isArray(p.openQuestions) ? p.openQuestions : []) {
       const k = norm(String(q));
-      if (k && !seenQ.has(k)) (seenQ.add(k), (out.openQuestions as unknown[]).push(q));
+      if (k && !seenQ.has(k)) {
+        seenQ.add(k);
+        (out.openQuestions as unknown[]).push(q);
+      }
     }
   });
   return out;

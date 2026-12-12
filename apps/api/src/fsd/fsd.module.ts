@@ -107,6 +107,14 @@ export class FsdController {
     return this.fsd.upsertIntegration(user, id, intId, body);
   }
 
+  /** Re-runs the FSD rules on the current content and records the result (the guardrail note on the FSD screen). */
+  @Post("fsd/:id/guardrails/check")
+  @HttpCode(200)
+  @RequirePermission("fsd.draft")
+  recheckGuardrails(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.fsd.recheckGuardrails(user, id);
+  }
+
   @Post("fsd/:id/submit")
   @HttpCode(200)
   @RequirePermission("fsd.draft")

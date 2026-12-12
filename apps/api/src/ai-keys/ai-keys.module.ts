@@ -87,6 +87,41 @@ export class AiKeysService {
     }
   }
 
+  /** Optional Figma connection: checks the token with Figma, then stores it encrypted. Never returned. */
+  async saveFigmaToken(user: AuthUser, token: string) {
+    const t = token.trim();
+    if (t.length < 20 || /\s/.test(t)) throw new BadRequestException("This does not look like a Figma access token (create one in Figma: Settings → Security → Personal access tokens).");
+    let handle: string | null = null;
+    try {
+      const r = await fetch("https://api.figma.com/v1/me", { headers: { "X-Figma-Token": t }, signal: AbortSignal.timeout(10_000) });
+      if (r.status === 403 || r.status === 401) throw new BadRequestException("Figma did not accept this token. Check it and the scopes (file content: read).");
+      if (r.ok) handle = ((await r.json()) as { handle?: string }).handle ?? null;
+    } catch (e) {
+      if (e instanceof BadRequestException) throw e; // Figma unreachable: saved unchecked, checked on first use
+    }
+    const data = { tokenEnc: this.encrypt(t), hint: t.slice(-4), handle };
+    await this.prisma.userFigmaToken.upsert({ where: { userId: user.id }, create: { userId: user.id, ...data }, update: data });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "figma.token_saved", entityType: "user", entityId: user.id, data: { verified: !!handle } });
+    return this.figmaStatus(user);
+  }
+
+  async figmaStatus(user: AuthUser) {
+    const k = await this.prisma.userFigmaToken.findUnique({ where: { userId: user.id } });
+    return { connected: !!k, hint: k?.hint ?? null, handle: k?.handle ?? null, updatedAt: k?.updatedAt ?? null };
+  }
+
+  async removeFigmaToken(user: AuthUser) {
+    await this.prisma.userFigmaToken.deleteMany({ where: { userId: user.id } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "figma.token_removed", entityType: "user", entityId: user.id, data: {} });
+    return this.figmaStatus(user);
+  }
+
+  /** The person's decrypted Figma token for a server-side call, or null when they have not connected Figma. */
+  async figmaToken(userId: string): Promise<string | null> {
+    const k = await this.prisma.userFigmaToken.findUnique({ where: { userId } });
+    return k ? this.decrypt(k.tokenEnc) : null;
+  }
+
   private async load(userId: string) {
     const [u, keys] = await Promise.all([
       this.prisma.user.findUnique({ where: { id: userId }, select: { aiRouting: true, active: true } }),
@@ -201,8 +236,8 @@ export class AiKeysService {
       ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json", "user-agent": "Krama-AI-Worker/1.0" }
       : { authorization: `Bearer ${apiKey}`, "content-type": "application/json", "user-agent": "Krama-AI-Worker/1.0" };
     const body = { model, max_tokens: 5, messages: [{ role: "user", content: "Reply with OK" }] };
-    let status = 0;
-    let detail = "";
+    let status: number;
+    let detail: string;
     try {
       const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
       status = res.status;
@@ -309,6 +344,21 @@ export class AiKeysController {
   @Delete("ai/keys/:provider")
   removeKey(@CurrentUser() user: AuthUser, @Param("provider") provider: string) {
     return this.keys.removeKey(user, provider);
+  }
+
+  @Get("figma")
+  figma(@CurrentUser() user: AuthUser) {
+    return this.keys.figmaStatus(user);
+  }
+
+  @Put("figma")
+  saveFigma(@CurrentUser() user: AuthUser, @Body() body: { token?: string }) {
+    return this.keys.saveFigmaToken(user, String(body?.token ?? ""));
+  }
+
+  @Delete("figma")
+  removeFigma(@CurrentUser() user: AuthUser) {
+    return this.keys.removeFigmaToken(user);
   }
 
   @Put("ai/routing")

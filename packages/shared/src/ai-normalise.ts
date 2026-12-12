@@ -16,21 +16,40 @@ const pick = <T extends string>(v: unknown, allowed: readonly T[], dflt: T): T =
   return (allowed.find((a) => a.toUpperCase() === u) ?? dflt) as T;
 };
 
-/** UI/UX: the model writes a design brief (layout, components, content, interactions) and accessibility notes per FSD screen. */
+/** UI/UX: the model writes a design brief (layout, components, content, interactions) and accessibility notes per screen. With no source screens (a BRD or the intake documents), the model also proposes the screens. */
 export function normaliseAiDesign(raw: Obj, base: DesignContent): DesignContent | null {
   const byScr = new Map(objs(raw.screens).map((s) => [str(s.scrId), s]));
   if (byScr.size === 0) return null;
+  // No source screen list: keep the screens the model derived, so a design can start from a BRD or the intake.
+  if (base.screens.length === 0) {
+    const screens = objs(raw.screens).slice(0, 100).map((s, i) => ({
+      id: `DSN-${pad(i + 1)}`,
+      scrId: str(s.scrId, 40) || `SCR-${pad(i + 1)}`,
+      title: str(s.title, 200) || `Screen ${i + 1}`,
+      functionIds: strs(s.functionIds, 20),
+      states: { empty: false, loading: false, error: false, success: false },
+      tokensOnly: false,
+      a11yNotes: str(s.a11yNotes, 3000),
+      brief: designBrief(s),
+      ready: false,
+    })).filter((d) => d.title);
+    return screens.length ? { ...base, screens } : null;
+  }
   let used = 0;
   const screens = base.screens.map((d) => {
     const s = byScr.get(d.scrId);
     if (!s) return d;
     used++;
-    const brief = [str(s.layout, 3000), str(s.components, 3000) && `Components: ${str(s.components, 3000)}`, str(s.content, 3000) && `Content: ${str(s.content, 3000)}`, str(s.interactions, 3000) && `Interactions: ${str(s.interactions, 3000)}`]
-      .concat(strs(s.stateNotes, 8).map((x) => `State: ${x}`))
-      .filter(Boolean).join("\n");
-    return { ...d, brief: brief || undefined, a11yNotes: str(s.a11yNotes, 3000) || d.a11yNotes };
+    return { ...d, brief: designBrief(s), a11yNotes: str(s.a11yNotes, 3000) || d.a11yNotes };
   });
   return used ? { ...base, screens } : null;
+}
+
+/** The four brief parts and the state notes as one block of text. */
+function designBrief(s: Obj): string | undefined {
+  return [str(s.layout, 3000), str(s.components, 3000) && `Components: ${str(s.components, 3000)}`, str(s.content, 3000) && `Content: ${str(s.content, 3000)}`, str(s.interactions, 3000) && `Interactions: ${str(s.interactions, 3000)}`]
+    .concat(strs(s.stateNotes, 8).map((x) => `State: ${x}`))
+    .filter(Boolean).join("\n") || undefined;
 }
 
 /** API specification written by the model from the signed-off FSD. */

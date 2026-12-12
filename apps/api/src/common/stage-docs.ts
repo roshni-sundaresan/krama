@@ -157,6 +157,11 @@ export class StageDocs {
    * The first step of every project type needs the intake documents (IN-G04: at least one uploaded or
    * imported document; IN-G01: personal data masked), as BRD drafting already does.
    */
+  async intakeReady(projectId: string) {
+    const items = await this.prisma.sourceItem.findMany({ where: { projectId }, select: { personalData: true, maskingConfirmedAt: true } });
+    return items.length > 0 && items.every((i) => !i.personalData || !!i.maskingConfirmedAt);
+  }
+
   async assertIntakeReady(projectId: string) {
     const items = await this.prisma.sourceItem.findMany({ where: { projectId }, select: { personalData: true, maskingConfirmedAt: true } });
     if (!items.length) problem("Upload the client's documents in the intake pack first (IN-G04)", HttpStatus.CONFLICT, "IN-G04");

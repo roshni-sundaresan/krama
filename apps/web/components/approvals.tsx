@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { APPROVAL_ACTION_LABEL, APPROVAL_ROUTE_LABEL, type ApprovalRoute } from "@krama/shared";
 import { Chip, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
@@ -100,7 +101,7 @@ export function ApprovalHistory({ item }: { item: ApprovalItem }) {
  * "Send for approval" under a generated FSD or UI/UX design: the approver dropdown and the button, which stays
  * disabled while blocking rules remain. Shown again as "Resubmit for approval" after rework.
  */
-export function SendForApprovalInline({ item, action, blocked }: { item: ApprovalItem | undefined; action: (fd: FormData) => Promise<void>; blocked?: string }) {
+export function SendForApprovalInline({ item, action, blocked, blockedHref }: { item: ApprovalItem | undefined; action: (fd: FormData) => Promise<void>; blocked?: ReactNode; blockedHref?: string }) {
   const d = item?.document;
   if (!item || !d || !item.can.submit) return null;
   const resubmit = d.status === "CHANGES_REQUESTED";
@@ -111,9 +112,9 @@ export function SendForApprovalInline({ item, action, blocked }: { item: Approva
       <span className="tiny muted">The {item.approverRole} you choose is emailed and decides: approve or request rework.{item.type === "FSD" ? " Choose yourself if you are the BA Lead and approve your own FSD (recorded as self-approval)." : ""}</span>
       <div className="row" style={{ gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
         <div style={{ minWidth: 320, flex: 1 }}><ApproverSelect candidates={item.candidates} role={item.approverRole} defaultId={last} /></div>
-        <button className="btn primary" disabled={!!blocked || !item.candidates.length} aria-disabled={!!blocked || !item.candidates.length} title={blocked}>{resubmit ? "Resubmit for approval" : "Submit for approval"}</button>
+        <button className="btn primary" disabled={!!blocked || !item.candidates.length} aria-disabled={!!blocked || !item.candidates.length} title={typeof blocked === "string" ? blocked : undefined}>{resubmit ? "Resubmit for approval" : "Submit for approval"}</button>
       </div>
-      {blocked && <span className="tiny" style={{ color: "var(--danger)" }}>{blocked}</span>}
+      {blocked && <span className="tiny" style={{ color: "var(--danger)" }}>{blocked}{blockedHref && <> · <Link href={blockedHref}>fix the blocking issues</Link></>}</span>}
     </form>
   );
 }

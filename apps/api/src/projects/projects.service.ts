@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import type { Prisma, Project } from "@prisma/client";
-import { can, FSD_REVIEW_ROLES, hasEntityType, isSuperAdmin, type Role, pagesInScope, PHASE_LABELS, PHASES, type CreateProjectInput, type Phase } from "@krama/shared";
+import { can, developmentGate, gateDocumentNames, FSD_REVIEW_ROLES, hasEntityType, isSuperAdmin, type Role, pagesInScope, PHASE_LABELS, type CreateProjectInput, type Phase } from "@krama/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import type { AuthUser } from "../common/auth-user.js";
@@ -17,6 +17,7 @@ type ProjectWithState = Project & {
   documents: { type: string; status: string; version: number }[];
   signoffs: { withdrawnAt: Date | null; document?: { type: string } | null }[];
   packs: { status: string; version: number }[];
+  sourceItems: { personalData: boolean; maskingConfirmedAt: Date | null }[];
 };
 
 const latest = <T extends { version: number }>(xs: T[]) => xs.reduce<T | undefined>((a, b) => (!a || b.version > a.version ? b : a), undefined);
@@ -49,6 +50,15 @@ export function pipelineOf(p: ProjectWithState): PipelineStep[] {
   const of = (type: string) => latest(p.documents.filter((d) => d.type === type && d.status !== "SUPERSEDED"));
   const [fsd, design, api, tests, brief] = [of("FSD"), of("UIUX_DESIGN"), of("API_SPEC"), of("TEST_CASES"), of("BRAND_BRIEF")];
   const fsdSigned = fsd?.status === "CLIENT_SIGNED_OFF";
+  // The intake pack is the only input UI/UX needs to begin; it never waits for the BRD/FSD to be approved.
+  const intakeReady = p.sourceItems.length > 0 && p.sourceItems.every((i) => !i.personalData || !!i.maskingConfirmedAt);
+  const dev = developmentGate(p, p.documents);
+  const devStep = (): PipelineStep =>
+    !packApproved
+      ? s("DEVELOPMENT", "locked", "Locked")
+      : !dev.ready
+        ? s("DEVELOPMENT", "locked", `Waiting for ${gateDocumentNames(dev)} approval`)
+        : s("DEVELOPMENT", "active", "In progress");
   const docStep = (phase: Phase, d: { status: string } | undefined, open: boolean, reviewLabel: string, startLabel: string): PipelineStep => {
     if (!open) return s(phase, "locked", "Locked");
     if (!d) return s(phase, "active", startLabel);
@@ -67,11 +77,11 @@ export function pipelineOf(p: ProjectWithState): PipelineStep[] {
   };
   const outOfScope = (phase: Phase): PipelineStep => s(phase, "later", "Not in scope");
   if (p.projectType === "UIUX_ONLY")
-    return [s("INTAKE", design ? "done" : "active", design ? "Done" : "In progress"), outOfScope("BRD"), outOfScope("CLIENT_SIGNOFF"), outOfScope("FSD"), docStep("DESIGN", design, true, "UI/UX Lead approval", "Start design"), outOfScope("API_SPEC"), outOfScope("STACK"), outOfScope("DEVELOPMENT"), outOfScope("TESTING")];
+    return [s("INTAKE", design ? "done" : "active", design ? "Done" : "In progress"), outOfScope("BRD"), outOfScope("CLIENT_SIGNOFF"), outOfScope("FSD"), docStep("DESIGN", design, intakeReady, "UI/UX Lead approval", "Start design"), outOfScope("API_SPEC"), outOfScope("STACK"), outOfScope("DEVELOPMENT"), outOfScope("TESTING")];
   if (p.projectType === "DEVELOPMENT_ONLY")
     return [s("INTAKE", p.stackKey ? "done" : "active", p.stackKey ? "Done" : "In progress"), outOfScope("BRD"), outOfScope("CLIENT_SIGNOFF"), outOfScope("FSD"), outOfScope("DESIGN"), outOfScope("API_SPEC"),
       packApproved ? s("STACK", "done", "Pack approved") : pack?.status === "SUBMITTED" ? s("STACK", "waiting", "Pack approval") : s("STACK", "active", p.stackKey ? "Stack selected" : "Select stack"),
-      s("DEVELOPMENT", packApproved ? "active" : "locked", packApproved ? "In progress" : "Locked"), outOfScope("TESTING")];
+      devStep(), outOfScope("TESTING")];
   if (p.projectType === "TESTING_ONLY")
     return [s("INTAKE", tests ? "done" : "active", tests ? "Done" : "In progress"), outOfScope("BRD"), outOfScope("CLIENT_SIGNOFF"), outOfScope("FSD"), outOfScope("DESIGN"), outOfScope("API_SPEC"), outOfScope("STACK"), outOfScope("DEVELOPMENT"), tests?.status === "APPROVED" ? s("TESTING", "active", "Rounds and QC") : docStep("TESTING", tests, true, "Lead Tester approval", "Write test cases")];
   if (p.projectType === "BRAND_REFRESH" && p.brandFlow !== "FULL") {
@@ -83,10 +93,10 @@ export function pipelineOf(p: ProjectWithState): PipelineStep[] {
       { ...briefStep, label: "Brand brief" },
       briefSigned ? s("CLIENT_SIGNOFF", "done", "Signed off") : brief?.status === "APPROVED" ? s("CLIENT_SIGNOFF", "waiting", "Sign-off check") : s("CLIENT_SIGNOFF", "locked", "Locked"),
       notNeeded("FSD"),
-      docStep("DESIGN", design, briefSigned, "UI/UX Lead approval", "Start design"),
+      docStep("DESIGN", design, intakeReady, "UI/UX Lead approval", "Start design"),
       notNeeded("API_SPEC"),
       packApproved ? s("STACK", "done", "Pack approved") : pack?.status === "SUBMITTED" ? s("STACK", "waiting", "Pack approval") : briefSigned ? s("STACK", "active", p.stackKey ? "Stack selected" : "Existing stack") : s("STACK", "locked", "Locked"),
-      s("DEVELOPMENT", packApproved ? "active" : "locked", packApproved ? "In progress" : "Locked"),
+      devStep(),
       tests?.status === "APPROVED" ? s("TESTING", "active", "Rounds and QC") : docStep("TESTING", tests, briefSigned, "Lead Tester approval", "Generate test cases"),
     ];
   }
@@ -95,7 +105,7 @@ export function pipelineOf(p: ProjectWithState): PipelineStep[] {
     brd ? s("BRD", ...(brdStatus[brd.status] ?? ["active", brd.status])) : s("BRD", "locked", "Not started"),
     signedOff ? s("CLIENT_SIGNOFF", "done", "Signed off") : brdApproved ? s("CLIENT_SIGNOFF", "waiting", "Sign-off check") : s("CLIENT_SIGNOFF", "locked", "Locked"),
     docStep("FSD", fsd, !!brd && brd.status !== "DRAFTING", "Reviews and BA Lead", "Draft FSD"),
-    docStep("DESIGN", design, fsdSigned, "UI/UX Lead approval", "Start design"),
+    docStep("DESIGN", design, intakeReady, "UI/UX Lead approval", "Start design"),
     docStep("API_SPEC", api, fsdSigned, "Tech Architect approval", "Draft API spec"),
     packApproved
       ? s("STACK", "done", "Pack approved")
@@ -104,24 +114,25 @@ export function pipelineOf(p: ProjectWithState): PipelineStep[] {
         : brdApproved
           ? s("STACK", "active", p.stackKey ? "Stack selected" : "Select stack")
           : s("STACK", "locked", "Locked"),
-    s("DEVELOPMENT", packApproved ? "active" : "locked", packApproved ? "In progress" : "Locked"),
+    devStep(),
     tests?.status === "APPROVED" ? s("TESTING", "active", "Rounds and QC") : docStep("TESTING", tests, fsdSigned, "Lead Tester approval", "Generate test cases"),
   ];
 }
 
 export function currentPhase(steps: PipelineStep[]): Phase {
-  let cur: Phase = "INTAKE";
-  for (const ph of PHASES) {
-    const st = steps.find((x) => x.phase === ph);
-    if (st && st.state !== "locked" && st.state !== "later") cur = ph;
-  }
-  return cur;
+  // With UI/UX running in parallel there can be two live phases at once; the current one is the first that
+  // still needs work, not the furthest one that happens to be open.
+  const live = steps.filter((x) => x.state !== "later" && x.state !== "locked");
+  const next = live.find((x) => x.state !== "done");
+  if (next) return next.phase;
+  return live.filter((x) => x.state === "done").pop()?.phase ?? "INTAKE";
 }
 
 const STATE_INCLUDE = {
   documents: { select: { type: true, status: true, version: true } },
   signoffs: { select: { withdrawnAt: true, document: { select: { type: true } } } },
   packs: { select: { status: true, version: true } },
+  sourceItems: { select: { personalData: true, maskingConfirmedAt: true } },
 } satisfies Prisma.ProjectInclude;
 
 @Injectable()

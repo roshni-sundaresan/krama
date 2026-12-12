@@ -27,6 +27,7 @@ TASK_CAPABILITY = {
     "draft_fsd": "fsd",
     "deep_audit": "audit",
     "draft_design": "design",
+    "draft_screen_visual": "design",
     "draft_api_spec": "apispec",
     "draft_test_cases": "testcases",
     "chat": "chat",

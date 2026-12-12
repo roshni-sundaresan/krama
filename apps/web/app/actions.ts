@@ -445,6 +445,13 @@ export async function submitFsd(projectId: string, docId: string, fd?: FormData)
   await mutate(`/projects/${projectId}/approvals`, (r) => ((r as { self?: boolean })?.self ? "FSD is waiting for your own approval" : "FSD sent for approval; the approver has been emailed"), () => post(`/fsd/${docId}/submit`, { approverId: str0(fd, "approverId") }));
 }
 
+export async function recheckGuardrails(projectId: string, kind: "brd" | "fsd", docId: string, back: string) {
+  if (!projectId) return;
+  await mutate(back, "Guardrail check re-run and recorded", () =>
+    post(kind === "brd" ? `/documents/${docId}/guardrails/check` : `/fsd/${docId}/guardrails/check`, {}),
+  );
+}
+
 export async function reviewFsd(projectId: string, docId: string, fd: FormData) {
   const verdict = str(fd, "verdict") === "CHANGES" ? "CHANGES" : "OK";
   await mutate(fsdBack(projectId), verdict === "OK" ? "Review recorded: OK" : "Review recorded: changes requested", () => post(`/fsd/${docId}/review`, { verdict, note: str(fd, "note") || undefined, role: str(fd, "role") || undefined }));
@@ -510,7 +517,8 @@ const signoffOf = (fd: FormData) => ({ signedByName: str(fd, "signedByName"), si
 const designBack = (projectId: string) => `/projects/${projectId}/design`;
 
 export async function startDesign(projectId: string, fd?: FormData) {
-  await mutate(designBack(projectId), aiDone("Design hand-off started"), () => post(`/projects/${projectId}/design/start`, consentOf(fd)));
+  const basis = str0(fd, "basis");
+  await mutate(designBack(projectId), aiDone("Design hand-off started"), () => post(`/projects/${projectId}/design/start`, { ...consentOf(fd), ...(basis ? { basis } : {}) }));
 }
 
 export async function saveDesignScreen(projectId: string, docId: string, dsnId: string, fd: FormData) {
@@ -524,8 +532,67 @@ export async function saveDesignScreen(projectId: string, docId: string, dsnId: 
   );
 }
 
+const FIXED: Record<string, string> = { "DES-G01": "All screens confirmed as tokens-only", "DES-G02": "All four states confirmed on every screen", "DES-G03": "Design link added to the screens that had none", "DES-G05": "Design system link saved", "DES-G06": "All screens marked ready for hand-off" };
+export async function fixDesignRule(projectId: string, docId: string, rule: string, fd: FormData) {
+  const value = str(fd, "value");
+  await mutate(designBack(projectId), FIXED[rule] ?? "Fixed", () => post(`/design/${docId}/fix`, { rule, ...(value ? { value } : {}) }));
+}
+
+/** One screen drawn from the progress runner; returns instead of redirecting so the next screen can follow. */
+export async function drawDesignStep(projectId: string, docId: string, dsnId: string, feedback?: string): Promise<{ ok: boolean; error?: string; html?: string }> {
+  try {
+    const r = await post<{ html?: string }>(`/design/${docId}/screens/${dsnId}/visual`, { confirmTokens: true, ...(feedback?.trim() ? { feedback: feedback.trim() } : {}) });
+    revalidatePath(designBack(projectId));
+    return { ok: true, html: r?.html };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Remembers that a drawing run started or ended, so it can resume after an interruption. */
+export async function setDrawRun(docId: string, active: boolean, total: number): Promise<void> {
+  try { await post(`/design/${docId}/draw-run`, { active, total }); } catch { /* best effort: the screens drawn are saved either way */ }
+}
+
+/** Redraw one screen with a change request. */
+export async function redrawDesignScreen(projectId: string, docId: string, dsnId: string, fd: FormData) {
+  await mutate(`${designBack(projectId)}#${dsnId}`, `${dsnId} redrawn`, () => post(`/design/${docId}/screens/${dsnId}/visual`, { confirmTokens: true, feedback: str(fd, "feedback") }));
+}
+
+/** Quick fix on the design page: applies every ticked blocking rule (and the link for DES-G03) in one go. */
+export async function fixDesignBlocking(projectId: string, docId: string, fd: FormData) {
+  const rules = fd.getAll("rule").map(String).filter((r) => ["DES-G01", "DES-G02", "DES-G06"].includes(r));
+  const link = str(fd, "link");
+  if (!rules.length && !link) await mutate(designBack(projectId), () => "", async () => { throw new Error("Tick a rule to confirm, or paste a design link"); });
+  await mutate(designBack(projectId), `Fixed: ${[...(link ? ["design links"] : []), ...rules].join(", ")}`, async () => {
+    if (link) await post(`/design/${docId}/fix`, { rule: "DES-G03", value: link });
+    for (const rule of rules) await post(`/design/${docId}/fix`, { rule });
+  });
+}
+
 export async function saveDesignSettings(projectId: string, docId: string, fd: FormData) {
-  await mutate(designBack(projectId), "Design system link saved", () => patch(`/design/${docId}/settings`, { designSystem: str(fd, "designSystem") }));
+  await mutate(designBack(projectId), "Design setup saved", () => patch(`/design/${docId}/settings`, { designSystem: str(fd, "designSystem"), figmaFile: str(fd, "figmaFile"), lookAndFeel: str(fd, "lookAndFeel") }));
+}
+
+/** Saves the edits on a design screen (or the design setup) and sends the design for approval in one step. */
+export async function saveAndSendDesign(projectId: string, docId: string, target: string, fd: FormData) {
+  let saved = false;
+  let error: string | undefined;
+  try {
+    if (target === "settings") await patch(`/design/${docId}/settings`, { designSystem: str(fd, "designSystem"), figmaFile: str(fd, "figmaFile"), lookAndFeel: str(fd, "lookAndFeel") });
+    else await patch(`/design/${docId}/screens/${target}`, {
+      link: str(fd, "link"), prototypeLink: str(fd, "prototypeLink"),
+      states: { empty: bool(fd, "st_empty"), loading: bool(fd, "st_loading"), error: bool(fd, "st_error"), success: bool(fd, "st_success") },
+      tokensOnly: bool(fd, "tokensOnly"), a11yNotes: str(fd, "a11yNotes"),
+    });
+    saved = true;
+    await post(`/design/${docId}/submit`, { approverId: str0(fd, "approverId") });
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e);
+  }
+  revalidatePath(designBack(projectId));
+  if (error) redirect(`${designBack(projectId)}?error=${encodeURIComponent(saved ? `Your changes are saved, but the design was not sent for approval: ${error}` : error)}`);
+  redirect(`/projects/${projectId}/approvals?ok=${encodeURIComponent("Changes saved and the design sent for approval; the approver has been emailed")}`);
 }
 
 export async function submitDesign(projectId: string, docId: string, fd?: FormData) {
@@ -787,13 +854,26 @@ export async function saveAiKey(fd: FormData) {
 }
 
 export async function testAiKey(provider: string) {
-  let r: { ok: boolean; message: string } = { ok: false, message: "Test failed" };
+  let r: { ok: boolean; message: string };
   try {
     r = await post<{ ok: boolean; message: string }>(`/me/ai/keys/${encodeURIComponent(provider)}/test`);
   } catch (e) {
     r = { ok: false, message: e instanceof Error ? e.message : String(e) };
   }
   redirect(`/profile?${r.ok ? "ok" : "error"}=${encodeURIComponent(r.message)}#ai`);
+}
+
+export async function saveFigmaToken(fd: FormData) {
+  await mutate("/profile#figma", "Figma connected. Krama can now read the Figma file linked on a design.", () => api("/me/figma", { method: "PUT", body: JSON.stringify({ token: str(fd, "token") }) }));
+}
+export async function removeFigmaToken() {
+  await mutate("/profile#figma", "Figma disconnected and the token deleted.", () => api("/me/figma", { method: "DELETE" }));
+}
+export async function syncDesignFigma(projectId: string, docId: string) {
+  await mutate(designBack(projectId), (r) => {
+    const x = r as { matched: number; frames: number; missing: string[] };
+    return `Read ${x.frames} frames from Figma and linked ${x.matched} screen${x.matched === 1 ? "" : "s"}.${x.missing.length ? ` No matching frame for: ${x.missing.slice(0, 5).join(", ")}${x.missing.length > 5 ? "…" : ""}.` : ""}`;
+  }, () => post(`/design/${docId}/figma/sync`));
 }
 
 export async function removeAiKey(provider: string) {

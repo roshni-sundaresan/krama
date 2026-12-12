@@ -4,11 +4,12 @@ import { ApprovalStatusNote, ApproverSelect, loadApprovals } from "@/components/
 import { AiRun } from "@/components/ai-run";
 import { WorkflowSteps } from "@/components/workflow-steps";
 import { outOfScope } from "@/components/scope";
-import { AI_FIXABLE_RULES, BRD_SECTIONS, guardrailFixPlan, LENS_LABELS, runBrdRuleChecks, type GuardrailCheck, type RuleFinding } from "@krama/shared";
-import { confirmAllRequirements, findingAction, fixGuardrails, pauseDraft, startDraft, startQuickDraft, statementAction, submitBrd, updateRequirement, draftFsdAction } from "@/app/actions";
+import { AI_FIXABLE_RULES, BRD_SECTIONS, LENS_LABELS, runBrdRuleChecks, type RuleFinding } from "@krama/shared";
+import { confirmAllRequirements, findingAction, fixGuardrails, pauseDraft, recheckGuardrails, startDraft, startQuickDraft, statementAction, submitBrd, updateRequirement, draftFsdAction } from "@/app/actions";
 import { AutoRefresh } from "@/components/nav";
 import { RunLog, RunProgress } from "@/components/run-progress";
 import { GuardrailCheckNote } from "@/components/guardrail-check";
+import { GuardrailRemediation } from "@/components/guardrail-remediation";
 import { DownloadMenu } from "@/components/menu";
 import { Chip, Empty, Flash, NotFound, PageHead, one, type SP, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
@@ -211,20 +212,23 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
         </details>
       )}
       <GuardrailCheckNote check={(doc.generation as { guardrailCheck?: never } | null)?.guardrailCheck} doc={`BRD v${doc.version}`} />
-      {editor && (() => {
-        const plan = guardrailFixPlan((doc.generation as { guardrailCheck?: GuardrailCheck } | null)?.guardrailCheck, content);
-        if (!plan.issues.length) return null;
-        return (
-          <div className="notice warn between" style={{ gap: 8, flexWrap: "wrap" }}>
-            <span className="small">
-              <b>The AI can fix {plan.issues.length} guardrail issue{plan.issues.length === 1 ? "" : "s"}</b>: {plan.issues.map((i) => `${i.rule} ${AI_FIXABLE_RULES[i.rule]}`).join("; ")}.
-              {" "}Only {plan.requirementCodes.length ? `${plan.requirementCodes.length} requirement${plan.requirementCodes.length === 1 ? "" : "s"}` : ""}{plan.requirementCodes.length && plan.sections.length ? " and " : ""}{plan.sections.length ? `${plan.sections.length} section${plan.sections.length === 1 ? "" : "s"}` : ""} are rewritten, as a new version; everything else is kept.
-              {plan.forPeople.length > 0 && <> Still for a person: {plan.forPeople.map((i) => i.rule).join(", ")}.</>}
-            </span>
-            <AiRun projectId={id} task="brd" dialogKey="brd-fix" label="Fix guardrail issues" action={fixGuardrails.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} />
+      <GuardrailRemediation
+        doc="BRD"
+        projectId={id}
+        editable={editable}
+        issues={checks.map((c) => ({ rule: c.rule, level: c.severity === "MEDIUM" || c.severity === "LOW" ? "WARN" : "BLOCK", text: c.message, refs: [c.ref] }))}
+        ai={editable && checks.some((c) => c.rule in AI_FIXABLE_RULES) ? (
+          <AiRun projectId={id} task="brd" dialogKey="brd-fix" label={`Fix ${checks.filter((c) => c.rule in AI_FIXABLE_RULES).length} with AI`} action={fixGuardrails.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} title="Rewrites the affected requirements and sections as a new BRD version; everything else is kept" />
+        ) : undefined}
+        recheck={<form action={recheckGuardrails.bind(null, id, "brd", doc.id, `${back}#guardrails`)}><button className="btn sm">Revalidate guardrails</button></form>}
+        extra={blockN === 0 && fsd ? (
+          <div className={fsd.content.brdVersion < doc.version ? "notice warn" : "notice ok"} style={{ margin: 0 }}>
+            {fsd.content.brdVersion < doc.version
+              ? <>FSD v{fsd.version} was drafted from BRD v{fsd.content.brdVersion}; it does not carry these fixes yet. Send this BRD for approval now, then <Link href={`/projects/${id}/fsd`}>regenerate the FSD from its page</Link> (drafting an FSD needs the approved BRD).</>
+              : <>All blocking issues are cleared and FSD v{fsd.version} matches this BRD.</>}
           </div>
-        );
-      })()}
+        ) : undefined}
+      />
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>BA Lead comments:</b> {doc.reviewNote}</div>}
       {doc.unconfirmed > 0 && editable && <div className="notice warn">{doc.unconfirmed} AI-drafted statement{doc.unconfirmed === 1 ? "" : "s"} still need a BA to confirm, edit or remove {doc.unconfirmed === 1 ? "it" : "them"} before submission (BA-G10).</div>}
 
@@ -381,7 +385,7 @@ function ReqCard({ r, checks, editable, action, srcName }: { r: Requirement; che
 
 function FindingCard({ f, editable, action }: { f: Finding; editable: boolean; action: (fd: FormData) => Promise<void> }) {
   return (
-    <div className="stmt" style={{ gap: 6 }}>
+    <div className="stmt" id={f.code} style={{ gap: 6 }}>
       <div className="row" style={{ gap: 6 }}>
         <Chip tone="info">{f.lens} {LENS_LABELS[f.lens]}</Chip>
         {f.relatedRequirementCodes.slice(0, 2).map((c) => <Chip key={c}>{c}</Chip>)}

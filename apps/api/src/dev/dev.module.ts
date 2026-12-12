@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { can, RequestExceptionSchema, type GuardrailException, type RequestExceptionInput } from "@krama/shared";
+import { can, developmentGate, type DevelopmentGate, gateDocumentNames, RequestExceptionSchema, type GuardrailException, type RequestExceptionInput } from "@krama/shared";
 import { runCheck } from "@krama/guardrails";
 import { APP_CONFIG, type AppConfig } from "../config.js";
 import { CurrentUser, RequirePermission, type AuthUser } from "../common/auth-user.js";
@@ -70,9 +70,23 @@ export class DevService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
+  /** Development cannot start until BRD and FSD are approved (and, when recorded, their guardrail checks passed). */
+  private async developmentGateOf(projectId: string): Promise<DevelopmentGate> {
+    const project = await this.prisma.project.findUniqueOrThrow({ where: { id: projectId } });
+    const docs = await this.prisma.document.findMany({ where: { projectId }, select: { type: true, version: true, status: true } });
+    return developmentGate(project, docs);
+  }
+
+  /** The same gate enforced on every development action, not just displayed. */
+  private async assertDevelopmentOpen(projectId: string) {
+    const gate = await this.developmentGateOf(projectId);
+    if (!gate.ready) throw new ConflictException(`Development opens once ${gateDocumentNames(gate)} ${gate.documents.length === 1 ? "is" : "are"} approved`);
+  }
+
   async view(user: AuthUser, projectId: string) {
     const project = await this.projects.get(user, projectId);
     const pack = await this.packs.approvedPack(projectId);
+    const gate = await this.developmentGateOf(projectId);
     const content = pack ? (pack.content as unknown as PackContent) : null;
     const [mine, all, checks, exceptions] = await Promise.all([
       pack ? this.prisma.checklistConfirmation.findFirst({ where: { projectId, userId: user.id, packVersion: pack.version } }) : null,
@@ -85,6 +99,7 @@ export class DevService {
     const names = new Map(project.members.map((m) => [m.user.id, m.user.name]));
     return {
       project,
+      gates: { development: gate },
       pack: pack ? { id: pack.id, version: pack.version, approvedAt: pack.approvedAt, stack: content!.stack, ruleCount: content!.rules.length, checkable: content!.rules.filter((r) => r.check).map((r) => r.id), rules: content!.rules.map((r) => ({ id: r.id, title: r.title, level: r.level, vertical: r.vertical })) } : null,
       checklist: content?.checklist ?? [],
       myConfirmation: mine,
@@ -96,6 +111,7 @@ export class DevService {
 
   async confirmChecklist(user: AuthUser, projectId: string, ticked: string[]) {
     await this.projects.getOrThrow(user, projectId);
+    await this.assertDevelopmentOpen(projectId);
     const pack = await this.packs.approvedPack(projectId);
     if (!pack) fail("MSG-STK-02", HttpStatus.CONFLICT);
     const items = (pack.content as unknown as PackContent).checklist;
@@ -113,6 +129,7 @@ export class DevService {
   /** Optional project check (BRD-DEV-FR-16): uploaded code is checked in a temp folder and deleted afterwards. */
   async check(user: AuthUser, projectId: string, source: { zip?: Buffer; zipName?: string; repoUrl?: string }) {
     await this.projects.getOrThrow(user, projectId);
+    await this.assertDevelopmentOpen(projectId);
     const pack = await this.packs.approvedPack(projectId);
     if (!pack) fail("MSG-STK-02", HttpStatus.CONFLICT);
     const content = pack.content as unknown as PackContent;
@@ -151,6 +168,7 @@ export class DevService {
 
   async requestException(user: AuthUser, input: RequestExceptionInput) {
     await this.projects.getOrThrow(user, input.projectId);
+    await this.assertDevelopmentOpen(input.projectId);
     const pack = await this.packs.approvedPack(input.projectId);
     const rule = (pack?.content as unknown as PackContent | undefined)?.rules.find((r) => r.id === input.ruleId);
     if (!rule) throw new NotFoundException("That rule is not in the approved pack");

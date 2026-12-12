@@ -101,6 +101,14 @@ export class BrdController {
     return this.brd.confirmAllRequirements(user, id);
   }
 
+  /** Re-runs the guardrail rules on the current data and records the result (what the BRD screen shows). */
+  @Post("documents/:id/guardrails/check")
+  @HttpCode(200)
+  @RequirePermission("brd.draft")
+  recheckGuardrails(@Param("id") id: string) {
+    return this.brd.recordGuardrailCheck(id);
+  }
+
   @Post("documents/:id/statements")
   @RequirePermission("brd.draft")
   statement(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodPipe(StatementSchema)) body: z.infer<typeof StatementSchema>) {

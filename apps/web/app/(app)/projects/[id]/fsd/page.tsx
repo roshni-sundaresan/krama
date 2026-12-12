@@ -4,6 +4,7 @@ import { ApprovalStatusNote, loadApprovals, SendForApprovalInline } from "@/comp
 import { outOfScope } from "@/components/scope";
 import { AiRun } from "@/components/ai-run";
 import { GuardrailCheckNote } from "@/components/guardrail-check";
+import { GuardrailRemediation } from "@/components/guardrail-remediation";
 import { WorkflowSteps } from "@/components/workflow-steps";
 import { FSD_REVIEW_ROLES, type FsdContent, type GuardrailCheck } from "@krama/shared";
 import {
@@ -12,6 +13,7 @@ import {
   decideFsd,
   draftFsdAction,
   removeFsdValidation,
+  recheckGuardrails,
   reviewFsd,
   saveFsdFunction,
   saveFsdIntegration,
@@ -114,7 +116,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
       <p className="muted" style={{ margin: "-10px 0 0" }}>Built from BRD v{c.brdVersion}. {c.functions.length} functions · {c.screens.length} screens · {c.validations.length} validations · {c.integrations.length} integrations.</p>
       <Flash searchParams={searchParams} />
       <ApprovalStatusNote projectId={id} item={approval} />
-      {editable && <SendForApprovalInline item={approval} action={submitFsd.bind(null, id, doc.id)} blocked={blocks.length ? `Clear the ${blocks.length} blocking rule${blocks.length === 1 ? "" : "s"} first` : undefined} />}
+      {editable && <SendForApprovalInline item={approval} action={submitFsd.bind(null, id, doc.id)} blockedHref="#guardrails" blocked={blocks.length ? `Clear the ${blocks.length} blocking rule${blocks.length === 1 ? "" : "s"} first` : undefined} />}
       {ws.brdNewer && can(user, "fsd.draft") && (doc.status === "DRAFT" || doc.status === "CHANGES_REQUESTED") && (
         <div className="notice warn between" style={{ gap: 8 }}>
           <span>BRD v{brd?.version} is newer than the BRD this FSD was drafted from (v{doc.content.brdVersion}). Regenerate the FSD (button above) to bring in the BRD changes; this version stays in the history.</span>
@@ -122,6 +124,16 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
       )}
       {brd && !["APPROVED", "CLIENT_SIGNED_OFF"].includes(brd.status ?? "") && <div className="notice">Drafted alongside BRD v{brd.version}, which is still with the BA team. Reviews can start now; the BA Lead approves the FSD once the BRD is approved.</div>}
       <GuardrailCheckNote check={doc.generation?.guardrailCheck} doc={`FSD v${doc.version}`} />
+      <GuardrailRemediation
+        doc="FSD"
+        projectId={id}
+        editable={editable}
+        issues={ws.findings.map((f) => ({ rule: f.ruleId, level: f.level, text: f.detail ? `${f.title} — ${f.detail}` : f.title, refs: f.refs }))}
+        ai={editable && ws.findings.some((f) => f.level === "BLOCK" && f.ruleId === "FSD-G01") ? (
+          <AiRun projectId={id} task="fsd" dialogKey="fsd-g01-fix" label="Regenerate FSD with AI" primary={false} action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd?t=${tab}#guardrails`} searchParams={searchParams} title="Drafts a new FSD version from the BRD so every requirement gets a function; this version stays in the history" />
+        ) : undefined}
+        recheck={<form action={recheckGuardrails.bind(null, id, "fsd", doc.id, `/projects/${id}/fsd?t=${tab}#guardrails`)}><button className="btn sm">Revalidate guardrails</button></form>}
+      />
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
       <p className="small muted" style={{ margin: 0 }}>
         {c.functions.length} functions · versions: {ws.versions.map((v, i) => <span key={v.id}>{i ? ", " : ""}<Link href={`/projects/${id}/fsd/view?doc=${v.id}`}>v{v.version}</Link></span>)}
@@ -148,7 +160,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
           {tab === "functions" && (
             <>
               {editable && unconfirmed > 0 && (
-                <form action={confirmAllFsd.bind(null, id, doc.id)} style={{ alignSelf: "flex-end" }}><button className="btn sm">Confirm all functions</button></form>
+                <form id="confirm-fns" action={confirmAllFsd.bind(null, id, doc.id)} style={{ alignSelf: "flex-end" }}><button className="btn sm">Confirm all functions</button></form>
               )}
               {c.functions.map((f) => (
                 <article key={f.id} id={f.id} className="card col" style={{ gap: 8, borderColor: f.aiDrafted && !f.confirmed ? "var(--ai-border)" : undefined }}>
@@ -225,7 +237,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
                 <tbody>
                   {c.validations.length === 0 && <tr><td colSpan={5} className="small muted">No validations yet. Add one for every field rule.</td></tr>}
                   {c.validations.map((v) => (
-                    <tr key={v.id}>
+                    <tr key={v.id} id={v.id}>
                       <td className="small"><b>{v.id}</b></td><td className="small">{v.field}</td><td className="small">{v.rule}</td><td className="small">{v.messageId}: {v.message}</td>
                       {editable && <td><form action={removeFsdValidation.bind(null, id, doc.id, v.id)}><button className="btn sm danger">Remove</button></form></td>}
                     </tr>
@@ -233,7 +245,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
                 </tbody>
               </table>
               {editable && (
-                <form action={addFsdValidation.bind(null, id, doc.id)} className="row" style={{ padding: 16, gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+                <form id="val-add" action={addFsdValidation.bind(null, id, doc.id)} className="row" style={{ padding: 16, gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
                   <label className="f" style={{ flex: "1 1 140px" }}>Field<input name="field" className="input" required placeholder="PAN" /></label>
                   <label className="f" style={{ flex: "2 1 220px" }}>Rule<input name="rule" className="input" required placeholder="5 letters, 4 digits, 1 letter" /></label>
                   <label className="f" style={{ flex: "2 1 260px" }}>Message<input name="message" className="input" required placeholder="Enter a valid PAN, for example ABCDE1234F." /></label>
@@ -246,7 +258,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
           {tab === "integrations" && (
             <>
               {c.integrations.map((i) => (
-                <article key={i.id} className="card col" style={{ gap: 6 }}>
+                <article key={i.id} id={i.id} className="card col" style={{ gap: 6 }}>
                   <h3>{i.id} · {i.system} <span className="small muted">({i.direction.toLowerCase()})</span></h3>
                   <p className="small" style={{ margin: 0 }}><b>Purpose:</b> {i.purpose} · <b>Data:</b> {i.data} · <b>If unavailable:</b> {i.fallback}</p>
                   {editable && (
@@ -276,16 +288,6 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
         </section>
 
         <aside className="col" style={{ gap: 16 }}>
-          <section className="card col">
-            <h2>Rule checks</h2>
-            {ws.findings.length === 0 && <p className="small" style={{ margin: 0, color: "var(--success)" }}>All FSD rules pass.</p>}
-            {ws.findings.map((f) => (
-              <div key={f.ruleId} className="col" style={{ gap: 2 }}>
-                <span className="small"><Chip tone={f.level === "BLOCK" ? "block" : "warn"}>{f.ruleId}</Chip> {f.title}</span>
-                <span className="tiny muted">{f.detail}: {f.refs.slice(0, 8).join(", ")}{f.refs.length > 8 ? ` +${f.refs.length - 8}` : ""}</span>
-              </div>
-            ))}
-          </section>
 
           <section className="card col">
             <h2>Reviews</h2>

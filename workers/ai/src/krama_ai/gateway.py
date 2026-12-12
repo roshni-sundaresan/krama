@@ -24,6 +24,7 @@ TASK_TIERS: dict[str, Tier] = {
     "draft_brd": "sonnet",
     "draft_fsd": "sonnet",
     "draft_design": "sonnet",
+    "draft_screen_visual": "sonnet",
     "draft_api_spec": "sonnet",
     "draft_test_cases": "sonnet",
     "chat": "sonnet",

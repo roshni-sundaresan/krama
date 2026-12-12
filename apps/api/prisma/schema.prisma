@@ -228,6 +228,7 @@ model User {
 
   memberships ProjectMember[]
   aiKeys      UserAiKey[]
+  figmaToken  UserFigmaToken?
 
   @@unique([tenantId, email])
   @@index([tenantId])
@@ -251,6 +252,20 @@ model UserAiKey {
   updatedAt DateTime @updatedAt
 
   @@unique([userId, provider])
+}
+
+/// Optional: a person's own Figma access token, used only to read the Figma file linked on a design.
+/// AES-256-GCM encrypted and never returned by the API.
+model UserFigmaToken {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenEnc  String
+  hint      String
+  /// Figma handle the token belongs to, shown after it is checked.
+  handle    String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 model ProjectMember {

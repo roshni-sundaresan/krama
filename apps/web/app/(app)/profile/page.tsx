@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { PROJECT_TYPE_LABELS, ROLE_CAN, ROLE_LABELS, type ProjectType, type Role } from "@krama/shared";
-import { removeAiKey, saveAiKey, saveAiRouting, setTheme, testAiKey } from "@/app/actions";
+import { removeAiKey, removeFigmaToken, saveAiKey, saveFigmaToken, saveAiRouting, setTheme, testAiKey } from "@/app/actions";
 import { PendingButton } from "@/components/pending-button";
 import { Chip, Empty, Flash, PageHead, type SP } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -30,7 +30,7 @@ const THEMES = [
 /** The signed-in person's account, what they can do, their projects and their display preference. */
 export default async function ProfilePage({ searchParams }: { searchParams: SP }) {
   await requireUser();
-  const [pr, ai] = await Promise.all([api<Profile>("/profile"), api<AiStatus>("/me/ai")]);
+  const [pr, ai, figma] = await Promise.all([api<Profile>("/profile"), api<AiStatus>("/me/ai"), api<{ connected: boolean; hint: string | null; handle: string | null }>("/me/figma").catch(() => null)]);
   const saved = new Set(ai.keys.map((k) => k.provider));
   const providerLabel = new Map(ai.providers.map((x) => [x.id, x.label]));
   const u = pr.user;
@@ -189,6 +189,27 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
               <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Save key</button>
             </form>
             <p className="tiny muted" style={{ margin: 0 }}>Keys: {ai.providers.filter((x) => x.consoleUrl).map((x) => `${x.label} at ${x.consoleUrl}`).join("; ")}. Usage is billed to your own account with the provider. Personal data in documents is masked before it is sent.</p>
+          </section>
+
+          <section className="card col" id="figma">
+            <h2>Figma <span className="tiny muted">(optional)</span></h2>
+            <p className="small muted" style={{ margin: 0 }}>
+              Only if your team designs in Figma. Connecting lets Krama read the Figma file linked on a design and link each screen to its frame. It never writes to Figma. Krama designs fine without it.
+              The token is stored encrypted and never shown again.
+            </p>
+            {figma?.connected ? (
+              <div className="between small" style={{ gap: 8 }}>
+                <span>Connected{figma.handle ? ` as ${figma.handle}` : ""} · token ••••{figma.hint}</span>
+                <form action={removeFigmaToken}><button className="btn sm">Disconnect</button></form>
+              </div>
+            ) : (
+              <form action={saveFigmaToken} className="col" style={{ gap: 8 }}>
+                <label className="f">Figma personal access token
+                  <input name="token" type="password" className="input" autoComplete="off" spellCheck={false} required placeholder="Paste the token (Figma → Settings → Security → Personal access tokens, scope: file content read)" />
+                </label>
+                <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Connect Figma</button>
+              </form>
+            )}
           </section>
 
           <section className="card col">

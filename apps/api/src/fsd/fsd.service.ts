@@ -271,6 +271,19 @@ export class FsdService {
     return this.save(user, doc, c, "fsd.integration_saved", { id: intId ?? "new" });
   }
 
+  /**
+   * Re-runs the FSD rules against the current content and records the result. The rule checks on the page are live;
+   * this refreshes the guardrail note on the version after manual fixes, before approval.
+   */
+  async recheckGuardrails(user: AuthUser, documentId: string) {
+    const doc = await this.docForUser(user, documentId);
+    const brd = await this.signedOffBrd(doc.projectId);
+    const check = stageGuardrailCheck(runFsdRuleChecks(fsdContent(doc), brd ? await this.frCodes(brd.id) : []));
+    await this.prisma.document.update({ where: { id: doc.id }, data: { generation: { ...(doc.generation as Record<string, unknown>), guardrailCheck: check } as unknown as Prisma.InputJsonValue } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.guardrails_rechecked", entityType: "document", entityId: doc.id, projectId: doc.projectId, data: { block: check.block, warn: check.warn } });
+    return check;
+  }
+
   // ---------- review and approval ----------
 
   /** Send for approval to the chosen BA Lead (the sender themselves when a BA Lead approves their own FSD). */

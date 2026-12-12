@@ -77,7 +77,7 @@ export const AI_CAPABILITY_LABELS: Record<AiCapability, string> = {
 export const AI_TASK_CAPABILITY: Record<string, AiCapability> = {
   extract_requirements: "brd", fix_requirements: "brd", lens_findings: "brd", draft_brd: "brd",
   draft_fsd: "fsd", deep_audit: "audit",
-  draft_design: "design", draft_api_spec: "apispec", draft_test_cases: "testcases", chat: "chat",
+  draft_design: "design", draft_screen_visual: "design", draft_api_spec: "apispec", draft_test_cases: "testcases", chat: "chat",
 };
 
 /** What the person chose for one task. provider "rules" = Krama's placeholder rules (no model). */
@@ -147,12 +147,14 @@ export interface MemoryInstruction {
 export const memoryApplies = (capabilities: readonly string[], cap: AiCapability) => capabilities.length === 0 || capabilities.includes(cap);
 
 /** Actions the chat may propose. Nothing runs until the person approves it in the chat. */
-export const CHAT_ACTIONS = ["remember", "regenerate_brd", "regenerate_fsd", "regenerate_design", "regenerate_apispec", "regenerate_testcases", "pause", "resume", "stop"] as const;
+export const CHAT_ACTIONS = ["remember", "regenerate_brd", "regenerate_fsd", "regenerate_design", "redraw_screen", "redraw_design", "regenerate_apispec", "regenerate_testcases", "pause", "resume", "stop"] as const;
 export type ChatActionType = (typeof CHAT_ACTIONS)[number];
 export interface ChatAction {
   type: ChatActionType;
   /** remember: the instruction to save; regenerate_*: the change request. */
   text?: string;
+  /** redraw_screen: the design screen to redraw (DSN-001). */
+  screen?: string;
   scope?: MemoryScope;
   capabilities?: AiCapability[];
   status?: "PROPOSED" | "DONE" | "REJECTED";
@@ -163,6 +165,8 @@ export const CHAT_ACTION_LABELS: Record<ChatActionType, string> = {
   regenerate_brd: "Regenerate the BRD and FSD with this change",
   regenerate_fsd: "Regenerate the FSD with this change",
   regenerate_design: "Regenerate the UI/UX design brief with this change",
+  redraw_screen: "Redraw this page of the design with this change",
+  redraw_design: "Change the overall look and feel with this change",
   regenerate_apispec: "Regenerate the API specification with this change",
   regenerate_testcases: "Regenerate the test cases with this change",
   pause: "Pause drafting",

@@ -6,11 +6,13 @@ import { Chip, Empty, Flash, LEVEL_LABEL, NotFound, PageHead, levelTone, type SP
 import { load } from "@/lib/api";
 import { fmtDate, fmtDay } from "@/lib/format";
 import { can, requireUser } from "@/lib/session";
+import Link from "next/link";
 import type { Project } from "@/lib/types";
 
 interface CheckResult { ruleId: string; name: string; status: "pass" | "fail" | "warn" | "skipped" | string; blocking: boolean; nonWaivable: boolean; effectiveLevel: string; findings: { file: string; line?: number; message: string }[]; exceptedFindings: unknown[] }
 interface DevView {
   project: Project;
+  gates: { development: { ready: boolean; documents: { type: string; label: string; page: string; version: number | null; status: string | null; approved: boolean }[] } };
   pack: null | { id: string; version: number; approvedAt: string; stack: { name: string; layers: Record<string, string> }; ruleCount: number; checkable: string[]; rules: { id: string; title: string; level: string; vertical: string }[] };
   checklist: { id: string; name: string; version: string; verify: string; required: boolean }[];
   myConfirmation: null | { items: { id: string; ticked: boolean }[]; confirmedAt: string; packVersion: number };
@@ -19,6 +21,9 @@ interface DevView {
   exceptions: { id: string; ruleId: string; reason: string; compensatingControl: string; status: string; expiresAt: string; requestedByName: string; createdAt: string; decisionNote?: string | null }[];
 }
 const EX_TONE: Record<string, Tone> = { REQUESTED: "warn", APPROVED: "ok", REJECTED: "block", REVOKED: "grey", EXPIRED: "grey" };
+const DOC_STATUS: Record<string, [string, Tone]> = {
+  DRAFTING: ["Drafting", "info"], DRAFT: ["Draft", "grey"], IN_REVIEW: ["In review", "info"], CHANGES_REQUESTED: ["Changes requested", "warn"], APPROVED: ["Approved", "ok"], CLIENT_SIGNED_OFF: ["Client signed off", "ok"],
+};
 
 export default async function DevelopmentPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
@@ -27,7 +32,8 @@ export default async function DevelopmentPage({ params, searchParams }: { params
   const user = await requireUser();
   const v = await load<DevView>(`/projects/${id}/development`);
   if (!v) return <NotFound />;
-  const { project: p, pack } = v;
+  const { project: p, pack, gates } = v;
+  const gate = gates.development;
   const isDev = can(user, "checklist.confirm");
   const confirmed = Boolean(v.myConfirmation && v.myConfirmation.packVersion === pack?.version);
   const latest = v.checks[0];
@@ -44,7 +50,29 @@ export default async function DevelopmentPage({ params, searchParams }: { params
       <Flash searchParams={searchParams} />
       <div className="notice warn small" style={{ background: "var(--info-bg)", color: "var(--info-fg)" }}>You work on your own machine. Krama gives you the rules; it does not run on your machine.</div>
 
-      {!pack ? (
+      {!gate.ready ? (
+        <div className="card">
+          <Empty>Development opens once the BRD and FSD are approved. UI/UX design can go ahead in the meantime.</Empty>
+          <table className="t">
+            <thead><tr><th>Document</th><th>Written</th><th>Approval</th></tr></thead>
+            <tbody>
+              {gate.documents.map((d) => {
+                const [label, tone] = d.status ? DOC_STATUS[d.status] ?? [d.status, "grey" as Tone] : ["Not written", "grey" as Tone];
+                return (
+                  <tr key={d.type}>
+                    <td><Link href={`/projects/${id}/${d.page}`}>{d.label}</Link></td>
+                    <td>{d.version ? `v${d.version}` : "—"}</td>
+                    <td className="small">
+                      <Chip tone={tone}>{label}</Chip>
+                      {!d.approved && <> · <Link href={`/projects/${id}/approvals`}>approve ▾</Link></>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : !pack ? (
         <div className="card"><Empty>Development opens once the Tech Architect approves the guardrails pack.</Empty></div>
       ) : (
         <>

@@ -526,6 +526,7 @@ def chat(payload: dict[str, Any]) -> dict[str, Any]:
 HANDLERS = {
     "chat": chat,
     "draft_design": no_model,
+    "draft_screen_visual": no_model,
     "draft_api_spec": no_model,
     "draft_test_cases": no_model,
     "extract_requirements": extract_requirements,

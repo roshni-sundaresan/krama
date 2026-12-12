@@ -79,6 +79,7 @@ export class ChatService {
         fsd: summary.fsd ? { version: summary.fsd.version, status: summary.fsd.status, functions: summary.fsd.functions, outdated: summary.fsd.outdated } : null,
       },
       requirements: reqs,
+      designScreens: await this.prisma.document.findFirst({ where: { projectId, type: "UIUX_DESIGN" }, orderBy: { version: "desc" }, select: { content: true } }).then((d) => ((d?.content as { screens?: { id: string; title: string; visual?: unknown }[] } | undefined)?.screens ?? []).map((s) => ({ id: s.id, title: s.title, drawn: !!s.visual }))),
       openClientQuestions: questions,
       memory,
     };
@@ -114,6 +115,7 @@ export class ChatService {
       .map((a) => ({
         type: a.type as ChatAction["type"],
         ...(typeof a.text === "string" && a.text.trim() ? { text: a.text.trim().slice(0, 4000) } : {}),
+        ...(a.type === "redraw_screen" && typeof a.screen === "string" ? { screen: a.screen.trim().toUpperCase().slice(0, 20) } : {}),
         ...(a.type === "remember" ? { scope: (a.scope === "ORG" ? "ORG" : "PROJECT") as "ORG" | "PROJECT", capabilities: (Array.isArray(a.capabilities) ? a.capabilities : []).filter((c): c is AiCapability => (AI_CAPABILITIES as readonly string[]).includes(String(c))) } : {}),
         status: "PROPOSED" as const,
       }))
@@ -147,6 +149,18 @@ export class ChatService {
         case "regenerate_fsd": {
           const r = (await this.fsd.startDraft(user, projectId, true, a.text)) as { version: number; guardrailCheck?: GuardrailCheck };
           result = `FSD v${r.version} written${a.text ? " with this change" : ""}. ${r.guardrailCheck ? guardrailCheckLine(`FSD v${r.version}`, r.guardrailCheck) : ""}`.trim();
+          break;
+        }
+        case "redraw_screen": {
+          if (!a.text) throw new BadRequestException("Say what should change on the page");
+          const r = await this.design.redrawFromChat(user, projectId, a.screen, a.text);
+          result = `${r.title} redrawn (look v${r.version}) with this change. Open it on the Design page to review; ask again to refine it.`;
+          break;
+        }
+        case "redraw_design": {
+          if (!a.text) throw new BadRequestException("Say what should change in the overall look");
+          await this.design.changeLookAndFeel(user, projectId, a.text);
+          result = "Overall look and feel updated. On the Design page, choose “Redraw all screens” to apply it, one screen at a time with progress.";
           break;
         }
         case "regenerate_design":

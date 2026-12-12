@@ -9,7 +9,7 @@ import type { AiEngine } from "@/lib/types";
 export interface ChatMessage { id: string; role: "user" | "assistant"; content: string; createdAt: string; meta: { actions?: ChatAction[]; model?: string; provider?: string; error?: boolean } }
 
 const time = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-const TOKEN_ACTIONS = new Set(["regenerate_brd", "regenerate_fsd", "regenerate_design", "regenerate_apispec", "regenerate_testcases", "resume"]);
+const TOKEN_ACTIONS = new Set(["regenerate_brd", "regenerate_fsd", "regenerate_design", "redraw_screen", "regenerate_apispec", "regenerate_testcases", "resume"]);
 
 /** The conversation, with the actions Krama proposed and Approve / Reject for each. */
 export function ChatMessages({ projectId, back, messages, canEditOrg, maxHeight = "62vh" }: { projectId: string; back: string; messages: ChatMessage[]; canEditOrg: boolean; maxHeight?: string }) {
