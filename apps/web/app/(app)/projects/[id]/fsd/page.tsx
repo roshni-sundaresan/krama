@@ -5,11 +5,18 @@ import { outOfScope } from "@/components/scope";
 import { AiRun } from "@/components/ai-run";
 import { GuardrailCheckNote } from "@/components/guardrail-check";
 import { GuardrailRemediation } from "@/components/guardrail-remediation";
+import { BlockedNote, IssuesTabs } from "@/components/issues-tabs";
+import { PendingButton } from "@/components/pending-button";
 import { WorkflowSteps } from "@/components/workflow-steps";
 import { FSD_REVIEW_ROLES, type FsdContent, type GuardrailCheck } from "@krama/shared";
 import {
   addFsdValidation,
   confirmAllFsd,
+  confirmFsdHere,
+  fixFsdFallback,
+  fixFsdFunction,
+  fixFsdScreenLink,
+  setFsdDesignRef,
   decideFsd,
   draftFsdAction,
   removeFsdValidation,
@@ -37,6 +44,7 @@ interface Workspace {
   document: { id: string; version: number; status: string; reviewNote: string | null; content: FsdContent; generation?: { guardrailCheck?: GuardrailCheck } | null } | null;
   findings: Finding[];
   traceability: { brdId: string; functions: string[]; screens: string[] }[];
+  kramaDesigns?: Record<string, { dsnId: string; drawn: boolean; version: number }>;
   reviews: Review[];
   signoff: { signedByName: string; signedOn: string } | null;
 }
@@ -95,6 +103,84 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
   const allOk = ws.reviews.every((r) => r.verdict === "OK");
   const [statusLabel, statusTone] = STATUS[doc.status] ?? [doc.status, "grey"];
 
+  const issuesView = one((await searchParams).view) === "issues";
+  const base = `/projects/${id}/fsd?t=${tab}`;
+  const issuesPanel = (
+    <>
+      <GuardrailCheckNote check={doc.generation?.guardrailCheck} doc={`FSD v${doc.version}`} />
+      <GuardrailRemediation
+        doc="FSD"
+        projectId={id}
+        editable={editable}
+        issues={ws.findings.map((f) => ({ rule: f.ruleId, level: f.level, text: f.detail ? `${f.title} — ${f.detail}` : f.title, refs: f.refs }))}
+        ai={editable && ws.findings.some((f) => f.level === "BLOCK" && f.ruleId === "FSD-G01") ? (
+          <AiRun projectId={id} task="fsd" dialogKey="fsd-g01-fix" label="Regenerate FSD with AI" primary={false} action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd?t=${tab}&view=issues#guardrails`} searchParams={searchParams} title="Drafts a new FSD version from the BRD so every requirement gets a function; this version stays in the history" />
+        ) : undefined}
+        bulk={ws.findings.some((f) => f.ruleId === "FSD-G13") ? (
+          <form action={confirmFsdHere.bind(null, id, doc.id, tab)} className="notice info between" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <span className="small"><b>FSD-G13:</b> {ws.findings.find((f) => f.ruleId === "FSD-G13")!.refs.length} AI-drafted function(s) not yet confirmed. Confirm them once you have read them.</span>
+            <PendingButton className="btn sm primary" pendingText="Confirming…">I have reviewed them: confirm all</PendingButton>
+          </form>
+        ) : undefined}
+        inline={(i) => {
+          if (i.rule === "FSD-G02")
+            return (
+              <div className="col" style={{ gap: 6, marginTop: 6 }}>
+                {i.refs.slice(0, 20).map((fnId) => (
+                  <form key={fnId} action={fixFsdFunction.bind(null, id, doc.id, fnId, tab)} className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <b className="small" style={{ minWidth: 60 }}>{fnId}</b>
+                    <input name="brdIds" className="input" style={{ flex: "1 1 160px" }} placeholder="BRD IDs, e.g. FR-001, FR-002" aria-label={`BRD IDs for ${fnId}`} />
+                    <label className="row small" style={{ gap: 4 }}><input type="checkbox" name="technical" />technical (no BRD ID)</label>
+                    <PendingButton className="btn sm" pendingText="Saving…">Save</PendingButton>
+                  </form>
+                ))}
+              </div>
+            );
+          if (i.rule === "FSD-G05")
+            return (
+              <div className="col" style={{ gap: 6, marginTop: 6 }}>
+                {i.refs.length > 1 && (
+                  <form action={fixFsdScreenLink.bind(null, id, doc.id, i.refs, tab)} className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <input name="designLink" type="url" required className="input" style={{ flex: "1 1 240px" }} placeholder="One design link for all these screens" aria-label="Design link for all screens" />
+                    <PendingButton className="btn sm primary" pendingText="Applying…">Apply to all {i.refs.length} screens</PendingButton>
+                  </form>
+                )}
+                {i.refs.filter((scrId) => ws.kramaDesigns?.[scrId]).slice(0, 20).map((scrId) => (
+                  <form key={`k-${scrId}`} action={setFsdDesignRef.bind(null, id, doc.id, scrId, tab, "guardrails")} className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <input type="hidden" name="source" value="KRAMA" />
+                    <b className="small" style={{ minWidth: 60 }}>{scrId}</b>
+                    <span className="small muted">has a design made in Krama ({ws.kramaDesigns![scrId]!.drawn ? "drawn" : "brief only"}) · <Link href={`/projects/${id}/design#${ws.kramaDesigns![scrId]!.dsnId}`}>open</Link></span>
+                    <PendingButton className="btn sm" pendingText="Saving…">Use the Krama design</PendingButton>
+                  </form>
+                ))}
+                {i.refs.slice(0, 20).map((scrId) => (
+                  <form key={scrId} action={fixFsdScreenLink.bind(null, id, doc.id, [scrId], tab)} className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <b className="small" style={{ minWidth: 60 }}>{scrId}</b>
+                    <input name="designLink" type="url" required className="input" style={{ flex: "1 1 200px" }} placeholder="Design link" aria-label={`Design link for ${scrId}`} />
+                    <PendingButton className="btn sm" pendingText="Saving…">Save</PendingButton>
+                  </form>
+                ))}
+              </div>
+            );
+          if (i.rule === "FSD-G06")
+            return (
+              <div className="col" style={{ gap: 6, marginTop: 6 }}>
+                {i.refs.slice(0, 20).map((intId) => (
+                  <form key={intId} action={fixFsdFallback.bind(null, id, doc.id, intId, tab)} className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <b className="small" style={{ minWidth: 60 }}>{intId}</b>
+                    <input name="fallback" className="input" style={{ flex: "1 1 240px" }} placeholder="What happens when the other system is down" aria-label={`Fallback for ${intId}`} />
+                    <PendingButton className="btn sm" pendingText="Saving…">Save fallback</PendingButton>
+                  </form>
+                ))}
+              </div>
+            );
+          return null;
+        }}
+        recheck={<form action={recheckGuardrails.bind(null, id, "fsd", doc.id, `/projects/${id}/fsd?t=${tab}&view=issues#guardrails`)}><button className="btn sm">Revalidate guardrails</button></form>}
+      />
+    </>
+  );
+
   return (
     <>
       <PageHead
@@ -116,24 +202,18 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
       <p className="muted" style={{ margin: "-10px 0 0" }}>Built from BRD v{c.brdVersion}. {c.functions.length} functions · {c.screens.length} screens · {c.validations.length} validations · {c.integrations.length} integrations.</p>
       <Flash searchParams={searchParams} />
       <ApprovalStatusNote projectId={id} item={approval} />
-      {editable && <SendForApprovalInline item={approval} action={submitFsd.bind(null, id, doc.id)} blockedHref="#guardrails" blocked={blocks.length ? `Clear the ${blocks.length} blocking rule${blocks.length === 1 ? "" : "s"} first` : undefined} />}
+      <IssuesTabs base={base} active={issuesView ? "issues" : "doc"} blocking={blocks.length} />
+      {issuesView && issuesPanel}
+      {!issuesView && <BlockedNote base={base} blocking={blocks.length} what="FSD" />}
+      {!issuesView && (
+        <>
+      {editable && <SendForApprovalInline item={approval} action={submitFsd.bind(null, id, doc.id)} blockedHref={`${base}&view=issues`} blocked={blocks.length ? `Clear the ${blocks.length} blocking rule${blocks.length === 1 ? "" : "s"} first` : undefined} />}
       {ws.brdNewer && can(user, "fsd.draft") && (doc.status === "DRAFT" || doc.status === "CHANGES_REQUESTED") && (
         <div className="notice warn between" style={{ gap: 8 }}>
           <span>BRD v{brd?.version} is newer than the BRD this FSD was drafted from (v{doc.content.brdVersion}). Regenerate the FSD (button above) to bring in the BRD changes; this version stays in the history.</span>
         </div>
       )}
       {brd && !["APPROVED", "CLIENT_SIGNED_OFF"].includes(brd.status ?? "") && <div className="notice">Drafted alongside BRD v{brd.version}, which is still with the BA team. Reviews can start now; the BA Lead approves the FSD once the BRD is approved.</div>}
-      <GuardrailCheckNote check={doc.generation?.guardrailCheck} doc={`FSD v${doc.version}`} />
-      <GuardrailRemediation
-        doc="FSD"
-        projectId={id}
-        editable={editable}
-        issues={ws.findings.map((f) => ({ rule: f.ruleId, level: f.level, text: f.detail ? `${f.title} — ${f.detail}` : f.title, refs: f.refs }))}
-        ai={editable && ws.findings.some((f) => f.level === "BLOCK" && f.ruleId === "FSD-G01") ? (
-          <AiRun projectId={id} task="fsd" dialogKey="fsd-g01-fix" label="Regenerate FSD with AI" primary={false} action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd?t=${tab}#guardrails`} searchParams={searchParams} title="Drafts a new FSD version from the BRD so every requirement gets a function; this version stays in the history" />
-        ) : undefined}
-        recheck={<form action={recheckGuardrails.bind(null, id, "fsd", doc.id, `/projects/${id}/fsd?t=${tab}#guardrails`)}><button className="btn sm">Revalidate guardrails</button></form>}
-      />
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
       <p className="small muted" style={{ margin: 0 }}>
         {c.functions.length} functions · versions: {ws.versions.map((v, i) => <span key={v.id}>{i ? ", " : ""}<Link href={`/projects/${id}/fsd/view?doc=${v.id}`}>v{v.version}</Link></span>)}
@@ -206,7 +286,8 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
                 <h3>{s.id} · {s.title}</h3>
                 <span className="row" style={{ gap: 6 }}>{s.functionIds.map((x) => <Chip key={x} tone="info">{x}</Chip>)}</span>
               </div>
-              <p className="small" style={{ margin: 0 }}><b>Design:</b> {s.designLink ? <a href={s.designLink} target="_blank" rel="noreferrer">{s.designLink}</a> : <span style={{ color: "var(--danger)" }}>not linked (FSD-G05)</span>} · <b>States:</b> {s.states.join(", ")}</p>
+              <p className="small" style={{ margin: 0 }}><b>States:</b> {s.states.join(", ")}</p>
+              <DesignRef s={s} projectId={id} docId={doc.id} tab={tab} kr={ws.kramaDesigns?.[s.id]} editable={editable} />
               {s.fields.length ? (
                 <table className="t"><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Validation</th></tr></thead>
                   <tbody>{s.fields.map((f) => <tr key={f.name}><td className="small">{f.name}</td><td className="small">{f.type}</td><td className="small">{f.mandatory ? "Yes" : "No"}</td><td className="small">{f.validationId ?? <span style={{ color: "var(--danger)" }}>missing</span>}</td></tr>)}</tbody>
@@ -347,6 +428,8 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
         </aside>
       </div>
       <ChatPanel projectId={id} page="fsd" path={`/projects/${id}/fsd`} />
+        </>
+      )}
     </>
   );
 }
@@ -365,5 +448,39 @@ function IntegrationForm({ action, i }: { action: (fd: FormData) => Promise<void
       <label className="f">What happens if it is unavailable<input name="fallback" className="input" required defaultValue={i?.fallback === "To be confirmed" ? "" : i?.fallback} placeholder="Queue the request and retry; show a pending status" /></label>
       <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Save integration</button>
     </form>
+  );
+}
+
+
+/** Which design a screen uses: the Figma link, the design made in Krama, or neither (flagged), with a confirm step. */
+function DesignRef({ s, projectId, docId, tab, kr, editable }: { s: FsdContent["screens"][number]; projectId: string; docId: string; tab: string; kr?: { dsnId: string; drawn: boolean; version: number }; editable: boolean }) {
+  const figma = !!s.designLink?.trim();
+  const current = s.designSource ?? (figma ? "FIGMA" : kr ? "KRAMA" : null);
+  const ok = (current === "FIGMA" && figma) || (current === "KRAMA" && !!kr);
+  const both = figma && !!kr;
+  const krLink = kr ? `/projects/${projectId}/design#${kr.dsnId}` : `/projects/${projectId}/design`;
+  return (
+    <div className="col" style={{ gap: 6, padding: 10, border: "1px solid var(--line)", borderRadius: 8 }}>
+      <div className="between" style={{ flexWrap: "wrap", gap: 6 }}>
+        <b className="small">Design reference</b>
+        {!ok ? <Chip tone="block">FSD-G05 · missing</Chip> : both && !s.designSource ? <Chip tone="warn">FSD-G14 · choose one</Chip> : s.designConfirmed ? <Chip tone="ok">confirmed · {current === "KRAMA" ? "Krama design" : "Figma"}</Chip> : <Chip tone="grey">{current === "KRAMA" ? "Krama design" : "Figma"} · not confirmed</Chip>}
+      </div>
+      <p className="small" style={{ margin: 0 }}>
+        <b>Figma:</b> {figma ? <a href={s.designLink} target="_blank" rel="noreferrer">open the Figma design</a> : <span className="muted">no link yet</span>}
+        {" · "}<b>Krama:</b> {kr ? <><Link href={krLink}>open the Krama design</Link> <span className="tiny muted">({kr.drawn ? "drawn" : "design brief only; draw it on the Design page"})</span></> : <span className="muted">none yet</span>}
+      </p>
+      {!ok && <p className="small" style={{ margin: 0, color: "var(--danger)" }}>This screen has no design reference. Add a Figma link below, or <Link href={`/projects/${projectId}/design`}>generate the design in Krama</Link>.</p>}
+      {editable && (
+        <form action={setFsdDesignRef.bind(null, projectId, docId, s.id, tab, "screen")} className="col" style={{ gap: 6 }}>
+          <fieldset className="row" style={{ gap: 16, border: 0, padding: 0, margin: 0, flexWrap: "wrap" }}>
+            <legend className="tiny muted" style={{ marginBottom: 4 }}>Which design counts for this screen?</legend>
+            <label className="row small" style={{ gap: 6 }}><input type="radio" name="source" value="FIGMA" defaultChecked={current === "FIGMA"} />Figma</label>
+            <label className="row small" style={{ gap: 6 }}><input type="radio" name="source" value="KRAMA" defaultChecked={current === "KRAMA"} disabled={!kr} />Krama design{!kr ? " (not available yet)" : ""}</label>
+          </fieldset>
+          <input name="designLink" type="url" className="input" defaultValue={s.designLink ?? ""} placeholder="Figma link (needed if you choose Figma)" aria-label={`Figma link for ${s.id}`} />
+          <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Confirm this design reference</button>
+        </form>
+      )}
+    </div>
   );
 }

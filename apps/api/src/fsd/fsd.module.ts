@@ -26,6 +26,8 @@ const FieldSchema = z.object({ name: z.string().trim().min(1).max(80), type: z.s
 const ScreenSchema = z.object({
   title: z.string().trim().min(2).max(200).optional(),
   designLink: z.string().trim().max(500).optional(),
+  designSource: z.enum(["FIGMA", "KRAMA"]).optional(),
+  designConfirmed: z.boolean().optional(),
   fields: z.array(FieldSchema).max(100).optional(),
   states: z.array(z.string().trim().max(40)).max(10).optional(),
   functionIds: z.array(z.string().max(20)).max(20).optional(),
@@ -103,8 +105,8 @@ export class FsdController {
 
   @Patch("fsd/:id/integrations/:intId")
   @RequirePermission("fsd.draft")
-  updateIntegration(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("intId") intId: string, @Body(new ZodPipe(IntegrationSchema)) body: z.infer<typeof IntegrationSchema>) {
-    return this.fsd.upsertIntegration(user, id, intId, body);
+  updateIntegration(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("intId") intId: string, @Body(new ZodPipe(IntegrationSchema.partial())) body: Partial<z.infer<typeof IntegrationSchema>>) {
+    return this.fsd.upsertIntegration(user, id, intId, body as z.infer<typeof IntegrationSchema>);
   }
 
   /** Re-runs the FSD rules on the current content and records the result (the guardrail note on the FSD screen). */

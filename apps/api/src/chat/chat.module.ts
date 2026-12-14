@@ -2,7 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode
 import { ApiTags } from "@nestjs/swagger";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { AI_CAPABILITIES, CHAT_ACTIONS, CHAT_PAGES, guardrailCheckLine, MEMORY_SCOPES, pagesInScope, type AiCapability, type ChatAction, type GuardrailCheck } from "@krama/shared";
+import { AI_CAPABILITIES, can, CHAT_ACTIONS, CHAT_PAGES, guardrailCheckLine, MEMORY_SCOPES, pagesInScope, type AiCapability, type ChatAction, type GuardrailCheck } from "@krama/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import { ProjectsService } from "../projects/projects.service.js";
@@ -16,6 +16,7 @@ import { FsdModule } from "../fsd/fsd.module.js";
 import { DesignModule, DesignService } from "../design/design.module.js";
 import { ApiSpecModule, ApiSpecService } from "../apispec/apispec.module.js";
 import { TestCasesModule, TestCasesService } from "../testcases/testcases.module.js";
+import { ArchitectureModule, ArchitectureService } from "../architecture/architecture.module.js";
 import { CurrentUser, type AuthUser } from "../common/auth-user.js";
 import { ZodPipe } from "../common/zod.pipe.js";
 
@@ -45,6 +46,7 @@ export class ChatService {
     private readonly design: DesignService,
     private readonly apispec: ApiSpecService,
     private readonly tests: TestCasesService,
+    private readonly arch: ArchitectureService,
   ) {}
 
   async thread(user: AuthUser, projectId: string) {
@@ -173,6 +175,23 @@ export class ChatService {
           result = `${what} v${r.version ?? ""} written${r.aiError ? ` by the placeholder rules (the AI step failed: ${r.aiError})` : a.text ? " with this change" : ""}. ${r.guardrailCheck ? guardrailCheckLine(`${what} v${r.version ?? ""}`, r.guardrailCheck) : ""}`.trim();
           break;
         }
+        case "arch_note":
+        case "recommend_stack":
+        case "draft_architecture": {
+          if (!can(user.roles, "stack.select")) throw new BadRequestException("Only the Tech Architect can change the architecture inputs or ask for stack advice.");
+          if (a.type === "arch_note") {
+            if (!a.text) throw new BadRequestException("There is no note to save");
+            await this.arch.addNote(user, projectId, a.text);
+            result = "Saved to the architecture inputs (Inputs tab, Other notes). It is used the next time you ask Krama to recommend a stack or draft the architecture.";
+          } else if (a.type === "recommend_stack") {
+            const r = await this.arch.recommend(user, projectId, true, a.text);
+            result = `Krama recommends: ${r.options[r.recommended]?.name ?? "see the options"} (${r.options.length} options). Open the Tech stack tab to compare them and choose.`;
+          } else {
+            await this.arch.draft(user, projectId, true, a.text);
+            result = "The end-to-end architecture is drafted. Open the Architecture tab to review the diagram and details.";
+          }
+          break;
+        }
         case "pause":
           await this.brd.pauseDraft(user, projectId);
           result = "Drafting paused; what it found is kept.";
@@ -217,5 +236,5 @@ export class ChatController {
   }
 }
 
-@Module({ imports: [ProjectsModule, BrdModule, FsdModule, DesignModule, ApiSpecModule, TestCasesModule], controllers: [ChatController], providers: [ChatService] })
+@Module({ imports: [ProjectsModule, BrdModule, FsdModule, DesignModule, ApiSpecModule, TestCasesModule, ArchitectureModule], controllers: [ChatController], providers: [ChatService] })
 export class ChatModule {}

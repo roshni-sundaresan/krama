@@ -286,6 +286,8 @@ model Project {
   id                    String        @id @default(cuid())
   tenantId              String
   tenant                Tenant        @relation(fields: [tenantId], references: [id])
+  architecture          ProjectArchitecture?
+  gitLink               ProjectGitLink?
   code                  String
   name                  String
   clientName            String
@@ -880,4 +882,73 @@ model ChatMessage {
   createdAt DateTime @default(now())
 
   @@index([projectId, userId, createdAt])
+}
+
+/// Tech Architect workspace for a project: the inputs he captures, Krama's stack recommendation and the end-to-end architecture.
+model ProjectArchitecture {
+  id             String   @id @default(cuid())
+  tenantId       String
+  projectId      String   @unique
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// ArchInputs: topic -> text.
+  inputs         Json     @default("{}")
+  /// StackRecommendation, or null before Krama has been asked.
+  recommendation Json?
+  /// Architecture, or null before it is drafted.
+  architecture   Json?
+  updatedById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+/// The project's git repository and optional MCP server, linked by the Tech Architect. Tokens are AES-256-GCM encrypted and never returned.
+model ProjectGitLink {
+  id           String   @id @default(cuid())
+  tenantId     String
+  projectId    String   @unique
+  project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// GITHUB, GITLAB, AZURE or OTHER
+  provider     String
+  repoUrl      String
+  repoName     String?
+  defaultBranch String  @default("main")
+  tokenEnc     String?
+  tokenHint    String?
+  /// Set when Krama checked the repo with the token (and whether it may push).
+  verifiedAt   DateTime?
+  canPush      Boolean  @default(false)
+  mcpName      String?
+  mcpUrl       String?
+  mcpTokenEnc  String?
+  mcpHint      String?
+  /// Server name and tool names from the last connection test.
+  mcpInfo      Json?
+  updatedById  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+/// A generated project scaffold (one version per generation), kept so it can be reviewed, downloaded or pushed.
+model ProjectCodeBundle {
+  id           String   @id @default(cuid())
+  tenantId     String
+  projectId    String
+  version      Int
+  stackKey     String?
+  summary      String
+  /// [{ path, content }]
+  files        Json
+  /// notes and runSteps from the model
+  info         Json     @default("{}")
+  provider     String
+  model        String
+  createdById  String
+  createdAt    DateTime @default(now())
+  pushedBranch String?
+  pushedUrl    String?
+  prUrl        String?
+  pushedAt     DateTime?
+
+  @@unique([projectId, version])
+  @@index([projectId, createdAt])
 }

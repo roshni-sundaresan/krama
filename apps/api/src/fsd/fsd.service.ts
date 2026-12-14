@@ -100,6 +100,7 @@ export class FsdService {
     if (!doc) return { engine, project, brd: brdInfo, document: null, findings: [], traceability: [], reviews: [], signoff: null, versions };
     const c = fsdContent(doc);
     const codes = brd ? await this.frCodes(brd.id) : [];
+    const kramaDesigns = await this.kramaDesigns(doc.projectId, c);
     const [reviews, signoff] = await Promise.all([
       this.prisma.documentReview.findMany({ where: { documentId: doc.id, version: doc.version }, orderBy: { createdAt: "desc" } }),
       this.prisma.clientSignoff.findFirst({ where: { documentId: doc.id, withdrawnAt: null }, orderBy: { createdAt: "desc" } }),
@@ -115,7 +116,8 @@ export class FsdService {
       brd: brdInfo,
       brdNewer: !!brd && brd.version > c.brdVersion,
       document: { ...doc, content: c },
-      findings: runFsdRuleChecks(c, codes),
+      findings: runFsdRuleChecks(c, codes, { kramaDesigns: Object.keys(kramaDesigns) }),
+      kramaDesigns,
       traceability: fsdTraceability(c, codes),
       reviews: latestByRole,
       signoff,
@@ -194,13 +196,29 @@ export class FsdService {
       return d;
     });
     // Every generated FSD gets a guardrail check (FSD-Gxx), recorded with the version.
-    const check = stageGuardrailCheck(runFsdRuleChecks(content, await this.frCodes(brd.id)));
+    const check = stageGuardrailCheck(runFsdRuleChecks(content, await this.frCodes(brd.id), { kramaDesigns: Object.keys(await this.kramaDesigns(projectId, content)) }));
     await this.prisma.document.update({ where: { id: doc.id }, data: { generation: { ...(doc.generation as Record<string, unknown>), guardrailCheck: check } as unknown as Prisma.InputJsonValue } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.drafted", entityType: "document", entityId: doc.id, projectId, data: { version, brdVersion: brd.version, functions: content.functions.length, guardrailBlock: check.block, guardrailWarn: check.warn } });
     return { documentId: doc.id, version, guardrailCheck: check };
   }
 
   // ---------- edits ----------
+
+  /**
+   * The designs made in Krama, by FSD screen id: the latest UI/UX design's screen with the same FSD screen id (or, failing that,
+   * the same title). Used to link each FSD screen to its Krama design wherever one exists.
+   */
+  async kramaDesigns(projectId: string, c: FsdContent): Promise<Record<string, { dsnId: string; drawn: boolean; version: number }>> {
+    const d = await this.prisma.document.findFirst({ where: { projectId, type: "UIUX_DESIGN" }, orderBy: { version: "desc" }, select: { content: true, version: true } });
+    const screens = ((d?.content as { screens?: { id: string; scrId: string; title: string; visual?: { html?: string } }[] } | null)?.screens ?? []);
+    const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const out: Record<string, { dsnId: string; drawn: boolean; version: number }> = {};
+    for (const s of c.screens) {
+      const x = screens.find((g) => g.scrId === s.id) ?? screens.find((g) => norm(g.title) === norm(s.title));
+      if (x) out[s.id] = { dsnId: x.id, drawn: !!x.visual?.html && /<body/i.test(x.visual.html), version: d!.version };
+    }
+    return out;
+  }
 
   async updateFunction(user: AuthUser, documentId: string, fnId: string, input: Partial<Omit<FsdFunction, "id" | "aiDrafted">>) {
     const doc = await this.docForUser(user, documentId);
@@ -236,6 +254,8 @@ export class FsdService {
     const s = c.screens.find((x) => x.id === scrId);
     if (!s) throw new NotFoundException(`${scrId} not found`);
     if (input.designLink && !/^https?:\/\//i.test(input.designLink)) throw new BadRequestException("The design link must start with http:// or https://");
+    if (input.designSource === "KRAMA" && !(scrId in (await this.kramaDesigns(doc.projectId, c)))) throw new BadRequestException("There is no Krama design for this screen yet: generate it on the Design page first, or use a Figma link.");
+    if (input.designSource === "FIGMA" && !(input.designLink ?? s.designLink)?.trim()) throw new BadRequestException("Add the Figma link first.");
     Object.assign(s, Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)));
     return this.save(user, doc, c, "fsd.screen_edited", { scrId });
   }
@@ -278,7 +298,7 @@ export class FsdService {
   async recheckGuardrails(user: AuthUser, documentId: string) {
     const doc = await this.docForUser(user, documentId);
     const brd = await this.signedOffBrd(doc.projectId);
-    const check = stageGuardrailCheck(runFsdRuleChecks(fsdContent(doc), brd ? await this.frCodes(brd.id) : []));
+    const check = stageGuardrailCheck(runFsdRuleChecks(fsdContent(doc), brd ? await this.frCodes(brd.id) : [], { kramaDesigns: Object.keys(await this.kramaDesigns(doc.projectId, fsdContent(doc))) }));
     await this.prisma.document.update({ where: { id: doc.id }, data: { generation: { ...(doc.generation as Record<string, unknown>), guardrailCheck: check } as unknown as Prisma.InputJsonValue } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.guardrails_rechecked", entityType: "document", entityId: doc.id, projectId: doc.projectId, data: { block: check.block, warn: check.warn } });
     return check;
@@ -292,7 +312,7 @@ export class FsdService {
     this.assertEditable(doc);
     const approver = await this.approvals.chooseApprover(user, doc, approverId);
     const brd = await this.signedOffBrd(doc.projectId);
-    const blocks = runFsdRuleChecks(fsdContent(doc), brd ? await this.frCodes(brd.id) : []).filter((f) => f.level === "BLOCK");
+    const blocks = runFsdRuleChecks(fsdContent(doc), brd ? await this.frCodes(brd.id) : [], { kramaDesigns: Object.keys(await this.kramaDesigns(doc.projectId, fsdContent(doc))) }).filter((f) => f.level === "BLOCK");
     if (blocks.length) problem(`Fix the blocking rules first: ${blocks.map((b) => `${b.ruleId} (${b.refs.length})`).join(", ")}`, HttpStatus.CONFLICT, "FSD-BLOCKED");
     const sent = await this.prisma.document.update({ where: { id: documentId }, data: { status: "IN_REVIEW", submittedAt: new Date() } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.submitted", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { version: doc.version } });

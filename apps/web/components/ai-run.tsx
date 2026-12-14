@@ -20,10 +20,10 @@ const k = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
  */
 export async function AiRun({ projectId, task, label, action, back, searchParams, primary = true, disabled, title, feedback, dialogKey, fields }: {
   projectId: string;
-  task: "brd" | "fsd" | "audit" | "design" | "apispec" | "testcases";
+  task: "brd" | "fsd" | "audit" | "design" | "apispec" | "testcases" | "architecture" | "codegen";
   label: string;
   action: (fd: FormData) => Promise<void>;
-  /** Page path the confirmation opens on, without query. */
+  /** Page path the confirmation opens on (may carry a query such as ?tab=…). */
   back: string;
   searchParams: SP;
   primary?: boolean;
@@ -66,7 +66,7 @@ export async function AiRun({ projectId, task, label, action, back, searchParams
   const open = one(sp.ai) === key;
   if (!open) {
     if (disabled) return <button className={cls} disabled aria-disabled title={title}>{label}</button>;
-    return <Link className={cls} href={`${back}?ai=${key}`} scroll={false} title={`Uses your ${p.engine.providerLabel} key; you confirm the token use first`}>{label}</Link>;
+    return <Link className={cls} href={`${back}${back.includes("?") ? "&" : "?"}ai=${key}`} scroll={false} title={`Uses your ${p.engine.providerLabel} key; you confirm the token use first`}>{label}</Link>;
   }
   const e = p.estimate;
   return (

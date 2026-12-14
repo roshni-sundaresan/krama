@@ -35,7 +35,7 @@ export function projectContext(p: Project): ProjectContext {
 
 /** Guardrail verticals that bear on each task, besides the non-waivable and blocking rules of every vertical. */
 const TASK_VERTICALS: Record<AiCapability, string[]> = {
-  brd: ["BA"], fsd: ["BA"], audit: ["BA"], design: ["DESIGN"], apispec: ["TECHNOLOGY"], testcases: ["TESTING"], chat: ["BA"],
+  brd: ["BA"], fsd: ["BA"], audit: ["BA"], design: ["DESIGN"], apispec: ["TECHNOLOGY"], testcases: ["TESTING"], chat: ["BA"], architecture: ["TECHNOLOGY"], codegen: ["TECHNOLOGY"],
 };
 
 /**
@@ -111,7 +111,7 @@ export class AiRunService {
     const reqs = brd ? await this.prisma.requirement.findMany({ where: { documentId: brd.id }, select: { code: true, title: true, description: true, acceptanceCriteria: true } }) : [];
     if (cap === "audit" || cap === "fsd") return len(brd?.content) + len(reqs);
     const fsd = await latest("FSD", true);
-    if (cap === "design" || cap === "apispec") return len(fsd?.content);
+    if (cap === "design" || cap === "apispec" || cap === "architecture" || cap === "codegen") return len(fsd?.content) + (cap === "architecture" || cap === "codegen" ? len(reqs) : 0) + (cap === "codegen" ? 30_000 : 0);
     return len(fsd?.content) + len(reqs) + len((await latest("API_SPEC"))?.content);
   }
 }

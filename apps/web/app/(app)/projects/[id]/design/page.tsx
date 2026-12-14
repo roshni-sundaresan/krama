@@ -3,14 +3,15 @@ import { DESIGN_STATES, designBasisLabel, type DesignBasis, type DesignContent }
 import { ChatPanel } from "@/components/chat-panel";
 import { ApprovalStatusNote, ApproverSelect, loadApprovals, SendForApprovalInline } from "@/components/approvals";
 import { DesignRuleChecks } from "@/components/design-rules";
+import { BlockedNote, IssuesTabs } from "@/components/issues-tabs";
 import { DrawScreens, ScreenPreview } from "@/components/design-visuals";
 import { AiRun } from "@/components/ai-run";
 import { outOfScope } from "@/components/scope";
-import { addDesignScreen, decideDesign, drawDesignStep, saveAndSendDesign, setDrawRun, redrawDesignScreen, saveDesignScreen, saveDesignSettings, signoffDesign, syncDesignFigma, startDesign, submitDesign } from "@/app/actions";
+import { addDesignScreen, decideDesign, importDesigns, drawDesignStep, saveAndSendDesign, setDrawRun, redrawDesignScreen, saveDesignScreen, saveDesignSettings, signoffDesign, syncDesignFigma, startDesign, submitDesign } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
 import { PendingButton } from "@/components/pending-button";
 import { ApprovalCard, editableStatus, NotYet, red, SignoffForm, StageTitle, type Finding } from "@/components/stage";
-import { Chip, Flash, NotFound, PageHead, type SP } from "@/components/ui";
+import { Chip, Flash, NotFound, one, PageHead, type SP } from "@/components/ui";
 import { load } from "@/lib/api";
 import { can, requireUser } from "@/lib/session";
 
@@ -70,6 +71,23 @@ function startOption(s: Source, projectId: string, searchParams: SP, canStart: b
   );
 }
 
+/** Upload designs that already exist (Krama's "Drawn screens" .zip, .html files, or images exported from Figma) and view them here. */
+function uploadCard(projectId: string, hasDoc: boolean) {
+  return (
+    <section id="upload-designs" className="card col" style={{ gap: 8, maxWidth: hasDoc ? undefined : 820 }}>
+      <h3 style={{ margin: 0 }}>{hasDoc ? "Upload exported designs" : "Already have a design? Upload it first"}</h3>
+      <p className="small muted" style={{ margin: 0 }}>
+        {hasDoc ? "Add or replace screens from files you already have. A screen with the same name is replaced; new names are added." : "If the design already exists, upload it and see it here instead of generating it. Nothing is generated and no AI key is used."}
+        {" "}Accepted: the <b>Drawn screens</b> .zip exported from Krama, single .html files, or PNG, JPG, WebP, GIF or SVG images exported from Figma (up to 3 MB each). Scripts and external files are stripped.
+      </p>
+      <form action={importDesigns.bind(null, projectId)} className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <input type="file" name="file" multiple required className="input" style={{ flex: "1 1 260px" }} accept=".zip,.html,.htm,.png,.jpg,.jpeg,.webp,.gif,.svg" />
+        <PendingButton className="btn sm primary" pendingText="Uploading…">Upload and view</PendingButton>
+      </form>
+    </section>
+  );
+}
+
 export default async function DesignPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   const { id } = await params;
   const blocked = await outOfScope(id, "design");
@@ -86,6 +104,7 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
       <>
         <PageHead eyebrow={head} title="UI/UX design" />
         <Flash searchParams={searchParams} />
+        {can(user, "design.edit") && uploadCard(id, false)}
         {!ws.sources.length && !ws.intakeReady ? (
           <NotYet title="The design starts from the project's documents" text="Add the client's documents in the intake, or draft the BRD/FSD. The design can start from any of them at any status: no approval is required first." href={`/projects/${id}/intake`} linkLabel="Open intake" />
         ) : (
@@ -118,6 +137,7 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
   const c = doc.content;
   const editable = can(user, "design.edit") && editableStatus(doc.status);
   const blocks = ws.findings.filter((f) => f.level === "BLOCK").length;
+  const issuesView = one((await searchParams).view) === "issues";
   const ready = c.screens.filter((s) => s.ready).length;
 
   return (
@@ -129,9 +149,13 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
       <p className="muted" style={{ margin: "-10px 0 0" }}>Built from {designBasisLabel(c)}. {ready} of {c.screens.length} screens ready for hand-off.</p>
       <Flash searchParams={searchParams} />
       <ApprovalStatusNote projectId={id} item={approval} />
-      {editable && <SendForApprovalInline item={approval} action={submitDesign.bind(null, id, doc.id)} blocked={blocks ? `Clear the ${blocks} blocking rule${blocks === 1 ? "" : "s"} first` : undefined} />}
+      <IssuesTabs base={`/projects/${id}/design`} active={issuesView ? "issues" : "doc"} blocking={blocks} />
+      {issuesView && <DesignRuleChecks findings={ws.findings} projectId={id} docId={doc.id} canFix={editable} />}
+      {!issuesView && <BlockedNote base={`/projects/${id}/design`} blocking={blocks} what="design" />}
+      {editable && <SendForApprovalInline item={approval} action={submitDesign.bind(null, id, doc.id)} blockedHref={`/projects/${id}/design?view=issues`} blocked={blocks ? `Clear the ${blocks} blocking rule${blocks === 1 ? "" : "s"} first` : undefined} />}
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
 
+      {!issuesView && (
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 320px", gap: 20, alignItems: "start" }} className="brdgrid">
         <section className="col" style={{ gap: 16 }}>
           <section className="card col" style={{ gap: 8 }}>
@@ -163,6 +187,8 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
               </form>
             )}
           </section>
+
+          {editable && uploadCard(id, true)}
 
           {editable && c.screens.length > 0 && <DrawScreens screens={c.screens.map((s) => ({ id: s.id, title: s.title, has: !!s.visual && /<body/i.test(s.visual.html) }))} step={drawDesignStep.bind(null, id, doc.id)} run={c.drawRun} setRun={setDrawRun.bind(null, doc.id)} />}
 
@@ -247,7 +273,7 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
         </section>
 
         <aside className="col" style={{ gap: 16 }}>
-          <DesignRuleChecks findings={ws.findings} projectId={id} docId={doc.id} canFix={editable} />
+
           <ApprovalCard approverLabel="UI/UX Lead" status={doc.status} approvedBy={ws.approvedBy} reviewNote={doc.reviewNote} canDecide={!!approval?.can.decide} action={decideDesign.bind(null, id, doc.id)} approveLabel="Approve design" />
           {(doc.status === "APPROVED" || doc.status === "CLIENT_SIGNED_OFF") && (
             <section className="card col">
@@ -259,6 +285,7 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
           )}
         </aside>
       </div>
+      )}
       <ChatPanel projectId={id} page="design" path={`/projects/${id}/design`} />
     </>
   );

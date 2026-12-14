@@ -1,6 +1,13 @@
-import { DOMAINS, DOMAIN_LABELS, ENTITY_LABELS, ENTITY_TYPES, VERTICAL_LABELS, type Vertical, hasEntityType } from "@krama/shared";
+import Link from "next/link";
+import { Fragment } from "react";
+import { ARCH_INPUT_FIELDS, DOMAINS, DOMAIN_LABELS, ENTITY_LABELS, ENTITY_TYPES, VERTICAL_LABELS, type ArchInputs, type Architecture, type StackRecommendation, type Vertical, hasEntityType } from "@krama/shared";
 import { outOfScope } from "@/components/scope";
-import { addMember, packDecision, regeneratePack, selectStack } from "@/app/actions";
+import { addMember, draftArchitecture, packDecision, recommendStack, regeneratePack, saveArchInputs, selectStack } from "@/app/actions";
+import { AiRun } from "@/components/ai-run";
+import { ArchDiagram } from "@/components/arch-diagram";
+import { ARCH_TABS, ArchTabs, type ArchTab } from "@/components/arch-tabs";
+import { ChatPanel } from "@/components/chat-panel";
+import { CodeTab } from "./code-tab";
 import { DownloadMenu, wordPdf } from "@/components/menu";
 import { Chip, Empty, Flash, NotFound, PageHead, one, type SP, type Tone } from "@/components/ui";
 import { api, load } from "@/lib/api";
@@ -10,6 +17,18 @@ import type { Adr, Pack, PackRule, Person, Project, StackDef } from "@/lib/types
 
 const PACK_TONE: Record<string, Tone> = { DRAFT: "grey", SUBMITTED: "warn", APPROVED: "ok", REJECTED: "block", SUPERSEDED: "grey", WITHDRAWN: "grey" };
 const PACK_LABEL: Record<string, string> = { DRAFT: "Draft", SUBMITTED: "Waiting for approval", APPROVED: "Approved", REJECTED: "Rejected", SUPERSEDED: "Superseded", WITHDRAWN: "Withdrawn" };
+
+interface ArchWorkspace {
+  inputs: ArchInputs;
+  recommendation: StackRecommendation | null;
+  architecture: Architecture | null;
+  stackKey: string | null;
+  basis: { brd: number | null; fsd: number | null; designScreens: number };
+  engine: { provider: string; providerLabel?: string; model: string | null };
+  updatedAt: string | null;
+}
+const FIT_TONE: Record<string, Tone> = { BEST: "ok", GOOD: "info", POSSIBLE: "grey" };
+const basisText = (b: ArchWorkspace["basis"]) => [b.brd ? `BRD v${b.brd}` : null, b.fsd ? `FSD v${b.fsd}` : null, b.designScreens ? `${b.designScreens} design screens` : null].filter(Boolean).join(", ") || "no documents yet";
 
 function counts(rules: PackRule[]) {
   const n = (l: string) => rules.filter((r) => r.level === l).length;
@@ -24,15 +43,21 @@ export default async function StackPage({ params, searchParams }: { params: Prom
   const p = await load<Project>(`/projects/${id}`);
   if (!p) return <NotFound />;
   const architect = can(user, "stack.select");
-  const [stacks, packsRes, brd, people] = await Promise.all([
+  const [stacks, packsRes, brd, people, ws] = await Promise.all([
     api<StackDef[]>("/stacks"),
     api<{ packs: Pack[]; decisions: Adr[] }>(`/projects/${id}/packs`),
     api<{ document: { status: string } | null }>(`/projects/${id}/brd`),
     can(user, "project.assign") ? api<Person[]>("/people") : Promise.resolve([] as Person[]),
+    load<ArchWorkspace>(`/projects/${id}/architecture`),
   ]);
   const brdApproved = (p as { stackOpen?: boolean }).stackOpen ?? (brd.document && ["APPROVED", "CLIENT_SIGNED_OFF"].includes(brd.document.status));
   const sp = await searchParams;
-  const pick = one(sp.stack) ?? p.stackKey ?? stacks.find((s) => s.platforms.some((x) => p.platforms.includes(x)))?.key ?? stacks[0]!.key;
+  const tabParam = one(sp.tab);
+  const tab: ArchTab = ARCH_TABS.some((t) => t.key === tabParam) ? (tabParam as ArchTab) : "stack";
+  const rec = ws?.recommendation ?? null;
+  const opt = rec && /^\d+$/.test(one(sp.opt) ?? "") ? rec.options[Number(one(sp.opt))] : undefined;
+  const base = `/projects/${id}/stack`;
+  const pick = one(sp.stack) ?? opt?.catalogueKey ?? p.stackKey ?? stacks.find((s) => s.platforms.some((x) => p.platforms.includes(x)))?.key ?? stacks[0]!.key;
   const domain = one(sp.domain) ?? p.domain;
   const entity = one(sp.entityType) ?? p.entityType ?? "";
   const preview = architect && brdApproved
@@ -46,6 +71,127 @@ export default async function StackPage({ params, searchParams }: { params: Prom
   const assignable = people.filter((u) => !memberIds.has(u.id));
   const stackName = stacks.find((s) => s.key === p.stackKey)?.name;
 
+  const stackName2 = (key: string | null | undefined) => stacks.find((x) => x.key === key)?.name ?? key ?? "";
+  const aiNote = ws && ws.engine.provider === "rules" ? <span className="tiny muted">Krama&apos;s advice needs a model key (Profile → AI keys). You can still choose the stack and write the inputs yourself.</span> : null;
+
+  const recPanel = architect && ws && (
+    <section className="card col" style={{ gap: 12 }}>
+      <div className="between" style={{ flexWrap: "wrap", gap: 8 }}>
+        <h2>Krama&apos;s stack advice</h2>
+        <span className="tiny muted">Reads {basisText(ws.basis)} and your Inputs</span>
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>Optional. Ask Krama for options, or ignore this and choose the stack yourself below. Advice uses your own AI tokens, and you confirm before anything is spent. You can also ask in the Krama chat on this page.</p>
+      <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <AiRun projectId={id} task="architecture" label={rec ? "Ask Krama again" : "Recommend a stack"} action={recommendStack.bind(null, id)} back={`${base}?tab=stack`} searchParams={searchParams} dialogKey="rec" primary={!rec} feedback={{ label: "What should Krama consider? (optional)", placeholder: "e.g. reuse the client's .NET team, keep the run cost low, must run on Azure India" }} />
+        {aiNote}
+      </div>
+      {rec && (
+        <div className="col" style={{ gap: 10 }}>
+          <p style={{ margin: 0 }}>{rec.summary}</p>
+          <div className="grid3">
+            {rec.options.map((o, i) => (
+              <div key={`${o.name}-${i}`} className="stmt" style={{ borderColor: i === rec.recommended ? "var(--blue)" : undefined }}>
+                <span className="row" style={{ gap: 6, flexWrap: "wrap" }}><b>{o.name}</b><Chip tone={FIT_TONE[o.fit]}>{i === rec.recommended ? "Krama's pick" : o.fit.toLowerCase()}</Chip></span>
+                <span className="tiny">{Object.entries(o.layers).map(([k, v]) => `${k}: ${v}`).join(" · ")}</span>
+                <span className="tiny muted">Nearest catalogue stack: {stackName2(o.catalogueKey)}{o.adjustments ? `; adjusted: ${o.adjustments}` : ""}</span>
+                <span className="small">{o.why}</span>
+                <details className="small"><summary style={{ cursor: "pointer" }}>Trade-offs, risks and cost</summary>
+                  <p style={{ margin: "6px 0 0" }}><b>Trade-offs:</b> {o.tradeoffs}</p>
+                  <p style={{ margin: "6px 0 0" }}><b>Risks:</b> {o.risks}</p>
+                  <p style={{ margin: "6px 0 0" }}><b>Cost:</b> {o.costNote}</p>
+                </details>
+                {brdApproved ? <Link className="btn sm" href={`${base}?tab=stack&opt=${i}#choose-stack`}>Use this option</Link> : <span className="tiny muted">Selecting opens when the BRD is approved.</span>}
+              </div>
+            ))}
+          </div>
+          <span className="tiny muted">Advice from {rec.model || rec.provider} on {fmtDay(rec.generatedAt)}, based on {basisText(rec.basis)}. It is advice only: the choice is yours.</span>
+        </div>
+      )}
+    </section>
+  );
+
+  const arch = ws?.architecture ?? null;
+  const list = (title: string, items: string[]) => items.length > 0 && (
+    <section className="card col" style={{ gap: 6 }}><h3 style={{ margin: 0 }}>{title}</h3><ul className="small" style={{ margin: 0, paddingLeft: 18 }}>{items.map((x, i) => <li key={i}>{x}</li>)}</ul></section>
+  );
+  const archView = (
+    <>
+      <section className="card col" style={{ gap: 10 }}>
+        <div className="between" style={{ flexWrap: "wrap", gap: 8 }}>
+          <h2>End-to-end architecture</h2>
+          {arch && <span className="tiny muted">For {stackName2(arch.stackKey)} · {arch.model || arch.provider} · {fmtDay(arch.generatedAt)} · from {basisText(arch.basis)}</span>}
+        </div>
+        <p className="small muted" style={{ margin: 0 }}>
+          Krama designs it from the chosen stack{p.stackKey ? "" : " (or its recommended option, until you choose one)"}, the BRD, FSD, design screens and your Inputs. {p.existingProduction ? "This is a change to a running system, so the design shows how the new parts fit around what exists. " : ""}Ask for changes any time, here or in the Krama chat.
+        </p>
+        {architect ? (
+          <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <AiRun projectId={id} task="architecture" label={arch ? "Redraw with a change" : "Draft the architecture"} action={draftArchitecture.bind(null, id)} back={`${base}?tab=architecture`} searchParams={searchParams} dialogKey="arch" primary={!arch} feedback={{ label: arch ? "What should change?" : "Anything Krama should include? (optional)", placeholder: "e.g. add a message queue between the loan service and the core banking adapter; show the DR site" }} />
+            {aiNote}
+          </div>
+        ) : <span className="small muted">Only the Tech Architect drafts or changes the architecture.</span>}
+      </section>
+      {!arch ? (
+        <section className="card"><Empty>No architecture yet. {architect ? "Choose the tech stack (or ask Krama to recommend one), then draft the architecture." : "The Tech Architect drafts it."}</Empty></section>
+      ) : (
+        <>
+          <section className="card col" style={{ gap: 10 }}>
+            <p style={{ margin: 0 }}>{arch.summary}</p>
+            <ArchDiagram arch={arch} />
+            <span className="tiny muted">Hover a box for what it does. Layers run from what the user touches (top) down to data and platform.</span>
+          </section>
+          <section className="card col" style={{ gap: 8 }}>
+            <h3 style={{ margin: 0 }}>Components</h3>
+            <table className="t">
+              <thead><tr><th>Layer</th><th>Component</th><th>Technology</th><th>Responsibility</th></tr></thead>
+              <tbody>{arch.layers.flatMap((l) => l.components.map((c, i) => <tr key={c.id}><td className="small">{i === 0 ? <b>{l.name}</b> : ""}</td><td><b>{c.name}</b></td><td className="small">{c.tech}</td><td className="small">{c.responsibility}</td></tr>))}</tbody>
+            </table>
+          </section>
+          {arch.flows.length > 0 && (
+            <section className="card col" style={{ gap: 8 }}>
+              <h3 style={{ margin: 0 }}>Main flows</h3>
+              {arch.flows.map((f) => <details key={f.name} className="stmt" open={arch.flows.length <= 2}><summary style={{ cursor: "pointer", fontWeight: 600 }}>{f.name}</summary><ol className="small" style={{ margin: "6px 0 0", paddingLeft: 20 }}>{f.steps.map((st, i) => <li key={i}>{st}</li>)}</ol></details>)}
+            </section>
+          )}
+          <div className="grid2">
+            {arch.dataStores.length > 0 && (
+              <section className="card col" style={{ gap: 6 }}><h3 style={{ margin: 0 }}>Data stores</h3>
+                <table className="t"><thead><tr><th>Store</th><th>Technology</th><th>Holds</th></tr></thead><tbody>{arch.dataStores.map((d) => <tr key={d.name}><td><b>{d.name}</b></td><td className="small">{d.tech}</td><td className="small">{d.holds}</td></tr>)}</tbody></table>
+              </section>
+            )}
+            {arch.integrations.length > 0 && (
+              <section className="card col" style={{ gap: 6 }}><h3 style={{ margin: 0 }}>Integrations</h3>
+                <table className="t"><thead><tr><th>System</th><th>Kind</th><th>If it fails</th></tr></thead><tbody>{arch.integrations.map((d) => <tr key={d.name}><td><b>{d.name}</b></td><td className="small">{d.kind}</td><td className="small">{d.fallback}</td></tr>)}</tbody></table>
+              </section>
+            )}
+          </div>
+          <div className="grid2">{list("Security", arch.security)}{list("Deployment and environments", arch.deployment)}{list("Non-functional measures", arch.nonFunctional)}{list("Risks", arch.risks)}</div>
+        </>
+      )}
+    </>
+  );
+
+  const inputsView = (
+    <section className="card col" style={{ gap: 12 }}>
+      <h2>Inputs for Krama</h2>
+      <p className="small muted" style={{ margin: 0 }}>
+        What Krama should know beyond the documents. Fill in only what you know. These are read when Krama recommends a stack or drafts the architecture. You can also just tell the Krama chat on this page (&quot;we must stay on Azure India&quot;) and it adds the note here.
+      </p>
+      {architect ? (
+        <form action={saveArchInputs.bind(null, id)} className="col" style={{ gap: 12 }}>
+          {ARCH_INPUT_FIELDS.map((f) => (
+            <label key={f.key} className="f">{f.label}
+              <textarea name={f.key} className="input" rows={f.key === "notes" ? 5 : 3} maxLength={6000} defaultValue={ws?.inputs?.[f.key] ?? ""} placeholder={f.hint} />
+            </label>
+          ))}
+          <button className="btn primary" style={{ alignSelf: "flex-start" }}>Save inputs</button>
+        </form>
+      ) : (
+        <dl className="kv small">{ARCH_INPUT_FIELDS.filter((f) => ws?.inputs?.[f.key]).map((f) => <Fragment key={f.key}><dt>{f.label}</dt><dd style={{ whiteSpace: "pre-line" }}>{ws?.inputs?.[f.key]}</dd></Fragment>)}</dl>
+      )}
+    </section>
+  );
+
   return (
     <>
       <PageHead
@@ -55,15 +201,21 @@ export default async function StackPage({ params, searchParams }: { params: Prom
         {packsRes.decisions[0] && <Chip tone="info">ADR-P{String(packsRes.decisions[0].number).padStart(2, "0")} recorded</Chip>}
       </PageHead>
       <Flash searchParams={searchParams} />
+      <ArchTabs base={base} active={tab} />
+      {tab === "stack" && (
+      <>
+      {recPanel}
+      {opt && <div className="notice ok small">Filled in from Krama&apos;s option <b>{opt.name}</b>: review the stack, domain and rationale below, then save.</div>}
       {!brdApproved && <div className="notice warn">Tech stack selection starts once the BA Lead approves the BRD.</div>}
 
       {architect && brdApproved && (
-        <section className="card col" style={{ gap: 16 }}>
+        <section id="choose-stack" className="card col" style={{ gap: 16 }}>
           <div className="between">
             <h2>{p.stackKey ? `Selected: ${stackName}` : "Choose the stack"}</h2>
             {p.stackKey && <span className="small muted">Changing the stack records a new ADR and a new pack version.</span>}
           </div>
           <form method="get" className="col" style={{ gap: 12 }}>
+            <input type="hidden" name="tab" value="stack" />
             <div className="grid3">
               {stacks.map((s) => (
                 <label key={s.key} className="stmt" style={{ cursor: "pointer", borderColor: s.key === pick ? "var(--blue)" : undefined, background: s.key === pick ? "var(--info-bg)" : undefined }}>
@@ -104,7 +256,7 @@ export default async function StackPage({ params, searchParams }: { params: Prom
             <input type="hidden" name="entityType" value={entity} />
             <label className="f">
               Decision rationale (goes into the ADR)
-              <textarea name="rationale" className="input" required minLength={10} defaultValue={pick === p.stackKey ? (p.stackRationale ?? "") : ""} placeholder="Why this stack fits: integrations, team skills, platforms" />
+              <textarea name="rationale" className="input" required minLength={10} defaultValue={pick === p.stackKey ? (p.stackRationale ?? "") : opt && opt.catalogueKey === pick ? `${opt.why}${opt.adjustments ? `\n\nAdjustments to the catalogue stack: ${opt.adjustments}` : ""}` : ""} placeholder="Why this stack fits: integrations, team skills, platforms" />
             </label>
             <label className="row small" style={{ gap: 6 }}>
               <input type="checkbox" required /> I confirm the domain is {DOMAIN_LABELS[domain as keyof typeof DOMAIN_LABELS]}{entity ? ` (${ENTITY_LABELS[entity as keyof typeof ENTITY_LABELS]})` : ""}.
@@ -234,6 +386,12 @@ export default async function StackPage({ params, searchParams }: { params: Prom
           )}
         </section>
       </div>
+      </>
+      )}
+      {tab === "architecture" && archView}
+      {tab === "inputs" && inputsView}
+      {tab === "code" && <CodeTab projectId={id} base={base} searchParams={searchParams} architect={architect} />}
+      <ChatPanel projectId={id} page="stack" path={tab === "stack" ? base : `${base}?tab=${tab}`} />
     </>
   );
 }

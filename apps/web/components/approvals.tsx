@@ -114,7 +114,7 @@ export function SendForApprovalInline({ item, action, blocked, blockedHref }: { 
         <div style={{ minWidth: 320, flex: 1 }}><ApproverSelect candidates={item.candidates} role={item.approverRole} defaultId={last} /></div>
         <button className="btn primary" disabled={!!blocked || !item.candidates.length} aria-disabled={!!blocked || !item.candidates.length} title={typeof blocked === "string" ? blocked : undefined}>{resubmit ? "Resubmit for approval" : "Submit for approval"}</button>
       </div>
-      {blocked && <span className="tiny" style={{ color: "var(--danger)" }}>{blocked}{blockedHref && <> · <Link href={blockedHref}>fix the blocking issues</Link></>}</span>}
+      {blocked && <span className="tiny" style={{ color: "var(--danger)" }}>{blocked}{blockedHref && <> <Link className="btn sm primary" href={blockedHref}>Fix the blocking issues →</Link></>}</span>}
     </form>
   );
 }

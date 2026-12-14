@@ -31,6 +31,9 @@ TASK_CAPABILITY = {
     "draft_api_spec": "apispec",
     "draft_test_cases": "testcases",
     "chat": "chat",
+    "recommend_stack": "architecture",
+    "draft_architecture": "architecture",
+    "generate_scaffold": "codegen",
 }
 PROVIDER_NAMES = {
     "anthropic": "Anthropic",

@@ -28,6 +28,9 @@ TASK_TIERS: dict[str, Tier] = {
     "draft_api_spec": "sonnet",
     "draft_test_cases": "sonnet",
     "chat": "sonnet",
+    "recommend_stack": "sonnet",
+    "draft_architecture": "sonnet",
+    "generate_scaffold": "sonnet",
     "deep_audit": "opus",
 }
 

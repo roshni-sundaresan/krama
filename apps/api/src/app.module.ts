@@ -19,6 +19,8 @@ import { MailModule } from "./mail/mail.service.js";
 import { BrandModule } from "./brand/brand.module.js";
 import { DesignModule } from "./design/design.module.js";
 import { ApiSpecModule } from "./apispec/apispec.module.js";
+import { ArchitectureModule } from "./architecture/architecture.module.js";
+import { GitModule } from "./git/git.module.js";
 import { TestCasesModule } from "./testcases/testcases.module.js";
 import { TestingModule } from "./testing/testing.module.js";
 import { AiRunModule } from "./ai-run/ai-run.module.js";
@@ -54,6 +56,8 @@ class HealthController {
     BrandModule,
     DesignModule,
     ApiSpecModule,
+    ArchitectureModule,
+    GitModule,
     TestCasesModule,
     TestingModule, AiRunModule, NotifyModule, MemoryModule, ChatModule, ApprovalsModule, GuardrailsModule, PacksModule, DevModule],
   controllers: [HealthController],

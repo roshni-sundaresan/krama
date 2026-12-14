@@ -1,0 +1,177 @@
+import { BadRequestException, Body, Controller, Get, HttpCode, Injectable, Module, Param, Put, Post } from "@nestjs/common";
+import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
+import type { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { ARCH_INPUT_FIELDS, normaliseArchitecture, normaliseStackRecommendation, STACKS, type ArchInputs, type Architecture, type StackRecommendation } from "@krama/shared";
+import { CurrentUser, RequirePermission, type AuthUser } from "../common/auth-user.js";
+import { ZodPipe } from "../common/zod.pipe.js";
+import { PrismaService } from "../prisma/prisma.service.js";
+import { AuditService } from "../audit/audit.service.js";
+import { ProjectsService } from "../projects/projects.service.js";
+import { AiRunService } from "../ai-run/ai-run.module.js";
+
+const KEYS = ARCH_INPUT_FIELDS.map((f) => f.key);
+const InputsSchema = z.object({ inputs: z.record(z.string().max(60), z.string().max(6000)) });
+const GenSchema = z.object({ confirmTokens: z.boolean().optional(), change: z.string().trim().max(4000).optional() });
+
+/**
+ * Tech Architect workspace: what the architect tells Krama (inputs), Krama's stack recommendation from the BRD, FSD and
+ * designs, and the end-to-end architecture for the chosen stack. Choosing the stack itself stays on the packs service.
+ */
+@Injectable()
+export class ArchitectureService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly projects: ProjectsService,
+    private readonly ai: AiRunService,
+  ) {}
+
+  private async docs(projectId: string) {
+    const [brd, fsd, design] = await Promise.all([
+      this.prisma.document.findFirst({ where: { projectId, type: "BRD" }, orderBy: { version: "desc" }, select: { id: true, version: true } }),
+      this.prisma.document.findFirst({ where: { projectId, type: "FSD" }, orderBy: { version: "desc" }, select: { version: true, content: true } }),
+      this.prisma.document.findFirst({ where: { projectId, type: "UIUX_DESIGN" }, orderBy: { version: "desc" }, select: { content: true } }),
+    ]);
+    const screens = ((design?.content as { screens?: { id: string; title: string; brief?: string }[] } | null)?.screens ?? []);
+    return { brd, fsd, screens };
+  }
+
+  async get(user: AuthUser, projectId: string) {
+    const project = await this.projects.getOrThrow(user, projectId);
+    const [row, d] = await Promise.all([this.prisma.projectArchitecture.findUnique({ where: { projectId } }), this.docs(projectId)]);
+    return {
+      inputs: (row?.inputs ?? {}) as ArchInputs,
+      recommendation: (row?.recommendation ?? null) as StackRecommendation | null,
+      architecture: (row?.architecture ?? null) as Architecture | null,
+      stackKey: project.stackKey,
+      basis: { brd: d.brd?.version ?? null, fsd: d.fsd?.version ?? null, designScreens: d.screens.length },
+      engine: await this.ai.keys.engine(user.id, "architecture"),
+      updatedAt: row?.updatedAt ?? null,
+    };
+  }
+
+  private save(user: AuthUser, projectId: string, data: { inputs?: ArchInputs; recommendation?: StackRecommendation; architecture?: Architecture }) {
+    const json = {
+      ...(data.inputs ? { inputs: data.inputs as unknown as Prisma.InputJsonValue } : {}),
+      ...(data.recommendation ? { recommendation: data.recommendation as unknown as Prisma.InputJsonValue } : {}),
+      ...(data.architecture ? { architecture: data.architecture as unknown as Prisma.InputJsonValue } : {}),
+    };
+    return this.prisma.projectArchitecture.upsert({ where: { projectId }, create: { tenantId: user.tenantId, projectId, updatedById: user.id, ...json }, update: { updatedById: user.id, ...json } });
+  }
+
+  private async currentInputs(projectId: string): Promise<ArchInputs> {
+    return ((await this.prisma.projectArchitecture.findUnique({ where: { projectId }, select: { inputs: true } }))?.inputs ?? {}) as ArchInputs;
+  }
+
+  async saveInputs(user: AuthUser, projectId: string, input: Record<string, string>) {
+    await this.projects.getOrThrow(user, projectId);
+    const merged = { ...(await this.currentInputs(projectId)) };
+    for (const [k, v] of Object.entries(input)) if (KEYS.includes(k)) merged[k] = v.trim();
+    await this.save(user, projectId, { inputs: merged });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "architecture.inputs_saved", entityType: "project", entityId: projectId, projectId, data: {} });
+    return { inputs: merged };
+  }
+
+  /** From the Krama chat: adds a dated line to "Other notes". */
+  async addNote(user: AuthUser, projectId: string, text: string) {
+    await this.projects.getOrThrow(user, projectId);
+    const cur = await this.currentInputs(projectId);
+    const line = `${new Date().toISOString().slice(0, 10)}: ${text.trim().slice(0, 1500)}`;
+    const notes = [cur.notes?.trim(), line].filter(Boolean).join("\n");
+    await this.save(user, projectId, { inputs: { ...cur, notes } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "architecture.note_added", entityType: "project", entityId: projectId, projectId, data: {} });
+    return { notes };
+  }
+
+  /** What the model reads: BRD requirements, FSD, design screens, project facts and the architect's inputs. */
+  private async material(projectId: string, inputs: ArchInputs) {
+    const project = await this.prisma.project.findUniqueOrThrow({ where: { id: projectId } });
+    const d = await this.docs(projectId);
+    const reqs = d.brd ? await this.prisma.requirement.findMany({ where: { documentId: d.brd.id }, orderBy: { code: "asc" }, take: 250, select: { code: true, title: true, type: true, priority: true, description: true } }) : [];
+    const f = (d.fsd?.content ?? null) as { overview?: string; functions?: { id: string; title: string; brdIds?: string[] }[]; screens?: { id: string; title: string; functionIds?: string[] }[]; integrations?: unknown[]; validations?: { id: string; rule?: string }[]; nonFunctional?: unknown[] } | null;
+    const fsd = f ? { overview: f.overview, functions: (f.functions ?? []).slice(0, 250).map((x) => ({ id: x.id, title: x.title, brdIds: x.brdIds })), screens: (f.screens ?? []).slice(0, 120).map((x) => ({ id: x.id, title: x.title, functionIds: x.functionIds })), integrations: (f.integrations ?? []).slice(0, 40), nonFunctional: (f.nonFunctional ?? []).slice(0, 60), validationCount: f.validations?.length ?? 0 } : null;
+    return {
+      project,
+      basis: { brd: d.brd?.version ?? null, fsd: d.fsd?.version ?? null, designScreens: d.screens.length },
+      payload: {
+        project: { name: project.name, domain: project.domain, entityType: project.entityType, projectType: project.projectType, platforms: project.platforms, existingProduction: project.existingProduction, accessibilityRequired: project.accessibilityRequired },
+        requirements: reqs.map((r) => ({ ...r, description: r.description.slice(0, 300) })),
+        fsd,
+        designScreens: d.screens.slice(0, 80).map((s) => ({ id: s.id, title: s.title, brief: (s.brief ?? "").slice(0, 300) })),
+        inputs: Object.fromEntries(Object.entries(inputs).filter(([, v]) => v?.trim())),
+        catalogue: STACKS.map((s) => ({ key: s.key, name: s.name, summary: s.summary, layers: s.layers, platforms: s.platforms })),
+      },
+    };
+  }
+
+  private async assertReady(user: AuthUser, projectId: string, consent: unknown) {
+    const engine = await this.ai.keys.assertConsent(user.id, "architecture", consent);
+    if (engine.provider === "rules") throw new BadRequestException("Krama's advice needs a model key: add one on your profile and choose it for “Tech stack advice and architecture”. You can still choose the stack yourself.");
+    return engine;
+  }
+
+  /** Stack options from the BRD, FSD and designs; the architect picks (or ignores them). Spends the architect's own tokens. */
+  async recommend(user: AuthUser, projectId: string, consent: unknown, change?: string) {
+    await this.projects.getOrThrow(user, projectId);
+    const engine = await this.assertReady(user, projectId, consent);
+    const m = await this.material(projectId, await this.currentInputs(projectId));
+    if (!m.basis.brd && !m.basis.fsd && !m.basis.designScreens) throw new BadRequestException("There is nothing to advise from yet: draft the BRD first, or add the screens to the design.");
+    const r = await this.ai.run(user, m.project, "architecture", "recommend_stack", { ...m.payload, ...(change?.trim() ? { change: change.trim() } : {}) });
+    const rec = r.data ? normaliseStackRecommendation(r.data, STACKS.map((s) => s.key), { provider: engine.provider, model: engine.model ?? "", basis: m.basis }) : null;
+    if (!rec) throw new BadRequestException(r.error ?? "The model returned no usable stack options; try again or choose another model.");
+    await this.save(user, projectId, { recommendation: rec });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "architecture.stack_recommended", entityType: "project", entityId: projectId, projectId, data: { options: rec.options.length } });
+    return rec;
+  }
+
+  /** The end-to-end architecture for the chosen stack (or the recommended one, before a stack is chosen). */
+  async draft(user: AuthUser, projectId: string, consent: unknown, change?: string) {
+    const project = await this.projects.getOrThrow(user, projectId);
+    const engine = await this.assertReady(user, projectId, consent);
+    const inputs = await this.currentInputs(projectId);
+    const row = await this.prisma.projectArchitecture.findUnique({ where: { projectId }, select: { recommendation: true } });
+    const rec = (row?.recommendation ?? null) as StackRecommendation | null;
+    const chosen = project.stackKey ? STACKS.find((s) => s.key === project.stackKey) : undefined;
+    const option = rec?.options[rec.recommended];
+    const stack = chosen
+      ? { name: chosen.name, key: chosen.key, layers: chosen.layers, rationale: project.stackRationale ?? "", adjustments: option && option.catalogueKey === chosen.key ? option.adjustments : "" }
+      : option ? { name: option.name, key: option.catalogueKey, layers: option.layers, rationale: option.why, adjustments: option.adjustments, notYetChosen: true } : null;
+    if (!stack) throw new BadRequestException("Choose the tech stack first (or ask Krama to recommend one), then draft the architecture.");
+    const m = await this.material(projectId, inputs);
+    if (!m.basis.brd && !m.basis.fsd && !m.basis.designScreens) throw new BadRequestException("There is nothing to design from yet: draft the BRD first, or add the screens to the design.");
+    const r = await this.ai.run(user, m.project, "architecture", "draft_architecture", { ...m.payload, stack, existing: project.existingProduction, ...(change?.trim() ? { change: change.trim() } : {}) });
+    const arch = r.data ? normaliseArchitecture(r.data, stack.key, { provider: engine.provider, model: engine.model ?? "", basis: m.basis }) : null;
+    if (!arch) throw new BadRequestException(r.error ?? "The model returned no usable architecture; try again or choose another model.");
+    await this.save(user, projectId, { architecture: arch });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "architecture.drafted", entityType: "project", entityId: projectId, projectId, data: { layers: arch.layers.length } });
+    return arch;
+  }
+}
+
+@ApiTags("architecture")
+@ApiBearerAuth()
+@Controller("projects/:projectId/architecture")
+export class ArchitectureController {
+  constructor(private readonly a: ArchitectureService) {}
+
+  @Get()
+  get(@CurrentUser() u: AuthUser, @Param("projectId") p: string) { return this.a.get(u, p); }
+
+  @Put("inputs")
+  @RequirePermission("stack.select")
+  inputs(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Body(new ZodPipe(InputsSchema)) b: z.infer<typeof InputsSchema>) { return this.a.saveInputs(u, p, b.inputs); }
+
+  @Post("recommend")
+  @HttpCode(200)
+  @RequirePermission("stack.select")
+  recommend(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Body(new ZodPipe(GenSchema)) b: z.infer<typeof GenSchema>) { return this.a.recommend(u, p, b.confirmTokens, b.change); }
+
+  @Post("draft")
+  @HttpCode(200)
+  @RequirePermission("stack.select")
+  draft(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Body(new ZodPipe(GenSchema)) b: z.infer<typeof GenSchema>) { return this.a.draft(u, p, b.confirmTokens, b.change); }
+}
+
+@Module({ controllers: [ArchitectureController], providers: [ArchitectureService], exports: [ArchitectureService] })
+export class ArchitectureModule {}

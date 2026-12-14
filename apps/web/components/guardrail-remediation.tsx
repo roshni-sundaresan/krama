@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { impactLabel, remediationFor, type DocKind } from "@krama/shared";
 import { Chip } from "@/components/ui";
+import { RuleFilter } from "@/components/rule-filter";
 
 export interface GuardrailIssue {
   rule: string;
@@ -26,7 +27,7 @@ function manualHref(doc: DocKind, projectId: string, rule: string, ref: string):
  * saved, so a cleared issue disappears and Submit becomes available; the reason approval is locked is stated here
  * rather than left to a disabled button.
  */
-export function GuardrailRemediation({ doc, projectId, issues, editable, ai, recheck, extra }: {
+export function GuardrailRemediation({ doc, projectId, issues, editable, ai, recheck, extra, inline, bulk }: {
   doc: DocKind;
   projectId: string;
   issues: GuardrailIssue[];
@@ -37,6 +38,10 @@ export function GuardrailRemediation({ doc, projectId, issues, editable, ai, rec
   recheck?: ReactNode;
   /** Page-specific next step, shown once nothing blocks (for example redrafting the FSD from a changed BRD). */
   extra?: ReactNode;
+  /** Quick fix shown under an issue: answer it and clear it right here. */
+  inline?: (issue: GuardrailIssue) => ReactNode;
+  /** One-click fixes for a whole group of issues (for example confirm every AI-drafted item). */
+  bulk?: ReactNode;
 }) {
   const blocks = issues.filter((i) => i.level === "BLOCK");
   const warns = issues.filter((i) => i.level === "WARN");
@@ -70,8 +75,11 @@ export function GuardrailRemediation({ doc, projectId, issues, editable, ai, rec
         </div>
       )}
 
+      {editable && bulk}
+
+      <RuleFilter blocking={blocks.length} warnings={warns.length}>
       {blocks.length > 0 && (
-        <ul className="col" style={{ gap: 8, margin: 0, padding: 0, listStyle: "none" }}>
+        <ul className="col lvl-BLOCK" style={{ gap: 8, margin: 0, padding: 0, listStyle: "none" }}>
           {blocks.map((i, n) => {
             const route = remediationFor(i.rule, doc);
             const href = editable && route.kind === "MANUAL" ? manualHref(doc, projectId, i.rule, i.refs[0] ?? "") : undefined;
@@ -87,8 +95,9 @@ export function GuardrailRemediation({ doc, projectId, issues, editable, ai, rec
                 )}
                 <div className="row" style={{ gap: 8, marginTop: 6, alignItems: "center", flexWrap: "wrap" }}>
                   <span className="small muted">{route.how}{route.kind === "AI" ? " — the AI fix above covers it." : "."}</span>
-                  {href ? <Link className="btn sm" href={href}>Fix manually</Link> : null}
+                  {href && !(editable && inline?.(i)) ? <Link className="btn sm" href={href}>Fix manually</Link> : null}
                 </div>
+                {editable && inline?.(i)}
               </li>
             );
           })}
@@ -96,15 +105,16 @@ export function GuardrailRemediation({ doc, projectId, issues, editable, ai, rec
       )}
 
       {warns.length > 0 && (
-        <details>
-          <summary className="small" style={{ cursor: "pointer" }}>{warns.length} warning{warns.length === 1 ? "" : "s"} (do not block approval)</summary>
+        <div className="lvl-WARN">
+          <b className="small">{warns.length} warning{warns.length === 1 ? "" : "s"} (do not block approval)</b>
           <ul className="small bul" style={{ margin: "8px 0 0", paddingLeft: 18 }}>
             {warns.map((i, n) => (
               <li key={`${i.rule}-${n}`}><Chip tone="warn">{i.rule}</Chip> {i.text}{i.refs.length ? <span className="tiny muted"> · {i.refs.slice(0, 8).join(", ")}</span> : null}</li>
             ))}
           </ul>
-        </details>
+        </div>
       )}
+      </RuleFilter>
 
       <div className="row between" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <span className="tiny muted">Submit runs these checks again; nothing is sent while an issue blocks{other === "FSD" && doc === "BRD" ? `, and the ${other} is redrafted after a BRD change` : ""}.</span>

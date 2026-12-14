@@ -30,6 +30,10 @@ export interface FsdScreen {
   title: string;
   functionIds: string[];
   designLink?: string; // Figma or image (FSD-G05)
+  /** Which reference counts for this screen: the Figma link above, or the design made in Krama. Unset = whichever exists. */
+  designSource?: "FIGMA" | "KRAMA";
+  /** A person confirmed the reference is the right one. */
+  designConfirmed?: boolean;
   fields: FsdField[];
   states: string[]; // empty, loading, error, success
 }
@@ -152,11 +156,21 @@ export const FSD_RULES: { id: string; level: "BLOCK" | "WARN"; title: string }[]
   { id: "FSD-G07", level: "WARN", title: "Exception paths described for every function" },
   { id: "FSD-G08", level: "WARN", title: "The roles matrix covers every function" },
   { id: "FSD-G13", level: "BLOCK", title: "AI-drafted functions are confirmed by a BA" },
+  { id: "FSD-G14", level: "WARN", title: "Screens with a Figma link and a Krama design have the right one chosen" },
 ];
 
 /** Checks an FSD against its BRD. Returns one finding per failing rule, naming what fails. */
-export function runFsdRuleChecks(c: FsdContent, approvedFrCodes: string[]): FsdFinding[] {
+/** The design reference that counts for a screen: Figma, Krama or none. `kramaDesigned` = FSD screen ids that have a design made in Krama. */
+export function screenDesignRef(s: Pick<FsdScreen, "id" | "designLink" | "designSource">, kramaDesigned: ReadonlySet<string>): "FIGMA" | "KRAMA" | null {
+  const figma = !!s.designLink?.trim();
+  const krama = kramaDesigned.has(s.id);
+  const want = s.designSource ?? (figma ? "FIGMA" : krama ? "KRAMA" : null);
+  return want === "FIGMA" && figma ? "FIGMA" : want === "KRAMA" && krama ? "KRAMA" : null;
+}
+
+export function runFsdRuleChecks(c: FsdContent, approvedFrCodes: string[], opts: { kramaDesigns?: readonly string[] } = {}): FsdFinding[] {
   const out: FsdFinding[] = [];
+  const kr = new Set(opts.kramaDesigns ?? []);
   const add = (ruleId: string, detail: string, refs: string[]) => {
     const r = FSD_RULES.find((x) => x.id === ruleId)!;
     if (refs.length) out.push({ ruleId, level: r.level, title: r.title, detail, refs });
@@ -170,10 +184,11 @@ export function runFsdRuleChecks(c: FsdContent, approvedFrCodes: string[]): FsdF
     ...c.validations.filter((v) => !v.messageId || !v.message.trim()).map((v) => v.id),
     ...c.screens.flatMap((s) => s.fields.filter((f) => f.validationId && !valIds.has(f.validationId)).map((f) => `${s.id}:${f.name}`)),
   ]);
-  add("FSD-G05", "Screens with no design link", c.screens.filter((s) => !s.designLink?.trim()).map((s) => s.id));
+  add("FSD-G05", "Screens with no design reference (a Figma link or a Krama design)", c.screens.filter((s) => !screenDesignRef(s, kr)).map((s) => s.id));
   add("FSD-G06", "Integrations with no fallback", c.integrations.filter((i) => !i.fallback.trim() || /to be confirmed/i.test(i.fallback)).map((i) => i.id));
   add("FSD-G07", "Functions with no exception path", c.functions.filter((f) => !f.exceptions.length).map((f) => f.id));
   add("FSD-G08", "Functions with no role", c.functions.filter((f) => !f.roles.length).map((f) => f.id));
+  add("FSD-G14", "Screens with both a Figma link and a Krama design: choose which one counts", c.screens.filter((s) => kr.has(s.id) && !!s.designLink?.trim() && !s.designSource).map((s) => s.id));
   add("FSD-G13", "Functions not yet confirmed by a BA", c.functions.filter((f) => f.aiDrafted && !f.confirmed).map((f) => f.id));
   return out;
 }

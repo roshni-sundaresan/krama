@@ -37,7 +37,8 @@ export const REMEDIATION: Record<string, FixRoute> = {
   "FSD-G02": { kind: "MANUAL", how: "Give the function a BRD ID, or mark it technical", impact: ["FSD"], tab: "functions", anchor: true },
   "FSD-G03": { kind: "MANUAL", how: "Complete the screen fields: type, required flag and validation", impact: ["FSD"], tab: "screens", anchor: true },
   "FSD-G04": { kind: "MANUAL", how: "Add the validation's message ID and exact text", impact: ["FSD"], tab: "validations", anchor: true },
-  "FSD-G05": { kind: "MANUAL", how: "Link the screen to its design", impact: ["FSD"], tab: "screens", anchor: true },
+  "FSD-G05": { kind: "MANUAL", how: "Link the screen to its design: a Figma link, or the design made in Krama", impact: ["FSD"], tab: "screens", anchor: true },
+  "FSD-G14": { kind: "MANUAL", how: "Choose whether the Figma link or the Krama design counts for the screen", impact: ["FSD"], tab: "screens", anchor: true },
   "FSD-G06": { kind: "MANUAL", how: "Give the integration a fallback", impact: ["FSD"], tab: "integrations", anchor: true },
   "FSD-G13": { kind: "MANUAL", how: "Confirm the AI-drafted function", impact: ["FSD"], tab: "functions", anchor: true },
 };

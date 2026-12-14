@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
-import { CreateProjectSchema, hasEntityType, type AcceptanceCriterion } from "@krama/shared";
+import { ARCH_INPUT_FIELDS, CreateProjectSchema, hasEntityType, type AcceptanceCriterion } from "@krama/shared";
 import { AuthError } from "next-auth";
 import { signIn, signOut } from "@/auth";
 import { api, patch, post } from "@/lib/api";
@@ -441,6 +441,54 @@ export async function saveFsdIntegration(projectId: string, docId: string, intId
   await mutate(fsdBack(projectId, "integrations"), intId ? `${intId} saved` : "Integration added", () => (intId ? patch(`/fsd/${docId}/integrations/${intId}`, body) : post(`/fsd/${docId}/integrations`, body)));
 }
 
+// ---------- quick fixes for blocking guardrail issues (BRD and FSD) ----------
+const gr = (projectId: string, kind: "brd" | "fsd", tab?: string) => `${kind === "brd" ? `/projects/${projectId}/brd?view=issues` : `${fsdBack(projectId, tab)}${tab ? "&" : "?"}view=issues`}#guardrails`;
+
+/** FSD-G02: give a function its BRD IDs, or mark it technical. */
+export async function fixFsdFunction(projectId: string, docId: string, fnId: string, tab: string, fd: FormData) {
+  const brdIds = listOf(fd, "brdIds").map((x) => x.toUpperCase());
+  const technical = bool(fd, "technical");
+  await mutate(gr(projectId, "fsd", tab), `${fnId} fixed`, async () => {
+    if (!brdIds.length && !technical) throw new Error("Enter the BRD IDs (for example FR-001, FR-002) or tick technical");
+    await patch(`/fsd/${docId}/functions/${fnId}`, { brdIds: technical ? [] : brdIds, technical });
+  });
+}
+
+/** The person says which design counts for a screen (Figma or the one made in Krama) and confirms it. */
+export async function setFsdDesignRef(projectId: string, docId: string, scrId: string, tab: string, back: "guardrails" | "screen", fd: FormData) {
+  const source = str(fd, "source");
+  const link = str(fd, "designLink");
+  const dest = back === "guardrails" ? gr(projectId, "fsd", tab) : `${fsdBack(projectId, tab)}#${scrId}`;
+  await mutate(dest, `${scrId}: ${source === "KRAMA" ? "the Krama design" : "the Figma design"} is confirmed as its design`, async () => {
+    if (source !== "FIGMA" && source !== "KRAMA") throw new Error("Choose Figma or the Krama design");
+    if (source === "FIGMA" && !/^https?:\/\//i.test(link)) throw new Error("Paste the Figma link (it starts with https://)");
+    await patch(`/fsd/${docId}/screens/${scrId}`, { designSource: source, designConfirmed: true, ...(source === "FIGMA" ? { designLink: link } : {}) });
+  });
+}
+
+/** FSD-G05: link one screen (or every screen listed) to its design. */
+export async function fixFsdScreenLink(projectId: string, docId: string, scrIds: string[], tab: string, fd: FormData) {
+  const link = str(fd, "designLink");
+  await mutate(gr(projectId, "fsd", tab), scrIds.length === 1 ? `${scrIds[0]} linked to its design` : `${scrIds.length} screens linked to the design`, async () => {
+    if (!/^https?:\/\//i.test(link)) throw new Error("Paste the design link (it starts with https://)");
+    for (const id of scrIds) await patch(`/fsd/${docId}/screens/${id}`, { designLink: link, designSource: "FIGMA", designConfirmed: true });
+  });
+}
+
+/** FSD-G06: record the fallback for an integration. */
+export async function fixFsdFallback(projectId: string, docId: string, intId: string, tab: string, fd: FormData) {
+  const fallback = str(fd, "fallback");
+  await mutate(gr(projectId, "fsd", tab), `${intId} fallback saved`, async () => {
+    if (fallback.length < 3 || /to be confirmed/i.test(fallback)) throw new Error("State what happens when the other system is down (not “to be confirmed”)");
+    await patch(`/fsd/${docId}/integrations/${intId}`, { fallback });
+  });
+}
+
+/** FSD-G13: confirm every AI-drafted function, then stay on the guardrail list. */
+export async function confirmFsdHere(projectId: string, docId: string, tab: string) {
+  await mutate(gr(projectId, "fsd", tab), "All functions confirmed", () => post(`/fsd/${docId}/functions/confirm-all`));
+}
+
 export async function submitFsd(projectId: string, docId: string, fd?: FormData) {
   await mutate(`/projects/${projectId}/approvals`, (r) => ((r as { self?: boolean })?.self ? "FSD is waiting for your own approval" : "FSD sent for approval; the approver has been emailed"), () => post(`/fsd/${docId}/submit`, { approverId: str0(fd, "approverId") }));
 }
@@ -521,6 +569,82 @@ export async function startDesign(projectId: string, fd?: FormData) {
   await mutate(designBack(projectId), aiDone("Design hand-off started"), () => post(`/projects/${projectId}/design/start`, { ...consentOf(fd), ...(basis ? { basis } : {}) }));
 }
 
+/** Upload designs the team already has (Krama's "Drawn screens" .zip, .html files or exported images) and view them as screens. */
+export async function importDesigns(projectId: string, fd: FormData) {
+  const files = fd.getAll("file").filter((f): f is File => f instanceof File && f.size > 0);
+  await mutate(designBack(projectId), (r) => {
+    const x = r as { added?: number; updated?: number; skipped?: string[] };
+    const parts = [x.added ? `${x.added} new` : "", x.updated ? `${x.updated} updated` : ""].filter(Boolean).join(", ");
+    return `Uploaded: ${parts || "nothing new"}. The screens are below.${x.skipped?.length ? ` Not used: ${x.skipped.join("; ")}` : ""}`;
+  }, async () => {
+    if (!files.length) throw new Error("Choose at least one file to upload");
+    const body = new FormData();
+    for (const f of files) body.append("file", f, f.name);
+    return post(`/projects/${projectId}/design/import`, body);
+  });
+}
+
+const stackBack = (projectId: string, tab: string) => `/projects/${projectId}/stack?tab=${tab}`;
+
+/** Tech Architect: the facts and constraints Krama should design from (one block per topic). */
+export async function saveArchInputs(projectId: string, fd: FormData) {
+  const inputs = Object.fromEntries(ARCH_INPUT_FIELDS.map((f) => [f.key, str(fd, f.key)]));
+  await mutate(stackBack(projectId, "inputs"), "Inputs saved. Krama uses them the next time you ask for a stack recommendation or the architecture.", () =>
+    api(`/projects/${projectId}/architecture/inputs`, { method: "PUT", body: JSON.stringify({ inputs }) }));
+}
+
+/** Ask Krama to recommend the stack from the BRD, FSD and designs (uses the architect's own tokens). */
+export async function recommendStack(projectId: string, fd?: FormData) {
+  await mutate(stackBack(projectId, "stack"), "Krama's stack options are ready below.", () =>
+    post(`/projects/${projectId}/architecture/recommend`, { confirmTokens: fd?.get("confirmTokens") === "yes", ...(str0(fd, "feedback") ? { change: str0(fd, "feedback") } : {}) }));
+}
+
+/** Ask Krama to draft the end-to-end architecture for the chosen (or recommended) stack. */
+export async function draftArchitecture(projectId: string, fd?: FormData) {
+  await mutate(stackBack(projectId, "architecture"), "The architecture is drafted.", () =>
+    post(`/projects/${projectId}/architecture/draft`, { confirmTokens: fd?.get("confirmTokens") === "yes", ...(str0(fd, "feedback") ? { change: str0(fd, "feedback") } : {}) }));
+}
+
+const codeBack = (projectId: string) => `/projects/${projectId}/stack?tab=code`;
+
+/** Tech Architect: link the project's git repository (the token is checked, then stored encrypted). */
+export async function linkGit(projectId: string, fd: FormData) {
+  await mutate(codeBack(projectId), "Repository linked.", () =>
+    api(`/projects/${projectId}/git`, { method: "PUT", body: JSON.stringify({ repoUrl: str(fd, "repoUrl"), branch: str0(fd, "branch"), token: str0(fd, "token") }) }));
+}
+export async function unlinkGit(projectId: string) {
+  await mutate(codeBack(projectId), "Repository unlinked. Its token was deleted.", () => api(`/projects/${projectId}/git`, { method: "DELETE" }));
+}
+export async function testGit(projectId: string) {
+  await mutate(codeBack(projectId), "Connection checked.", () => post(`/projects/${projectId}/git/test`));
+}
+export async function saveGitMcp(projectId: string, fd: FormData) {
+  await mutate(codeBack(projectId), "MCP server saved and checked.", () =>
+    api(`/projects/${projectId}/git/mcp`, { method: "PUT", body: JSON.stringify({ name: str0(fd, "name"), url: str(fd, "url"), token: str0(fd, "token") }) }));
+}
+export async function removeGitMcp(projectId: string) {
+  await mutate(codeBack(projectId), "MCP server removed.", () => api(`/projects/${projectId}/git/mcp`, { method: "DELETE" }));
+}
+export async function testGitMcp(projectId: string) {
+  await mutate(codeBack(projectId), "MCP server checked.", () => post(`/projects/${projectId}/git/mcp/test`));
+}
+
+/** Ask Krama to write the project scaffold for the chosen stack and the drafted architecture. */
+export async function generateCode(projectId: string, fd?: FormData) {
+  await mutate(codeBack(projectId), (r) => {
+    const x = r as { version?: number; files?: number; skipped?: string[] };
+    return `Code version ${x.version} generated: ${x.files} files.${x.skipped?.length ? ` ${x.skipped.length} file${x.skipped.length === 1 ? " was" : "s were"} left out (see the version details).` : ""}`;
+  }, () => post(`/projects/${projectId}/code/generate`, { confirmTokens: fd?.get("confirmTokens") === "yes", ...(str0(fd, "feedback") ? { change: str0(fd, "feedback") } : {}) }));
+}
+
+/** Push a generated version to a NEW branch of the linked GitHub repository and open a draft pull request. */
+export async function pushCode(projectId: string, bundleId: string, fd: FormData) {
+  await mutate(`${codeBack(projectId)}&bundle=${bundleId}`, (r) => {
+    const x = r as { branch?: string; prUrl?: string | null; note?: string | null };
+    return `Pushed to the new branch ${x.branch}.${x.prUrl ? " A draft pull request is open." : ""}${x.note ? ` ${x.note}` : ""} Details are under the version below.`;
+  }, () => post(`/projects/${projectId}/code/${bundleId}/push`, { branch: str0(fd, "branch"), openPr: fd.get("openPr") === "on" }));
+}
+
 export async function saveDesignScreen(projectId: string, docId: string, dsnId: string, fd: FormData) {
   const ready = str(fd, "intent") === "ready";
   await mutate(`${designBack(projectId)}#${dsnId}`, ready ? `${dsnId} marked ready` : `${dsnId} saved`, () =>
@@ -535,14 +659,14 @@ export async function saveDesignScreen(projectId: string, docId: string, dsnId: 
 const FIXED: Record<string, string> = { "DES-G01": "All screens confirmed as tokens-only", "DES-G02": "All four states confirmed on every screen", "DES-G03": "Design link added to the screens that had none", "DES-G05": "Design system link saved", "DES-G06": "All screens marked ready for hand-off" };
 export async function fixDesignRule(projectId: string, docId: string, rule: string, fd: FormData) {
   const value = str(fd, "value");
-  await mutate(designBack(projectId), FIXED[rule] ?? "Fixed", () => post(`/design/${docId}/fix`, { rule, ...(value ? { value } : {}) }));
+  await mutate(`${designBack(projectId)}?view=issues`, FIXED[rule] ?? "Fixed", () => post(`/design/${docId}/fix`, { rule, ...(value ? { value } : {}) }));
 }
 
 /** One screen drawn from the progress runner; returns instead of redirecting so the next screen can follow. */
 export async function drawDesignStep(projectId: string, docId: string, dsnId: string, feedback?: string): Promise<{ ok: boolean; error?: string; html?: string }> {
   try {
     const r = await post<{ html?: string }>(`/design/${docId}/screens/${dsnId}/visual`, { confirmTokens: true, ...(feedback?.trim() ? { feedback: feedback.trim() } : {}) });
-    revalidatePath(designBack(projectId));
+    revalidatePath(`${designBack(projectId)}?view=issues`);
     return { ok: true, html: r?.html };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
@@ -556,15 +680,15 @@ export async function setDrawRun(docId: string, active: boolean, total: number):
 
 /** Redraw one screen with a change request. */
 export async function redrawDesignScreen(projectId: string, docId: string, dsnId: string, fd: FormData) {
-  await mutate(`${designBack(projectId)}#${dsnId}`, `${dsnId} redrawn`, () => post(`/design/${docId}/screens/${dsnId}/visual`, { confirmTokens: true, feedback: str(fd, "feedback") }));
+  await mutate(`${`${designBack(projectId)}?view=issues`}#${dsnId}`, `${dsnId} redrawn`, () => post(`/design/${docId}/screens/${dsnId}/visual`, { confirmTokens: true, feedback: str(fd, "feedback") }));
 }
 
 /** Quick fix on the design page: applies every ticked blocking rule (and the link for DES-G03) in one go. */
 export async function fixDesignBlocking(projectId: string, docId: string, fd: FormData) {
   const rules = fd.getAll("rule").map(String).filter((r) => ["DES-G01", "DES-G02", "DES-G06"].includes(r));
   const link = str(fd, "link");
-  if (!rules.length && !link) await mutate(designBack(projectId), () => "", async () => { throw new Error("Tick a rule to confirm, or paste a design link"); });
-  await mutate(designBack(projectId), `Fixed: ${[...(link ? ["design links"] : []), ...rules].join(", ")}`, async () => {
+  if (!rules.length && !link) await mutate(`${designBack(projectId)}?view=issues`, () => "", async () => { throw new Error("Tick a rule to confirm, or paste a design link"); });
+  await mutate(`${designBack(projectId)}?view=issues`, `Fixed: ${[...(link ? ["design links"] : []), ...rules].join(", ")}`, async () => {
     if (link) await post(`/design/${docId}/fix`, { rule: "DES-G03", value: link });
     for (const rule of rules) await post(`/design/${docId}/fix`, { rule });
   });

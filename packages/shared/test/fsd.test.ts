@@ -67,3 +67,29 @@ describe("normaliseAiFsd", () => {
     expect(normaliseAiFsd({ functions: [] }, { projectName: "X", brdVersion: 1, requirements })).toBeNull();
   });
 });
+
+describe("screen design reference (FSD-G05 / FSD-G14)", () => {
+  const base = { id: "SCR-001", title: "Login", functionIds: ["FN-001"], fields: [], states: [] as string[] };
+  const doc = (screen: object) => ({ functions: [], screens: [{ ...base, ...screen }], validations: [], integrations: [], nonFunctional: [], openQuestions: [], brdVersion: 1, title: "t", overview: "" }) as never;
+  const rules = (screen: object, kr: string[] = []) => runFsdRuleChecks(doc(screen), [], { kramaDesigns: kr }).map((f) => f.ruleId);
+
+  it("flags a screen with neither a Figma link nor a Krama design", () => {
+    expect(rules({})).toContain("FSD-G05");
+  });
+  it("a Krama design counts when there is no Figma link", () => {
+    expect(rules({}, ["SCR-001"])).not.toContain("FSD-G05");
+  });
+  it("a Figma link counts", () => {
+    expect(rules({ designLink: "https://www.figma.com/design/x" })).not.toContain("FSD-G05");
+  });
+  it("choosing Krama without a Krama design, or Figma without a link, is a missing reference", () => {
+    expect(rules({ designSource: "KRAMA", designLink: "https://x.com/a" })).toContain("FSD-G05");
+    expect(rules({ designSource: "FIGMA" }, ["SCR-001"])).toContain("FSD-G05");
+  });
+  it("asks for a choice when both exist, and stops asking once chosen", () => {
+    const both = { designLink: "https://www.figma.com/design/x" };
+    expect(rules(both, ["SCR-001"])).toContain("FSD-G14");
+    expect(rules({ ...both, designSource: "KRAMA" }, ["SCR-001"])).not.toContain("FSD-G14");
+  });
+});
+

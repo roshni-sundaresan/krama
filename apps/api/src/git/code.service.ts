@@ -1,0 +1,174 @@
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
+import AdmZip from "adm-zip";
+import { STACKS, type Architecture } from "@krama/shared";
+import type { AuthUser } from "../common/auth-user.js";
+import { cleanCodeFiles, type CodeFile } from "../common/code-bundle.js";
+import { PrismaService } from "../prisma/prisma.service.js";
+import { AuditService } from "../audit/audit.service.js";
+import { ProjectsService } from "../projects/projects.service.js";
+import { PacksService } from "../packs/packs.service.js";
+import { AiRunService } from "../ai-run/ai-run.module.js";
+import { GitService } from "./git.service.js";
+
+const MAIN_BRANCHES = /^(main|master|develop|development|release\/.*|prod|production)$/i;
+
+/** Krama-generated project scaffold: generated from the stack and architecture, reviewed, downloaded or pushed to a new branch. */
+@Injectable()
+export class CodeService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly projects: ProjectsService,
+    private readonly packs: PacksService,
+    private readonly ai: AiRunService,
+    private readonly git: GitService,
+  ) {}
+
+  async list(user: AuthUser, projectId: string) {
+    const project = await this.projects.getOrThrow(user, projectId);
+    const [bundles, arch] = await Promise.all([
+      this.prisma.projectCodeBundle.findMany({ where: { projectId }, orderBy: { version: "desc" }, take: 20, select: { id: true, version: true, summary: true, stackKey: true, provider: true, model: true, createdAt: true, pushedBranch: true, pushedUrl: true, prUrl: true, pushedAt: true, files: true } }),
+      this.prisma.projectArchitecture.findUnique({ where: { projectId }, select: { architecture: true } }),
+    ]);
+    return {
+      stackKey: project.stackKey, hasArchitecture: !!arch?.architecture, engine: await this.ai.keys.engine(user.id, "codegen"),
+      bundles: bundles.map(({ files, ...b }) => ({ ...b, fileCount: (files as unknown as CodeFile[]).length })),
+    };
+  }
+
+  private async bundle(user: AuthUser, projectId: string, id: string) {
+    await this.projects.getOrThrow(user, projectId);
+    const b = await this.prisma.projectCodeBundle.findFirst({ where: { id, projectId } });
+    if (!b) throw new NotFoundException("Code version not found");
+    return b;
+  }
+
+  async detail(user: AuthUser, projectId: string, id: string) {
+    const b = await this.bundle(user, projectId, id);
+    const files = b.files as unknown as CodeFile[];
+    return {
+      id: b.id, version: b.version, summary: b.summary, info: b.info, createdAt: b.createdAt, pushedBranch: b.pushedBranch, pushedUrl: b.pushedUrl, prUrl: b.prUrl,
+      files: files.map((f) => ({ path: f.path, size: f.content.length })).sort((a, c) => a.path.localeCompare(c.path)),
+    };
+  }
+
+  async file(user: AuthUser, projectId: string, id: string, path: string) {
+    const f = ((await this.bundle(user, projectId, id)).files as unknown as CodeFile[]).find((x) => x.path === path);
+    if (!f) throw new NotFoundException("File not found");
+    return { path: f.path, content: f.content };
+  }
+
+  async generate(user: AuthUser, projectId: string, consent: unknown, change?: string) {
+    const project = await this.projects.getOrThrow(user, projectId);
+    if (!project.stackKey) throw new BadRequestException("Choose the tech stack first: the code is written for it.");
+    const row = await this.prisma.projectArchitecture.findUnique({ where: { projectId }, select: { architecture: true, inputs: true } });
+    const architecture = (row?.architecture ?? null) as Architecture | null;
+    if (!architecture) throw new BadRequestException("Draft the architecture first (Architecture tab): the code follows it.");
+    const engine = await this.ai.keys.assertConsent(user.id, "codegen", consent);
+    if (engine.provider === "rules") throw new BadRequestException("Code generation needs a model key: add one on your profile and choose it for “Code generation (project scaffold)”.");
+    const stack = STACKS.find((s) => s.key === project.stackKey);
+    const [brd, fsd, design, pack] = await Promise.all([
+      this.prisma.document.findFirst({ where: { projectId, type: "BRD" }, orderBy: { version: "desc" }, select: { id: true, version: true } }),
+      this.prisma.document.findFirst({ where: { projectId, type: "FSD" }, orderBy: { version: "desc" }, select: { version: true, content: true } }),
+      this.prisma.document.findFirst({ where: { projectId, type: "UIUX_DESIGN" }, orderBy: { version: "desc" }, select: { content: true } }),
+      this.packs.approvedPack(projectId),
+    ]);
+    const reqs = brd ? await this.prisma.requirement.findMany({ where: { documentId: brd.id }, orderBy: { code: "asc" }, take: 250, select: { code: true, title: true, type: true } }) : [];
+    const f = (fsd?.content ?? null) as { functions?: { id: string; title: string; trigger?: string; steps?: string[]; brdIds?: string[] }[]; screens?: { id: string; title: string; functionIds?: string[] }[]; integrations?: unknown[]; validations?: { id: string; field?: string; rule?: string }[] } | null;
+    const screens = ((design?.content as { screens?: { id: string; title: string }[] } | null)?.screens ?? []).slice(0, 80);
+    const packRules = (((pack?.content ?? null) as { rules?: { id: string; title: string; text: string; level: string }[] } | null)?.rules ?? [])
+      .filter((r) => r.level !== "WARN").slice(0, 120).map((r) => ({ id: r.id, title: r.title, text: r.text.slice(0, 300), level: r.level }));
+    const payload = {
+      project: { name: project.name, code: project.code, domain: project.domain, platforms: project.platforms, existingProduction: project.existingProduction },
+      stack: { key: project.stackKey, name: stack?.name ?? project.stackKey, layers: stack?.layers ?? {}, rationale: project.stackRationale ?? "" },
+      architecture: { summary: architecture.summary, layers: architecture.layers, edges: architecture.edges, dataStores: architecture.dataStores, integrations: architecture.integrations, security: architecture.security },
+      fsd: f ? { functions: (f.functions ?? []).slice(0, 200).map((x) => ({ id: x.id, title: x.title, trigger: x.trigger, steps: (x.steps ?? []).slice(0, 8), brdIds: x.brdIds })), screens: (f.screens ?? []).slice(0, 120), integrations: (f.integrations ?? []).slice(0, 40), validations: (f.validations ?? []).slice(0, 150) } : null,
+      requirements: reqs, designScreens: screens, inputs: (row?.inputs ?? {}) as Record<string, string>, packRules,
+      ...(change?.trim() ? { change: change.trim() } : {}),
+    };
+    const r = await this.ai.run(user, project, "codegen", "generate_scaffold", payload);
+    const raw = (r.data ?? {}) as { summary?: unknown; files?: unknown; notes?: unknown; runSteps?: unknown };
+    const { files, skipped } = cleanCodeFiles(raw.files);
+    if (!files.length) throw new BadRequestException(r.error ?? "The model returned no usable files; try again or choose another model for code generation.");
+    const stamp = `# Generated by Krama\n\nProject: ${project.name} (${project.code})\nStack: ${stack?.name ?? project.stackKey}\nBased on: ${[brd ? `BRD v${brd.version}` : null, fsd ? `FSD v${fsd.version}` : null, `architecture of ${architecture.generatedAt.slice(0, 10)}`].filter(Boolean).join(", ")}\nGenerated: ${new Date().toISOString().slice(0, 10)} by ${engine.model ?? engine.provider}\n\nThis is a starting scaffold written by an AI model. Review it like any other code before it is used: run the tests, run the project check in Krama, and read what the guardrails require.\n`;
+    if (!files.some((x) => x.path === "KRAMA_GENERATED.md")) files.push({ path: "KRAMA_GENERATED.md", content: stamp });
+    const str = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
+    const lines = (v: unknown) => (Array.isArray(v) ? v.map((x) => str(x, 400)).filter(Boolean).slice(0, 30) : []);
+    const last = await this.prisma.projectCodeBundle.findFirst({ where: { projectId }, orderBy: { version: "desc" }, select: { version: true } });
+    const b = await this.prisma.projectCodeBundle.create({
+      data: { tenantId: user.tenantId, projectId, version: (last?.version ?? 0) + 1, stackKey: project.stackKey, summary: str(raw.summary, 1500) || `${files.length} files`, files: files as unknown as Prisma.InputJsonValue, info: { notes: lines(raw.notes), runSteps: lines(raw.runSteps), skipped } as unknown as Prisma.InputJsonValue, provider: engine.provider, model: engine.model ?? "", createdById: user.id },
+    });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "code.generated", entityType: "project", entityId: projectId, projectId, data: { version: b.version, files: files.length, skipped: skipped.length } });
+    return { id: b.id, version: b.version, files: files.length, skipped };
+  }
+
+  async zip(user: AuthUser, projectId: string, id: string) {
+    const b = await this.bundle(user, projectId, id);
+    const project = await this.prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: { code: true } });
+    const z = new AdmZip();
+    for (const f of b.files as unknown as CodeFile[]) z.addFile(f.path, Buffer.from(f.content, "utf8"));
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "code.downloaded", entityType: "project", entityId: projectId, projectId, data: { version: b.version } });
+    return { name: `${project.code.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-scaffold-v${b.version}.zip`, type: "application/zip", body: z.toBuffer() };
+  }
+
+  /** Pushes the scaffold to a NEW branch of the linked GitHub repository and opens a draft pull request. Never touches the default branch. */
+  async push(user: AuthUser, projectId: string, id: string, input: { branch?: string; openPr?: boolean }) {
+    const b = await this.bundle(user, projectId, id);
+    const link = await this.git.row(projectId);
+    if (!link) throw new BadRequestException("Link the repository first.");
+    if (link.provider !== "GITHUB") throw new BadRequestException("Pushing from Krama works for GitHub repositories. Download the zip and push it yourself, or link a GitHub repository.");
+    const token = this.git.token(link);
+    if (!token) throw new BadRequestException("Add an access token with permission to write contents and pull requests to the repository.");
+    if (!link.canPush) throw new BadRequestException("Test the connection first: this token has not been confirmed to have write access to the repository.");
+    const base = link.defaultBranch;
+    let branch = (input.branch?.trim() || `krama/scaffold-v${b.version}`).replace(/^refs\/heads\//, "");
+    if (!/^[A-Za-z0-9._/-]{1,80}$/.test(branch) || branch.includes("..") || branch.endsWith("/") || branch.endsWith(".lock")) throw new BadRequestException("Use letters, numbers, dots, dashes and slashes for the branch name.");
+    if (branch === base || MAIN_BRANCHES.test(branch)) throw new BadRequestException("Krama never pushes to the main or default branch: choose a new branch name. Merge happens through a pull request.");
+    const repo = link.repoName!;
+    const gh = async (method: string, path: string, body?: unknown) => {
+      const r = await fetch(`https://api.github.com/repos/${repo}${path}`, { method, signal: AbortSignal.timeout(30_000), headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "krama", authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+      const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+      return { status: r.status, ok: r.ok, j };
+    };
+    const fail = (what: string, r: { status: number; j: Record<string, unknown> }) => new BadRequestException(`GitHub: ${what} failed (${r.status}${typeof r.j.message === "string" ? `: ${r.j.message.slice(0, 160)}` : ""}).`);
+
+    const ref = await gh("GET", `/git/ref/heads/${encodeURIComponent(base).replace(/%2F/g, "/")}`);
+    if (ref.status === 404 || ref.status === 409) throw new BadRequestException(`The repository has no “${base}” branch with commits yet. Create the first commit (for example a README) on GitHub, then push again.`);
+    if (!ref.ok) throw fail("reading the default branch", ref);
+    const baseSha = String((ref.j.object as { sha?: string } | undefined)?.sha ?? "");
+    const baseCommit = await gh("GET", `/git/commits/${baseSha}`);
+    if (!baseCommit.ok) throw fail("reading the default branch commit", baseCommit);
+    const baseTree = String((baseCommit.j.tree as { sha?: string } | undefined)?.sha ?? "");
+
+    const files = b.files as unknown as CodeFile[];
+    const entries: { path: string; mode: string; type: string; sha: string }[] = [];
+    for (let i = 0; i < files.length; i += 6) {
+      const part = await Promise.all(files.slice(i, i + 6).map(async (f) => {
+        const r = await gh("POST", "/git/blobs", { content: Buffer.from(f.content, "utf8").toString("base64"), encoding: "base64" });
+        if (!r.ok) throw fail(`uploading ${f.path}`, r);
+        return { path: f.path, mode: "100644", type: "blob", sha: String(r.j.sha) };
+      }));
+      entries.push(...part);
+    }
+    const tree = await gh("POST", "/git/trees", { base_tree: baseTree, tree: entries });
+    if (!tree.ok) throw fail("building the file tree", tree);
+    const commit = await gh("POST", "/git/commits", { message: `Krama scaffold v${b.version}\n\nGenerated by Krama for ${link.repoName}. Review before merging.`, tree: tree.j.sha, parents: [baseSha] });
+    if (!commit.ok) throw fail("creating the commit", commit);
+    let made = await gh("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: commit.j.sha });
+    if (made.status === 422) { branch = `${branch}-${Date.now().toString(36)}`.slice(0, 80); made = await gh("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: commit.j.sha }); }
+    if (!made.ok) throw fail("creating the branch", made);
+
+    let prUrl: string | null = null;
+    let prNote: string | null = null;
+    if (input.openPr !== false) {
+      const pr = await gh("POST", "/pulls", { title: `Krama scaffold v${b.version}`, head: branch, base, draft: true, body: `${b.summary}\n\nGenerated by Krama (${b.model}). This is a draft: review it, run the tests and the project check before merging.` });
+      if (pr.ok) prUrl = String(pr.j.html_url ?? "");
+      else prNote = `The branch was pushed, but the pull request could not be opened (${pr.status}${typeof pr.j.message === "string" ? `: ${pr.j.message.slice(0, 120)}` : ""}).`;
+    }
+    const url = `${link.repoUrl}/tree/${branch}`;
+    await this.prisma.projectCodeBundle.update({ where: { id }, data: { pushedBranch: branch, pushedUrl: url, prUrl, pushedAt: new Date() } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "code.pushed", entityType: "project", entityId: projectId, projectId, data: { version: b.version, repo, branch, pr: !!prUrl } });
+    return { branch, url, prUrl, note: prNote };
+  }
+}

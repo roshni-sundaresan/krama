@@ -13,6 +13,7 @@ export * from "./testcases.js";
 export * from "./testing.js";
 export * from "./brand.js";
 export * from "./ai.js";
+export * from "./architecture.js";
 export * from "./ai-normalise.js";
 export * from "./approvals.js";
 export * from "./remediation.js";

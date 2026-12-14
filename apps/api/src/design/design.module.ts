@@ -1,4 +1,5 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Injectable, Module, NotFoundException, Param, Patch, Post, Query, Res } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Injectable, Module, NotFoundException, Param, Patch, Post, Query, Res, UploadedFiles, UseInterceptors } from "@nestjs/common";
+import { FilesInterceptor } from "@nestjs/platform-express";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import { z } from "zod";
@@ -10,6 +11,7 @@ import { assertInScope, StageDocs } from "../common/stage-docs.js";
 import { footerText, renderFile, type FileFormat } from "../common/render.js";
 import { figmaDesignPackage, visualsPackage } from "../common/figma.js";
 import { cleanVisualHtml } from "../common/visual.js";
+import { readDesignUploads, type UploadedScreen } from "../common/design-import.js";
 import { AiRunService } from "../ai-run/ai-run.module.js";
 
 const LABEL = "UI/UX design";
@@ -185,6 +187,50 @@ export class DesignService {
     // Final step of every generation: the guardrail check, recorded with the version.
     const guardrailCheck = await this.s.recordCheck(doc.documentId, await this.checks(projectId, { ...out, basis: b.kind }));
     return { ...doc, aiError, guardrailCheck };
+  }
+
+  /**
+   * Brings in designs the team already has: Krama's "Drawn screens" .zip, single .html files or exported images.
+   * Each becomes a screen with a viewable look. With no design yet this starts one, so the upload is the first step.
+   */
+  async importDesigns(user: AuthUser, projectId: string, files: { originalname: string; buffer: Buffer }[]) {
+    if (!files.length) throw new BadRequestException("Choose at least one file: a .zip, .html or image");
+    const found = readDesignUploads(files);
+    if (!found.screens.length) throw new BadRequestException(found.skipped.length ? `Nothing to show from these files. ${found.skipped.join("; ")}` : "No screens found in the upload");
+    const project = await this.s.projects.getOrThrow(user, projectId);
+    assertInScope(project, "design", LABEL);
+    const prev = await this.s.latest(projectId, "UIUX_DESIGN");
+    const merge = (c: DesignContent, list: UploadedScreen[]) => {
+      let added = 0, updated = 0;
+      const now = new Date().toISOString();
+      for (const u of list) {
+        const x = c.screens.find((d) => d.title.trim().toLowerCase() === u.title.trim().toLowerCase());
+        const visual = { html: u.html, summary: `Uploaded from ${u.source}`.slice(0, 500), generatedAt: now, version: (x?.visual?.version ?? 0) + 1 };
+        if (x) { x.visual = visual; updated++; continue; }
+        const taken = new Set(c.screens.map((d) => d.id));
+        let id = u.id && !taken.has(u.id) ? u.id : "";
+        if (!id) { let n = Math.max(0, ...c.screens.map((d) => Number(d.id.split("-")[1]) || 0)) + 1; while (taken.has(`DSN-${String(n).padStart(3, "0")}`)) n++; id = `DSN-${String(n).padStart(3, "0")}`; }
+        c.screens.push({ id, scrId: id, title: u.title, functionIds: [], states: { empty: false, loading: false, error: false, success: false }, tokensOnly: false, a11yNotes: "", ready: false, visual });
+        added++;
+      }
+      return { added, updated };
+    };
+    if (prev) {
+      const doc = await this.s.docForUser(user, prev.id, "UIUX_DESIGN", LABEL);
+      this.s.assertEditable(doc, LABEL);
+      const c = doc.content as unknown as DesignContent;
+      if (!c.lookAndFeel && found.lookAndFeel) c.lookAndFeel = found.lookAndFeel;
+      if (!c.designSystem && found.designSystem) c.designSystem = found.designSystem;
+      const r = merge(c, found.screens);
+      await this.s.save(user, doc, c, "design.imported", { ...r, files: files.length });
+      return { ...r, skipped: found.skipped, documentId: doc.id, created: false };
+    }
+    await this.s.assertCanCreate(projectId, "UIUX_DESIGN", LABEL);
+    const c: DesignContent = { ...draftDesign({ screens: [] }, 0, "NONE"), basis: "NONE", ...(found.lookAndFeel ? { lookAndFeel: found.lookAndFeel } : {}), ...(found.designSystem ? { designSystem: found.designSystem } : {}) };
+    const r = merge(c, found.screens);
+    const made = await this.s.create(user, projectId, "UIUX_DESIGN", LABEL, c, { provider: "upload", model: "uploaded-designs", basisVersion: null }, "DESIGN", "design.imported");
+    await this.s.recordCheck(made.documentId, await this.checks(projectId, c));
+    return { ...r, skipped: found.skipped, documentId: made.documentId, created: true };
   }
 
   async addScreen(user: AuthUser, id: string, input: { title: string; ref?: string }) {
@@ -402,6 +448,11 @@ export class DesignController {
   start(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Body() b: { confirmTokens?: boolean; feedback?: string; basis?: string } | undefined) {
     return this.d.start(u, p, b?.confirmTokens, typeof b?.feedback === "string" ? b.feedback.slice(0, 2_000_000) : undefined, typeof b?.basis === "string" ? b.basis.toUpperCase() : undefined);
   }
+
+  @Post("projects/:projectId/design/import")
+  @RequirePermission("design.edit")
+  @UseInterceptors(FilesInterceptor("file", 60, { limits: { fileSize: 30 * 1024 * 1024 } }))
+  importDesigns(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @UploadedFiles() files: Express.Multer.File[] | undefined) { return this.d.importDesigns(u, p, files ?? []); }
 
   @Patch("design/:id/screens/:dsnId")
   @RequirePermission("design.edit")

@@ -61,7 +61,7 @@ export const AI_PROVIDER_INFO: Record<AiProvider, AiProviderInfo> = {
 };
 
 /** Krama tasks that call a model. Each can use a different provider and model. */
-export const AI_CAPABILITIES = ["brd", "fsd", "audit", "design", "apispec", "testcases", "chat"] as const;
+export const AI_CAPABILITIES = ["brd", "fsd", "audit", "design", "apispec", "testcases", "chat", "architecture", "codegen"] as const;
 export type AiCapability = (typeof AI_CAPABILITIES)[number];
 export const AI_CAPABILITY_LABELS: Record<AiCapability, string> = {
   brd: "BRD drafting (requirements, lenses, 20 sections)",
@@ -71,6 +71,8 @@ export const AI_CAPABILITY_LABELS: Record<AiCapability, string> = {
   apispec: "API specification",
   testcases: "Test case generation",
   chat: "Krama chat",
+  architecture: "Tech stack advice and architecture",
+  codegen: "Code generation (project scaffold)",
 };
 
 /** Model task name (Python worker) → capability. Keep in step with workers/ai/src/krama_ai/providers/router.py. */
@@ -78,6 +80,7 @@ export const AI_TASK_CAPABILITY: Record<string, AiCapability> = {
   extract_requirements: "brd", fix_requirements: "brd", lens_findings: "brd", draft_brd: "brd",
   draft_fsd: "fsd", deep_audit: "audit",
   draft_design: "design", draft_screen_visual: "design", draft_api_spec: "apispec", draft_test_cases: "testcases", chat: "chat",
+  recommend_stack: "architecture", draft_architecture: "architecture", generate_scaffold: "codegen",
 };
 
 /** What the person chose for one task. provider "rules" = Krama's placeholder rules (no model). */
@@ -110,6 +113,8 @@ const TASK_SHAPE: Record<AiCapability, { inputPasses: number; output: number }> 
   apispec: { inputPasses: 1, output: 12_000 },
   testcases: { inputPasses: 1, output: 20_000 },
   chat: { inputPasses: 1, output: 1_500 },
+  architecture: { inputPasses: 1, output: 9_000 },
+  codegen: { inputPasses: 1, output: 60_000 },
 };
 /** Fixed part of every call: instructions, guardrails and blueprints. */
 const PROMPT_OVERHEAD = 6_000;
@@ -147,7 +152,7 @@ export interface MemoryInstruction {
 export const memoryApplies = (capabilities: readonly string[], cap: AiCapability) => capabilities.length === 0 || capabilities.includes(cap);
 
 /** Actions the chat may propose. Nothing runs until the person approves it in the chat. */
-export const CHAT_ACTIONS = ["remember", "regenerate_brd", "regenerate_fsd", "regenerate_design", "redraw_screen", "redraw_design", "regenerate_apispec", "regenerate_testcases", "pause", "resume", "stop"] as const;
+export const CHAT_ACTIONS = ["remember", "regenerate_brd", "regenerate_fsd", "regenerate_design", "redraw_screen", "redraw_design", "regenerate_apispec", "regenerate_testcases", "arch_note", "recommend_stack", "draft_architecture", "pause", "resume", "stop"] as const;
 export type ChatActionType = (typeof CHAT_ACTIONS)[number];
 export interface ChatAction {
   type: ChatActionType;
@@ -169,11 +174,14 @@ export const CHAT_ACTION_LABELS: Record<ChatActionType, string> = {
   redraw_design: "Change the overall look and feel with this change",
   regenerate_apispec: "Regenerate the API specification with this change",
   regenerate_testcases: "Regenerate the test cases with this change",
+  arch_note: "Save this to the architecture inputs",
+  recommend_stack: "Recommend the tech stack",
+  draft_architecture: "Draft the end-to-end architecture",
   pause: "Pause drafting",
   resume: "Resume drafting",
   stop: "Stop drafting",
 };
 
 /** Krama pages with a chat panel, given to the assistant so it knows what the person is looking at. */
-export const CHAT_PAGES = ["chat", "brd", "fsd", "design", "api-spec", "test-cases"] as const;
+export const CHAT_PAGES = ["chat", "brd", "fsd", "design", "api-spec", "test-cases", "stack"] as const;
 export type ChatPage = (typeof CHAT_PAGES)[number];
