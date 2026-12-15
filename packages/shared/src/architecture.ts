@@ -15,6 +15,31 @@ export const ARCH_INPUT_FIELDS: { key: string; label: string; hint: string }[] =
 ];
 export type ArchInputs = Record<string, string>;
 
+/** Development areas the Tech Architect picks from before Krama recommends technology for each. */
+export const DEV_AREAS: { key: string; label: string; examples: string }[] = [
+  { key: "backend", label: "Backend development", examples: ".NET Core, Java Spring Boot, Node.js" },
+  { key: "frontend", label: "Frontend development", examples: "React.js, Next.js, Angular" },
+  { key: "mobile", label: "Mobile application development", examples: "Flutter, React Native, native iOS and Android" },
+  { key: "cms", label: "CMS development", examples: "Sitefinity, headless CMS" },
+  { key: "database", label: "Database", examples: "PostgreSQL, Microsoft SQL Server, MySQL" },
+  { key: "cloud", label: "Cloud and infrastructure", examples: "Azure, AWS, GCP" },
+  { key: "api", label: "API and integration", examples: "REST APIs, GraphQL" },
+];
+
+/** One technology option for one development area. */
+export interface AreaOption { name: string; fit: "BEST" | "GOOD" | "POSSIBLE"; why: string; tradeoffs: string; risks: string }
+export interface AreaRecommendation { area: string; label: string; summary: string; recommended: string[]; options: AreaOption[] }
+
+/** What the architect chose: the areas, the technologies in each (AI-recommended or their own) and whether it is final. */
+export interface StackPick { name: string; source: "AI" | "CUSTOM"; note?: string }
+export interface StackSelection {
+  areas: string[];
+  customAreas: { key: string; label: string }[];
+  picks: Record<string, StackPick[]>;
+  finalisedAt?: string | null;
+  finalisedBy?: string | null;
+}
+
 export interface StackOption {
   name: string;
   /** The nearest stack in Krama's catalogue: the guardrails pack is built for it. */
@@ -36,6 +61,8 @@ export interface StackRecommendation {
   /** Index into options of the one Krama advises. */
   recommended: number;
   options: StackOption[];
+  /** Per development area options, when the architect selected areas first. */
+  areas?: AreaRecommendation[];
   basis: { brd: number | null; fsd: number | null; designScreens: number };
 }
 
@@ -77,9 +104,19 @@ export function normaliseStackRecommendation(raw: unknown, catalogueKeys: string
     const fit = ["BEST", "GOOD", "POSSIBLE"].includes(s(x.fit)) ? (s(x.fit) as StackOption["fit"]) : "GOOD";
     return { name: s(x.name, 120), catalogueKey: catalogueKeys.includes(key) ? key : (catalogueKeys[0] ?? ""), adjustments: s(x.adjustments, 800), layers, fit, why: s(x.why, 1500), tradeoffs: s(x.tradeoffs, 1000), risks: s(x.risks, 800), costNote: s(x.costNote, 500) };
   }).filter((o) => o.name && o.catalogueKey);
-  if (!options.length) return null;
+  const areas: AreaRecommendation[] = arr(r.areaOptions).slice(0, 14).map((a) => {
+    const x = rec(a);
+    const opts: AreaOption[] = arr(x.options).slice(0, 8).map((o) => {
+      const y = rec(o);
+      const fit = ["BEST", "GOOD", "POSSIBLE"].includes(s(y.fit)) ? (s(y.fit) as AreaOption["fit"]) : "GOOD";
+      return { name: s(y.name, 120), fit, why: s(y.why, 1200), tradeoffs: s(y.tradeoffs, 800), risks: s(y.risks, 800) };
+    }).filter((o) => o.name);
+    const names = opts.map((o) => o.name);
+    return { area: s(x.area, 60), label: s(x.label, 100), summary: s(x.summary, 800), recommended: list(x.recommended, 4, 120).filter((n) => names.includes(n)), options: opts };
+  }).filter((a) => a.area && a.options.length);
+  if (!options.length && !areas.length) return null;
   const idx = Number(r.recommended);
-  return { generatedAt: new Date().toISOString(), ...meta, summary: s(r.summary, 1500), recommended: Number.isInteger(idx) && idx >= 0 && idx < options.length ? idx : 0, options };
+  return { generatedAt: new Date().toISOString(), ...meta, summary: s(r.summary, 1500), recommended: Number.isInteger(idx) && idx >= 0 && idx < options.length ? idx : 0, options, ...(areas.length ? { areas } : {}) };
 }
 
 export function normaliseArchitecture(raw: unknown, stackKey: string | null, meta: Meta): Architecture | null {
@@ -105,4 +142,40 @@ export function normaliseArchitecture(raw: unknown, stackKey: string | null, met
     integrations: arr(r.integrations).slice(0, 20).map((d) => { const x = rec(d); return { name: s(x.name, 100), kind: s(x.kind, 80), fallback: s(x.fallback, 300) }; }).filter((d) => d.name),
     security: list(r.security), deployment: list(r.deployment), nonFunctional: list(r.nonFunctional), risks: list(r.risks),
   };
+}
+
+/** The labels of the selected areas, built-in ones first. */
+export function selectedAreas(sel: Pick<StackSelection, "areas" | "customAreas">): { key: string; label: string }[] {
+  return [
+    ...DEV_AREAS.filter((a) => sel.areas.includes(a.key)).map((a) => ({ key: a.key, label: a.label })),
+    ...sel.customAreas.map((a) => ({ key: a.key, label: a.label })),
+  ];
+}
+
+/** The proposed stack as one line per area, for the page, the model and the generated code. */
+export function consolidateStack(sel: StackSelection): { key: string; label: string; technologies: string[] }[] {
+  return selectedAreas(sel).map((a) => ({ ...a, technologies: (sel.picks[a.key] ?? []).map((p) => p.name) }));
+}
+
+/** Cleans a selection coming from the page: known areas only, trimmed names, no duplicates. */
+export function normaliseSelection(raw: unknown, previous?: StackSelection | null): StackSelection {
+  const r = rec(raw);
+  const customAreas = arr(r.customAreas).slice(0, 6).map((c, i) => {
+    const x = rec(c);
+    const label = s(x.label, 80);
+    return { key: s(x.key, 40).replace(/[^a-z0-9_-]/gi, "") || `custom-${i + 1}`, label };
+  }).filter((c) => c.label);
+  const known = new Set([...DEV_AREAS.map((a) => a.key), ...customAreas.map((c) => c.key)]);
+  const areas = [...new Set(list(r.areas, 20, 40).filter((k) => DEV_AREAS.some((a) => a.key === k)))];
+  const active = new Set([...areas, ...customAreas.map((c) => c.key)]);
+  const picks: Record<string, StackPick[]> = {};
+  for (const [k, v] of Object.entries(rec(r.picks))) {
+    if (!known.has(k) || !active.has(k)) continue;
+    const seen = new Set<string>();
+    picks[k] = arr(v).slice(0, 8).map((p) => {
+      const x = rec(p);
+      return { name: s(x.name, 120), source: s(x.source) === "CUSTOM" ? ("CUSTOM" as const) : ("AI" as const), ...(s(x.note, 400) ? { note: s(x.note, 400) } : {}) };
+    }).filter((p) => p.name && !seen.has(p.name.toLowerCase()) && (seen.add(p.name.toLowerCase()), true));
+  }
+  return { areas, customAreas, picks, finalisedAt: previous?.finalisedAt ?? null, finalisedBy: previous?.finalisedBy ?? null };
 }

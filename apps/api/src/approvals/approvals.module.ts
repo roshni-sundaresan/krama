@@ -49,13 +49,15 @@ export class ApprovalsService {
   /** People who may approve this kind of document: active users with the approver role, project members first. */
   async candidates(user: AuthUser, projectId: string, type: ApprovalDocType) {
     const role = APPROVER_ROLE[type];
+    // A Super Admin can be chosen too when the organisation lets Super Admins approve.
+    const withSuper = await this.superAdminCanApprove(user.tenantId);
     const [people, members] = await Promise.all([
-      this.prisma.user.findMany({ where: { tenantId: user.tenantId, active: true, roles: { has: role } }, select: { id: true, name: true, email: true }, orderBy: { name: "asc" } }),
+      this.prisma.user.findMany({ where: { tenantId: user.tenantId, active: true, roles: { hasSome: withSuper ? [role, "SuperAdmin"] : [role] } }, select: { id: true, name: true, email: true, roles: true }, orderBy: { name: "asc" } }),
       this.prisma.projectMember.findMany({ where: { projectId }, select: { userId: true } }),
     ]);
     const onProject = new Set(members.map((m) => m.userId));
     return people
-      .map((p) => ({ ...p, onProject: onProject.has(p.id), isMe: p.id === user.id }))
+      .map(({ roles, ...p }) => ({ ...p, onProject: onProject.has(p.id), isMe: p.id === user.id, isSuperAdmin: roles.includes("SuperAdmin") && !roles.includes(role) }))
       .sort((a, b) => Number(b.onProject) - Number(a.onProject) || a.name.localeCompare(b.name));
   }
 
@@ -94,26 +96,40 @@ export class ApprovalsService {
     return new Map(rows.map((u) => [u.id, u]));
   }
 
+  /** Checks the backup approvers: each must be an approver for this document type; duplicates and the main approver are dropped. */
+  async chooseAlso(user: AuthUser, doc: Doc, primary: string | null, ids?: string[] | null) {
+    const wanted = [...new Set((ids ?? []).filter((x) => x && x !== primary))];
+    if (!wanted.length || !isApprovalDocType(doc.type)) return [];
+    if (wanted.length > 5) throw new BadRequestException("Send to at most 5 backup approvers");
+    const list = await this.candidates(user, doc.projectId, doc.type);
+    const bad = wanted.find((id) => !list.some((c) => c.id === id));
+    if (bad) throw new BadRequestException(`That person is not a ${ROLE_LABELS[APPROVER_ROLE[doc.type]]}, so they cannot approve the ${APPROVAL_DOC_LABEL[doc.type]}`);
+    return wanted;
+  }
+
   /** Called by the document service once it has moved the document to "in review" (pending approval). */
-  async submitted(user: AuthUser, doc: Doc, approverId: string | null) {
+  async submitted(user: AuthUser, doc: Doc, approverId: string | null, also: string[] = []) {
     if (!approverId || !isApprovalDocType(doc.type)) return;
     // A resubmission answers rework asked on this deliverable (this version or the one it replaced).
     const lastRework = await this.prisma.approvalEvent.findFirst({ where: { projectId: doc.projectId, docType: doc.type, action: { in: ["REWORK_REQUESTED", "APPROVED", "SUBMITTED", "RESUBMITTED"] } }, orderBy: { createdAt: "desc" } });
     const action: ApprovalAction = lastRework?.action === "REWORK_REQUESTED" ? "RESUBMITTED" : "SUBMITTED";
-    await this.prisma.document.update({ where: { id: doc.id }, data: { submittedById: user.id, approverId } });
+    await this.prisma.document.update({ where: { id: doc.id }, data: { submittedById: user.id, approverId, alsoApproverIds: also } });
     await this.ensureOnProject(user, doc, approverId);
-    await this.event(user, doc, action, { approverId });
+    for (const x of also) await this.ensureOnProject(user, doc, x);
+    await this.event(user, doc, action, { approverId, data: also.length ? { also } : {} });
     await this.audit.record({ tenantId: doc.tenantId, actorId: user.id, action: `approval.${action.toLowerCase()}`, entityType: "document", entityId: doc.id, projectId: doc.projectId, data: { type: doc.type, version: doc.version, approverId, self: approverId === user.id ? "yes" : "no" } });
-    if (approverId === user.id) return; // self-approval: nobody else to tell
+    const tell = [approverId, ...also].filter((x) => x !== user.id);
+    if (!tell.length) return; // self-approval: nobody else to tell
     const people = await this.names([doc.createdById]);
     const creator = people.get(doc.createdById);
     const label = docLabel(doc);
     void this.notify.approvalNotice({
-      actor: user, projectId: doc.projectId, toUserIds: [approverId], event: "approval_requested",
+      actor: user, projectId: doc.projectId, toUserIds: tell, event: "approval_requested",
       subject: () => `${action === "RESUBMITTED" ? "resubmitted" : "approval requested"}: ${label}`,
       paragraphs: (p) => [
         `${user.name} (${user.email}) has ${action === "RESUBMITTED" ? "resubmitted" : "sent"} ${label} of ${p.name} (${p.code}, ${p.clientName}) for your approval.`,
         `Created by ${creator ? `${creator.name} (${creator.email})` : "Krama"}.`,
+        ...(also.length ? [`It was sent to ${also.length + 1} approvers. Whichever of them is available first can decide; once it is decided, the others need do nothing.`] : []),
         `Action needed: review the ${APPROVAL_DOC_LABEL[doc.type as ApprovalDocType]}, then approve it or request rework with your comments.`,
       ],
     });
@@ -128,18 +144,19 @@ export class ApprovalsService {
     if (!isApprovalDocType(doc.type)) return "LEAD";
     const role = APPROVER_ROLE[doc.type];
     const superAdmin = isSuperAdmin(user.roles);
-    const assigned = doc.approverId === user.id;
+    const assigned = doc.approverId === user.id || doc.alsoApproverIds.includes(user.id);
     const legacy = !doc.approverId && user.roles.includes(role);
     if (!assigned && !legacy) {
       if (superAdmin && (await this.superAdminCanApprove(user.tenantId))) return "SUPER_ADMIN";
-      const who = (await this.names([doc.approverId])).get(doc.approverId ?? "");
+      const waitingOn = await this.names([doc.approverId, ...doc.alsoApproverIds]);
+      const who = { name: [doc.approverId, ...doc.alsoApproverIds].map((i) => waitingOn.get(i ?? "")?.name).filter(Boolean).join(" or ") };
       throw new ForbiddenException(
         superAdmin
           ? "Super Admin approval is switched off for this organisation (Access → Approval settings)."
-          : `${docLabel(doc)} is waiting for ${who ? who.name : "its assigned approver"}. Only they or a Super Admin can decide; they can also hand it to another approver.`,
+          : `${docLabel(doc)} is waiting for ${who.name || "its assigned approver"}. Only they or a Super Admin can decide; they can also hand it to another approver.`,
       );
     }
-    return approvalRoute({ deciderId: user.id, submittedById: doc.submittedById, approverId: doc.approverId, deciderIsSuperAdmin: superAdmin, deciderHasApproverRole: user.roles.includes(role) });
+    return approvalRoute({ deciderId: user.id, submittedById: doc.submittedById, approverId: assigned ? user.id : doc.approverId, deciderIsSuperAdmin: superAdmin, deciderHasApproverRole: user.roles.includes(role) });
   }
 
   /** Called by the document service after the decision is saved. */
@@ -173,12 +190,12 @@ export class ApprovalsService {
     await this.projects.getOrThrow(user, doc.projectId);
     if (doc.status !== "IN_REVIEW") throw new BadRequestException(`${docLabel(doc)} is not waiting for approval`);
     const superAdmin = isSuperAdmin(user.roles) && (await this.superAdminCanApprove(user.tenantId));
-    const isApprover = doc.approverId === user.id || (!doc.approverId && user.roles.includes(APPROVER_ROLE[doc.type]));
+    const isApprover = doc.approverId === user.id || doc.alsoApproverIds.includes(user.id) || (!doc.approverId && user.roles.includes(APPROVER_ROLE[doc.type]));
     if (!isApprover && !superAdmin) throw new ForbiddenException("Only the assigned approver or a Super Admin can change the approver");
     const target = await this.chooseApprover(user, doc, approverId);
     if (!target) throw new BadRequestException("Choose the new approver");
     if (target === doc.approverId) throw new BadRequestException("That person is already the approver");
-    await this.prisma.document.update({ where: { id: doc.id }, data: { approverId: target } });
+    await this.prisma.document.update({ where: { id: doc.id }, data: { approverId: target, alsoApproverIds: doc.alsoApproverIds.filter((x) => x !== target) } });
     await this.ensureOnProject(user, doc, target);
     await this.event(user, doc, "REASSIGNED", { approverId: target, note, data: { from: doc.approverId, by: isApprover ? "approver" : "superAdmin" } });
     await this.audit.record({ tenantId: doc.tenantId, actorId: user.id, action: "approval.reassigned", entityType: "document", entityId: doc.id, projectId: doc.projectId, data: { from: doc.approverId, to: target } });
@@ -220,14 +237,14 @@ export class ApprovalsService {
       this.prisma.approvalEvent.findMany({ where: { projectId }, orderBy: { createdAt: "desc" } }),
       this.prisma.clientSignoff.findMany({ where: { projectId, withdrawnAt: null }, orderBy: { createdAt: "desc" } }),
     ]);
-    const people = await this.names([...docs.flatMap((d) => [d.approverId, d.submittedById, d.createdById, d.approvedById]), ...events.flatMap((e) => [e.actorId, e.approverId])]);
+    const people = await this.names([...docs.flatMap((d) => [d.approverId, ...d.alsoApproverIds, d.submittedById, d.createdById, d.approvedById]), ...events.flatMap((e) => [e.actorId, e.approverId])]);
     const who = (id: string | null) => (id ? (people.get(id) ?? { id, name: "Unknown", email: "" }) : null);
     const items = await Promise.all(APPROVAL_DOC_TYPES.map(async (type) => {
       const all = docs.filter((d) => d.type === type);
       // The version that matters: the newest one that is not being written or superseded.
       const doc = all.find((d) => d.status !== "SUPERSEDED" && d.status !== "DRAFTING") ?? all[0] ?? null;
       const role = APPROVER_ROLE[type];
-      const assigned = !!doc && doc.approverId === user.id;
+      const assigned = !!doc && (doc.approverId === user.id || doc.alsoApproverIds.includes(user.id));
       const legacyRole = !!doc && !doc.approverId && user.roles.includes(role);
       const inReview = doc?.status === "IN_REVIEW";
       const canDecide = inReview && (assigned || legacyRole || superAdminRoute);
@@ -240,7 +257,7 @@ export class ApprovalsService {
         approverRole: ROLE_LABELS[role],
         document: doc && {
           id: doc.id, version: doc.version, status: doc.status, statusLabel: approvalStatusLabel(type, doc.status),
-          createdBy: who(doc.createdById), submittedBy: who(doc.submittedById), approver: who(doc.approverId), approvedBy: who(doc.approvedById),
+          createdBy: who(doc.createdById), submittedBy: who(doc.submittedById), approver: who(doc.approverId), alsoApprovers: doc.alsoApproverIds.map((i) => who(i)).filter((x) => x), approvedBy: who(doc.approvedById),
           submittedAt: doc.submittedAt, approvedAt: doc.approvedAt, reviewNote: doc.reviewNote,
         },
         signoff: signoff && { signedByName: signoff.signedByName, signedByEmail: signoff.signedByEmail, signedOn: signoff.signedOn, note: signoff.note, evidenceName: signoff.evidenceName, recordedAt: signoff.createdAt },
@@ -268,7 +285,7 @@ export class ApprovalsService {
     const [toApprove, toRecord, rework] = await Promise.all([
       this.prisma.document.findMany({
         where: { tenantId: user.tenantId, status: "IN_REVIEW", type: { in: types }, project: { deletedAt: null },
-          OR: [{ approverId: user.id }, ...(legacyTypes.length ? [{ approverId: null, type: { in: legacyTypes }, project: visible }] : []), ...(superAdminRoute ? [{}] : [])] },
+          OR: [{ approverId: user.id }, { alsoApproverIds: { has: user.id } }, ...(legacyTypes.length ? [{ approverId: null, type: { in: legacyTypes }, project: visible }] : []), ...(superAdminRoute ? [{}] : [])] },
         orderBy: { submittedAt: "asc" }, include: { project: { select: { id: true, name: true, code: true } } },
       }),
       this.prisma.document.findMany({
@@ -281,12 +298,12 @@ export class ApprovalsService {
         orderBy: { updatedAt: "desc" }, include: { project: { select: { id: true, name: true, code: true } } },
       }),
     ]);
-    const people = await this.names([...toApprove, ...toRecord, ...rework].flatMap((d) => [d.submittedById, d.approverId, d.createdById]));
+    const people = await this.names([...toApprove, ...toRecord, ...rework].flatMap((d) => [d.submittedById, d.approverId, ...d.alsoApproverIds, d.createdById]));
     const row = (d: (typeof toApprove)[number], kind: "approve" | "client" | "rework") => ({
       kind, id: d.id, type: d.type, label: docLabel(d), statusLabel: approvalStatusLabel(d.type, d.status), project: d.project,
       submittedBy: d.submittedById ? people.get(d.submittedById)?.name ?? null : null,
-      approver: d.approverId ? people.get(d.approverId)?.name ?? null : null,
-      assignedToMe: d.approverId === user.id,
+      approver: d.approverId ? [d.approverId, ...d.alsoApproverIds].map((i) => people.get(i)?.name).filter(Boolean).join(" or ") || null : null,
+      assignedToMe: d.approverId === user.id || d.alsoApproverIds.includes(user.id),
       self: d.approverId === user.id && d.submittedById === user.id,
       since: d.submittedAt ?? d.approvedAt ?? d.updatedAt,
       note: d.reviewNote,

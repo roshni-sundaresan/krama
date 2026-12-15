@@ -53,6 +53,17 @@ export class AiRunService {
     readonly keys: AiKeysService,
   ) {}
 
+  /** Tokens already used: on this project, and by the whole organisation this calendar month (Krama's own log, not the provider's balance). */
+  async usageSummary(tenantId: string, projectId: string) {
+    const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+    const [project, month] = await Promise.all([
+      this.prisma.tokenUsage.aggregate({ where: { tenantId, projectId }, _sum: { inputTokens: true, outputTokens: true, costUsd: true }, _count: true }),
+      this.prisma.tokenUsage.aggregate({ where: { tenantId, createdAt: { gte: monthStart } }, _sum: { inputTokens: true, outputTokens: true, costUsd: true } }),
+    ]);
+    const row = (a: { _sum: { inputTokens: number | null; outputTokens: number | null; costUsd: { toString(): string } | null } }) => ({ inputTokens: a._sum.inputTokens ?? 0, outputTokens: a._sum.outputTokens ?? 0, costUsd: a._sum.costUsd ? Number(a._sum.costUsd.toString()) : 0 });
+    return { project: { ...row(project), runs: project._count }, orgThisMonth: row(month) };
+  }
+
   /**
    * The guardrails sent with a model call: every rule of the task's own vertical that applies to the project, plus
    * the non-waivable and blocking rules of the other verticals that do not depend on the tech stack, and the
@@ -127,12 +138,13 @@ export class AiRunController {
     if (!(AI_CAPABILITIES as readonly string[]).includes(task)) throw new NotFoundException("Unknown task");
     const cap = task as AiCapability;
     const project = await this.projects.getOrThrow(user, projectId);
-    const [{ engine, estimate }, brief] = await Promise.all([
+    const [{ engine, estimate }, brief, usage] = await Promise.all([
       this.ai.keys.estimate(user.id, cap, await this.ai.inputChars(projectId, cap)),
       this.ai.guardrailBrief(project, cap),
+      this.ai.usageSummary(user.tenantId, projectId),
     ]);
     return {
-      task: cap, label: AI_CAPABILITY_LABELS[cap], engine, estimate,
+      task: cap, label: AI_CAPABILITY_LABELS[cap], engine, estimate, usage,
       guardrails: { rules: brief.rules.length, blocking: brief.rules.filter((r) => r.level !== "WARN").length, blueprints: brief.blueprints.map((b) => b.title) },
     };
   }

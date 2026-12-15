@@ -120,8 +120,8 @@ export class FsdController {
   @Post("fsd/:id/submit")
   @HttpCode(200)
   @RequirePermission("fsd.draft")
-  submit(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: { approverId?: string } | undefined) {
-    return this.fsd.submit(user, id, typeof body?.approverId === "string" ? body.approverId : undefined);
+  submit(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: { approverId?: string; alsoApproverIds?: string[] } | undefined) {
+    return this.fsd.submit(user, id, typeof body?.approverId === "string" ? body.approverId : undefined, Array.isArray(body?.alsoApproverIds) ? body.alsoApproverIds.filter((x) => typeof x === "string") : undefined);
   }
 
   @Post("fsd/:id/review")

@@ -109,14 +109,15 @@ export class StageDocs {
   }
 
   /** Send for approval. For the UI/UX design the sender chooses the UI/UX Lead who approves it (spec 11). */
-  async submit(user: AuthUser, doc: Doc, label: string, findings: FsdFinding[], code: string, action: string, approverId?: string) {
+  async submit(user: AuthUser, doc: Doc, label: string, findings: FsdFinding[], code: string, action: string, approverId?: string, alsoIds?: string[]) {
     this.assertEditable(doc, label);
     const approver = isApprovalDocType(doc.type) ? await this.approvals.chooseApprover(user, doc, approverId) : null;
+    const also = approver ? await this.approvals.chooseAlso(user, doc, approver, alsoIds) : [];
     const blocks = findings.filter((f) => f.level === "BLOCK");
     if (blocks.length) problem(`Fix the blocking rules first: ${blocks.map((b) => `${b.ruleId} (${b.refs.length})`).join(", ")}`, HttpStatus.CONFLICT, code);
     const sent = await this.prisma.document.update({ where: { id: doc.id }, data: { status: "IN_REVIEW", submittedAt: new Date() } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action, entityType: "document", entityId: doc.id, projectId: doc.projectId, data: { version: doc.version } });
-    await this.approvals.submitted(user, sent, approver);
+    await this.approvals.submitted(user, sent, approver, also);
     return { submitted: true, approverId: approver };
   }
 

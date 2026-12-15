@@ -6,7 +6,7 @@ import { AI_FIXABLE_RULES, guardrailFixPlan, pagesInScope } from "@krama/shared"
 import { assertInScope } from "../common/stage-docs.js";
 import { BadGatewayException, BadRequestException, ConflictException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import type { Document as Doc, Prisma, Project } from "@prisma/client";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   DocumentContentSchema,
   msg,
@@ -279,7 +279,9 @@ export class BrdService {
       findings: findings.map((f) => ({ code: f.code, lens: f.lens, severity: f.severity, blocking: f.blocking, status: f.status, question: f.question })),
       document: content(doc),
     }));
-    await this.prisma.document.update({ where: { id: documentId }, data: { generation: { ...((doc.generation ?? {}) as Record<string, unknown>), guardrailCheck: check } as unknown as Prisma.InputJsonValue } });
+    // The first check of a version is kept as the baseline, so the BRD page can show what has been addressed since.
+    const gen = (doc.generation ?? {}) as Record<string, unknown>;
+    await this.prisma.document.update({ where: { id: documentId }, data: { generation: { ...gen, guardrailCheck: check, issueBaseline: gen.issueBaseline ?? { at: check.at, items: check.items } } as unknown as Prisma.InputJsonValue } });
     return check;
   }
 
@@ -474,6 +476,106 @@ export class BrdService {
     return { confirmed: r.count };
   }
 
+  /** One step for everything AI-drafted: confirms every unconfirmed statement in the BRD text and every unconfirmed requirement (the BA has read them). */
+  async confirmDrafts(user: AuthUser, documentId: string) {
+    const doc = await this.docForUser(user, documentId);
+    this.assertEditable(doc);
+    const c = content(doc);
+    let statements = 0;
+    for (const sec of c.sections) for (const s of sec.statements) if (s.aiSuggested && !s.confirmed) { s.confirmed = true; statements++; }
+    if (statements) await this.prisma.document.update({ where: { id: documentId }, data: { content: c as unknown as Prisma.InputJsonValue } });
+    const r = await this.prisma.requirement.updateMany({ where: { documentId, confirmed: false }, data: { confirmed: true, confirmedById: user.id } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.drafts_confirmed", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { statements, requirements: r.count } });
+    return { statements, requirements: r.count };
+  }
+
+  // ---------- Resolving Deep Audit findings ----------
+
+  private async currentAudit(doc: Doc) {
+    const audit = await this.prisma.deepAudit.findFirst({ where: { documentId: doc.id }, orderBy: { createdAt: "desc" } });
+    if (!audit) throw new ConflictException("The Deep Audit has not run yet.");
+    if (audit.documentVersion !== doc.version) throw new ConflictException("This audit ran on an older BRD version. Run the Deep Audit again first.");
+    const report = (audit.aiReport ?? {}) as unknown as { adversarial_gap_matrix?: { gap_id: string; brd_ref: string; severity: string; recommended_default_assumption: string }[]; resolutions?: Record<string, unknown>; assignments?: Record<string, unknown> };
+    return { audit, report };
+  }
+
+  /** The section a decision belongs in: the one citing the same requirement, else a heading match, else assumptions. */
+  private sectionFor(c: { sections: { heading: string; statements: { requirementCodes?: string[] }[] }[] }, ref: string) {
+    const codes: string[] = ref.match(/[A-Z]{2,5}-[A-Z]*-?\d+/g) ?? [];
+    let i = codes.length ? c.sections.findIndex((s) => s.statements.some((st) => (st.requirementCodes ?? []).some((x) => codes.includes(x)))) : -1;
+    const r = ref.toLowerCase();
+    if (i < 0) i = c.sections.findIndex((s) => r.length > 3 && (s.heading.toLowerCase().includes(r) || r.includes(s.heading.toLowerCase())));
+    if (i < 0) i = c.sections.findIndex((s) => /assumption|constraint|decision|open/i.test(s.heading));
+    return i < 0 ? c.sections.length - 1 : i;
+  }
+
+  private addDecision(c: ReturnType<typeof content>, gap: { gap_id: string; brd_ref: string }, text: string) {
+    const at = this.sectionFor(c as never, gap.brd_ref);
+    const sec = c.sections[at];
+    if (!sec) throw new BadRequestException("The BRD has no sections to record the decision in");
+    sec.statements.push({ text: `Decision on ${gap.gap_id} (${gap.brd_ref}): ${text}`, citations: [], requirementCodes: [], aiSuggested: false, confirmed: true } as never);
+    return sec.heading;
+  }
+
+  /** Record the BA's decision for one critical finding as a confirmed statement in the BRD. */
+  async resolveGap(user: AuthUser, documentId: string, input: { gapId: string; resolution: string }) {
+    const doc = await this.docForUser(user, documentId);
+    this.assertEditable(doc);
+    const { audit, report } = await this.currentAudit(doc);
+    const gap = (report.adversarial_gap_matrix ?? []).find((g) => g.gap_id === input.gapId);
+    if (!gap) throw new NotFoundException("That finding is not in the latest audit");
+    const text = input.resolution.trim();
+    if (text.length < 3) throw new BadRequestException("Write the decision first");
+    const c = content(doc);
+    const section = this.addDecision(c, gap, text);
+    await this.prisma.document.update({ where: { id: documentId }, data: { content: c as unknown as Prisma.InputJsonValue } });
+    report.resolutions = { ...(report.resolutions ?? {}), [gap.gap_id]: { text, by: user.name ?? user.id, byId: user.id, at: new Date().toISOString(), section } };
+    await this.prisma.deepAudit.update({ where: { id: audit.id }, data: { aiReport: report as unknown as Prisma.InputJsonValue } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.gap_resolved", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { gap: gap.gap_id, section } });
+    return { resolved: 1 };
+  }
+
+  /** Accept Krama's proposed default for every critical finding that is not yet decided. */
+  async resolveAllGaps(user: AuthUser, documentId: string) {
+    const doc = await this.docForUser(user, documentId);
+    this.assertEditable(doc);
+    const { audit, report } = await this.currentAudit(doc);
+    const done = report.resolutions ?? {};
+    const todo = (report.adversarial_gap_matrix ?? []).filter((g) => g.severity === "CRITICAL_BLOCKER" && !done[g.gap_id] && g.recommended_default_assumption?.trim());
+    if (!todo.length) return { resolved: 0 };
+    const c = content(doc);
+    const res: Record<string, unknown> = { ...done };
+    for (const g of todo) {
+      const section = this.addDecision(c, g, g.recommended_default_assumption.trim());
+      res[g.gap_id] = { text: g.recommended_default_assumption.trim(), by: user.name ?? user.id, byId: user.id, at: new Date().toISOString(), section, defaulted: true };
+    }
+    await this.prisma.document.update({ where: { id: documentId }, data: { content: c as unknown as Prisma.InputJsonValue } });
+    report.resolutions = res;
+    await this.prisma.deepAudit.update({ where: { id: audit.id }, data: { aiReport: report as unknown as Prisma.InputJsonValue } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.gaps_defaulted", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { count: todo.length } });
+    return { resolved: todo.length };
+  }
+
+  /** Hand one finding to a BA on the project, who is emailed a link to this page. */
+  async assignGap(user: AuthUser, documentId: string, input: { gapId: string; assigneeId: string; note?: string }) {
+    const doc = await this.docForUser(user, documentId);
+    const { audit, report } = await this.currentAudit(doc);
+    const gap = (report.adversarial_gap_matrix ?? []).find((g) => g.gap_id === input.gapId);
+    if (!gap) throw new NotFoundException("That finding is not in the latest audit");
+    const m = await this.prisma.projectMember.findFirst({ where: { projectId: doc.projectId, userId: input.assigneeId }, include: { user: true } });
+    if (!m || !m.user.active || !(m.user.roles as string[]).some((r) => r === "BA" || r === "BALead")) throw new BadRequestException("Pick a BA or BA Lead who is a member of this project");
+    const note = input.note?.trim() || undefined;
+    report.assignments = { ...(report.assignments ?? {}), [gap.gap_id]: { toId: m.userId, to: m.user.name, by: user.name ?? user.id, at: new Date().toISOString(), note } };
+    await this.prisma.deepAudit.update({ where: { id: audit.id }, data: { aiReport: report as unknown as Prisma.InputJsonValue } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.gap_assigned", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { gap: gap.gap_id, to: m.userId } });
+    void this.notify.approvalNotice({
+      actor: user, projectId: doc.projectId, toUserIds: [m.userId], page: "audit", label: "Open the Deep Audit", event: "gap_assigned",
+      subject: () => `Finding ${gap.gap_id} assigned to you`,
+      paragraphs: (p) => [`${user.name ?? "A colleague"} asked you to resolve a critical Deep Audit finding on ${p.name} (BRD v${doc.version}).`, `Finding ${gap.gap_id} at ${gap.brd_ref}.`, ...(note ? [`Note: ${note}`] : [])],
+    });
+    return { assigned: m.user.name };
+  }
+
   /** Confirm, edit or remove AI-drafted statements (BA-G10, BRD-DG-06). */
   async editStatement(user: AuthUser, documentId: string, input: { section: number; statement?: number; action: "confirm" | "remove" | "edit" | "confirmSection"; text?: string }) {
     const doc = await this.docForUser(user, documentId);
@@ -517,7 +619,12 @@ export class BrdService {
 
   // ---------- Deep Audit and submission ----------
 
-  async runAudit(user: AuthUser, documentId: string, consent?: unknown) {
+  /**
+   * Runs the Deep Audit. With `reuse` (used when sending for approval) the AI part is skipped, and no tokens are
+   * spent, when nothing the AI reads has changed since the last audit of this version; the free rule checks are
+   * always recomputed, so confirmed drafts or fixed rule findings are reflected.
+   */
+  async runAudit(user: AuthUser, documentId: string, consent?: unknown, reuse = false) {
     const doc = await this.docForUser(user, documentId);
     const project = await this.prisma.project.findUniqueOrThrow({ where: { id: doc.projectId } });
     const [reqs, findings] = await Promise.all([
@@ -530,6 +637,25 @@ export class BrdService {
       findings: findings.map((f) => ({ code: f.code, lens: f.lens, severity: f.severity, blocking: f.blocking, status: f.status, question: f.question })),
       document: doc.status === "DRAFTING" ? null : c,
     });
+    // What the AI reads: the BRD text (not the confirmed flags), the requirements and the open questions.
+    const inputHash = createHash("sha256").update(JSON.stringify({
+      v: doc.version,
+      s: c.sections.map((x) => ({ h: x.heading, t: x.statements.map((t) => [t.text, t.citations, t.requirementCodes, t.aiSuggested]) })),
+      r: [...reqs].sort((a, b) => a.code.localeCompare(b.code)).map((r) => [r.code, r.title, r.description, r.type, r.priority, r.citations, r.acceptanceCriteria]),
+      f: [...findings].sort((a, b) => a.code.localeCompare(b.code)).map((f) => [f.code, f.status, f.blocking, f.question, f.proposedDefault]),
+    })).digest("hex");
+    if (reuse) {
+      const last = await this.prisma.deepAudit.findFirst({ where: { documentId }, orderBy: { createdAt: "desc" } });
+      const lastReport = (last?.aiReport ?? null) as unknown as (Awaited<ReturnType<TemporalService["runDeepAudit"]>>["report"] & { _inputHash?: string }) | null;
+      if (last && lastReport?._inputHash === inputHash && last.documentVersion === doc.version) {
+        const aiCritical = (lastReport.adversarial_gap_matrix ?? []).filter((g) => g.severity === "CRITICAL_BLOCKER").length;
+        const status = overallAuditStatus(ruleFindings, lastReport.readiness_assessment.status, aiCritical);
+        const criticalCount = aiCritical + ruleFindings.filter((r) => r.severity === "CRITICAL_BLOCKER").length;
+        const reused = await this.prisma.deepAudit.update({ where: { id: last.id }, data: { status, criticalCount, ruleFindings: ruleFindings as unknown as Prisma.InputJsonValue } });
+        await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.deep_audit_reused", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { status, criticalCount, version: doc.version } });
+        return reused;
+      }
+    }
     await this.ai.keys.assertConsent(user.id, "audit", consent);
     const runId = randomUUID();
     let report: Awaited<ReturnType<TemporalService["runDeepAudit"]>>["report"];
@@ -548,27 +674,28 @@ export class BrdService {
     const status = overallAuditStatus(ruleFindings, report.readiness_assessment.status, aiCritical);
     const criticalCount = aiCritical + ruleFindings.filter((r) => r.severity === "CRITICAL_BLOCKER").length;
     const audit = await this.prisma.deepAudit.create({
-      data: { tenantId: user.tenantId, projectId: doc.projectId, documentId, documentVersion: doc.version, status, criticalCount, ruleFindings: ruleFindings as unknown as Prisma.InputJsonValue, aiReport: report as unknown as Prisma.InputJsonValue, createdById: user.id },
+      data: { tenantId: user.tenantId, projectId: doc.projectId, documentId, documentVersion: doc.version, status, criticalCount, ruleFindings: ruleFindings as unknown as Prisma.InputJsonValue, aiReport: { ...report, _inputHash: inputHash } as unknown as Prisma.InputJsonValue, createdById: user.id },
     });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.deep_audit", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { status, criticalCount, version: doc.version } });
     return audit;
   }
 
   /** Send for approval: the Deep Audit runs first (BRD-G11); the chosen BA Lead (possibly the sender) then decides. */
-  async submit(user: AuthUser, documentId: string, consent?: unknown, approverId?: string) {
+  async submit(user: AuthUser, documentId: string, consent?: unknown, approverId?: string, alsoIds?: string[]) {
     const doc = await this.docForUser(user, documentId);
     this.assertEditable(doc);
     const n = unconfirmedCount(content(doc));
     if (n > 0) fail("MSG-GEN-03", HttpStatus.CONFLICT, { n });
     // Checked before the Deep Audit, so no tokens are spent when the approver is missing.
     const approver = await this.approvals.chooseApprover(user, doc, approverId);
-    const audit = await this.runAudit(user, documentId, consent);
+    const also = await this.approvals.chooseAlso(user, doc, approver, alsoIds);
+    const audit = await this.runAudit(user, documentId, consent, true); // reuses the last audit when nothing it reads has changed
     if (audit.status === "BLOCKED_HIGH_RISK") {
       return { submitted: false, audit, ...msg("MSG-DOC-01", { n: audit.criticalCount }) };
     }
     const sent = await this.prisma.document.update({ where: { id: documentId }, data: { status: "IN_REVIEW", submittedAt: new Date() } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "brd.submitted", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { auditStatus: audit.status } });
-    await this.approvals.submitted(user, sent, approver);
+    await this.approvals.submitted(user, sent, approver, also);
     return { submitted: true, audit, approverId: approver, self: approver === user.id };
   }
 

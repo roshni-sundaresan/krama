@@ -156,13 +156,22 @@ SYSTEM = {
     "project citing requirement or screen ids, the trade-offs, the risks and a one-line cost note. Respect "
     "input_data.inputs.avoid and the team skills; never recommend technology the architect ruled out. If "
     "input_data.change is given, it is the architect's request: follow it. Apply the TECHNOLOGY guardrails in "
-    "input_data.guardrails. Schema: "
+    "input_data.guardrails. input_data.areas lists the development areas the architect selected (key and label): "
+    "ALSO return areaOptions, one entry per listed area using the same key, with 2 to 4 technology options each "
+    "(real, named technologies suited to that area for THIS project, for example .NET Core or Spring Boot for a "
+    "backend, PostgreSQL or SQL Server for a database) and the names Krama advises in recommended; a project may "
+    "need more than one technology in an area, so say so in the summary when it does. Apply the same rules about "
+    "citing requirement or screen ids and about technology to avoid. Schema: "
     '{"summary":str,"recommended":0,"options":[{"name":str,"catalogueKey":str,"adjustments":str,'
     '"layers":{"frontend":str,"backend":str,"database":str,"hosting":str},"fit":"BEST|GOOD|POSSIBLE",'
-    '"why":str,"tradeoffs":str,"risks":str,"costNote":str}]}',
+    '"why":str,"tradeoffs":str,"risks":str,"costNote":str}],'
+    '"areaOptions":[{"area":str,"label":str,"summary":str,"recommended":[str],'
+    '"options":[{"name":str,"fit":"BEST|GOOD|POSSIBLE","why":str,"tradeoffs":str,"risks":str}]}]}',
     "draft_architecture": COMMON
     + " You are a principal solution architect. Design the end-to-end architecture of the application for the "
-    "chosen stack in input_data.stack (name, layers and any adjustments) from the BRD requirements "
+    "chosen stack in input_data.stack (name, layers and any adjustments); when input_data.selectedStack lists the "
+    "technologies the architect chose per development area, use exactly those and let them override input_data.stack "
+    "where they differ; from the BRD requirements "
     "(input_data.requirements), the FSD (input_data.fsd: screens, functions, integrations, validations), the UI/UX "
     "design screens (input_data.designScreens), the project facts (input_data.project) and the architect's inputs "
     "(input_data.inputs). When input_data.existing is true, this is a change to a running system: show how the new "
@@ -183,7 +192,7 @@ SYSTEM = {
     "generate_scaffold": COMMON
     + " You are a principal engineer writing the starting codebase for this project: a scaffold that a developer "
     "can clone, run and extend, NOT the finished application. Use ONLY the technologies in input_data.stack (and its "
-    "adjustments) and follow input_data.architecture (its layers, components and connections) so every component "
+    "adjustments), and where input_data.selectedStack lists technologies per development area use exactly those, and follow input_data.architecture (its layers, components and connections) so every component "
     "has a home in the folder structure. From the FSD (input_data.fsd) create, for each function, an API endpoint or "
     "handler stub and, for each screen, a page or route stub, each with a comment naming its FSD id (FN-001, SCR-001) "
     "and its validations; for each integration (INT-001) an adapter with the FSD fallback behaviour written out. Include: "

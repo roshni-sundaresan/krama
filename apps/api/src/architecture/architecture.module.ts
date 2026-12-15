@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, Get, HttpCode, Injectable, Modul
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { ARCH_INPUT_FIELDS, normaliseArchitecture, normaliseStackRecommendation, STACKS, type ArchInputs, type Architecture, type StackRecommendation } from "@krama/shared";
+import { ARCH_INPUT_FIELDS, consolidateStack, normaliseArchitecture, normaliseSelection, normaliseStackRecommendation, selectedAreas, STACKS, type ArchInputs, type Architecture, type StackRecommendation, type StackSelection } from "@krama/shared";
 import { CurrentUser, RequirePermission, type AuthUser } from "../common/auth-user.js";
 import { ZodPipe } from "../common/zod.pipe.js";
 import { PrismaService } from "../prisma/prisma.service.js";
@@ -12,6 +12,11 @@ import { AiRunService } from "../ai-run/ai-run.module.js";
 
 const KEYS = ARCH_INPUT_FIELDS.map((f) => f.key);
 const InputsSchema = z.object({ inputs: z.record(z.string().max(60), z.string().max(6000)) });
+const SelectionSchema = z.object({
+  areas: z.array(z.string().max(40)).max(20),
+  customAreas: z.array(z.object({ key: z.string().max(40).optional(), label: z.string().trim().max(80) })).max(6).default([]),
+  picks: z.record(z.string().max(40), z.array(z.object({ name: z.string().trim().max(120), source: z.enum(["AI", "CUSTOM"]).default("AI"), note: z.string().trim().max(400).optional() })).max(8)).default({}),
+});
 const GenSchema = z.object({ confirmTokens: z.boolean().optional(), change: z.string().trim().max(4000).optional() });
 
 /**
@@ -44,6 +49,7 @@ export class ArchitectureService {
       inputs: (row?.inputs ?? {}) as ArchInputs,
       recommendation: (row?.recommendation ?? null) as StackRecommendation | null,
       architecture: (row?.architecture ?? null) as Architecture | null,
+      selection: (row?.selection ?? null) as StackSelection | null,
       stackKey: project.stackKey,
       basis: { brd: d.brd?.version ?? null, fsd: d.fsd?.version ?? null, designScreens: d.screens.length },
       engine: await this.ai.keys.engine(user.id, "architecture"),
@@ -58,6 +64,38 @@ export class ArchitectureService {
       ...(data.architecture ? { architecture: data.architecture as unknown as Prisma.InputJsonValue } : {}),
     };
     return this.prisma.projectArchitecture.upsert({ where: { projectId }, create: { tenantId: user.tenantId, projectId, updatedById: user.id, ...json }, update: { updatedById: user.id, ...json } });
+  }
+
+  private async currentSelection(projectId: string): Promise<StackSelection | null> {
+    return ((await this.prisma.projectArchitecture.findUnique({ where: { projectId }, select: { selection: true } }))?.selection ?? null) as StackSelection | null;
+  }
+
+  /** Saves the development areas and the technologies picked in each. Any change reopens a finalised stack. */
+  async saveSelection(user: AuthUser, projectId: string, raw: unknown) {
+    await this.projects.getOrThrow(user, projectId);
+    const prev = await this.currentSelection(projectId);
+    const sel = normaliseSelection(raw, null);
+    if (!sel.areas.length && !sel.customAreas.length) throw new BadRequestException("Select at least one development area.");
+    await this.prisma.projectArchitecture.upsert({
+      where: { projectId },
+      create: { tenantId: user.tenantId, projectId, updatedById: user.id, selection: sel as unknown as Prisma.InputJsonValue },
+      update: { updatedById: user.id, selection: sel as unknown as Prisma.InputJsonValue },
+    });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "architecture.selection_saved", entityType: "project", entityId: projectId, projectId, data: { areas: sel.areas.length + sel.customAreas.length, reopened: !!prev?.finalisedAt } });
+    return sel;
+  }
+
+  /** The architect finalises the proposed stack: every selected area needs at least one technology. */
+  async finalise(user: AuthUser, projectId: string) {
+    await this.projects.getOrThrow(user, projectId);
+    const sel = await this.currentSelection(projectId);
+    if (!sel || !selectedAreas(sel).length) throw new BadRequestException("Select the development areas first.");
+    const empty = selectedAreas(sel).filter((a) => !(sel.picks[a.key] ?? []).length).map((a) => a.label);
+    if (empty.length) throw new BadRequestException(`Choose at least one technology for: ${empty.join(", ")}.`);
+    const done: StackSelection = { ...sel, finalisedAt: new Date().toISOString(), finalisedBy: user.name };
+    await this.prisma.projectArchitecture.update({ where: { projectId }, data: { updatedById: user.id, selection: done as unknown as Prisma.InputJsonValue } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "architecture.stack_finalised", entityType: "project", entityId: projectId, projectId, data: { stack: consolidateStack(done).map((a) => `${a.label}: ${a.technologies.join(", ")}`) } });
+    return done;
   }
 
   private async currentInputs(projectId: string): Promise<ArchInputs> {
@@ -115,9 +153,11 @@ export class ArchitectureService {
   async recommend(user: AuthUser, projectId: string, consent: unknown, change?: string) {
     await this.projects.getOrThrow(user, projectId);
     const engine = await this.assertReady(user, projectId, consent);
+    const sel = await this.currentSelection(projectId);
+    if (!sel || !selectedAreas(sel).length) throw new BadRequestException("Select the development areas first (Areas and options tab), then ask Krama for options.");
     const m = await this.material(projectId, await this.currentInputs(projectId));
     if (!m.basis.brd && !m.basis.fsd && !m.basis.designScreens) throw new BadRequestException("There is nothing to advise from yet: draft the BRD first, or add the screens to the design.");
-    const r = await this.ai.run(user, m.project, "architecture", "recommend_stack", { ...m.payload, ...(change?.trim() ? { change: change.trim() } : {}) });
+    const r = await this.ai.run(user, m.project, "architecture", "recommend_stack", { ...m.payload, areas: selectedAreas(sel), ...(change?.trim() ? { change: change.trim() } : {}) });
     const rec = r.data ? normaliseStackRecommendation(r.data, STACKS.map((s) => s.key), { provider: engine.provider, model: engine.model ?? "", basis: m.basis }) : null;
     if (!rec) throw new BadRequestException(r.error ?? "The model returned no usable stack options; try again or choose another model.");
     await this.save(user, projectId, { recommendation: rec });
@@ -138,9 +178,10 @@ export class ArchitectureService {
       ? { name: chosen.name, key: chosen.key, layers: chosen.layers, rationale: project.stackRationale ?? "", adjustments: option && option.catalogueKey === chosen.key ? option.adjustments : "" }
       : option ? { name: option.name, key: option.catalogueKey, layers: option.layers, rationale: option.why, adjustments: option.adjustments, notYetChosen: true } : null;
     if (!stack) throw new BadRequestException("Choose the tech stack first (or ask Krama to recommend one), then draft the architecture.");
+    const selection = await this.currentSelection(projectId);
     const m = await this.material(projectId, inputs);
     if (!m.basis.brd && !m.basis.fsd && !m.basis.designScreens) throw new BadRequestException("There is nothing to design from yet: draft the BRD first, or add the screens to the design.");
-    const r = await this.ai.run(user, m.project, "architecture", "draft_architecture", { ...m.payload, stack, existing: project.existingProduction, ...(change?.trim() ? { change: change.trim() } : {}) });
+    const r = await this.ai.run(user, m.project, "architecture", "draft_architecture", { ...m.payload, stack, ...(selection && selectedAreas(selection).length ? { selectedStack: consolidateStack(selection) } : {}), existing: project.existingProduction, ...(change?.trim() ? { change: change.trim() } : {}) });
     const arch = r.data ? normaliseArchitecture(r.data, stack.key, { provider: engine.provider, model: engine.model ?? "", basis: m.basis }) : null;
     if (!arch) throw new BadRequestException(r.error ?? "The model returned no usable architecture; try again or choose another model.");
     await this.save(user, projectId, { architecture: arch });
@@ -161,6 +202,15 @@ export class ArchitectureController {
   @Put("inputs")
   @RequirePermission("stack.select")
   inputs(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Body(new ZodPipe(InputsSchema)) b: z.infer<typeof InputsSchema>) { return this.a.saveInputs(u, p, b.inputs); }
+
+  @Put("selection")
+  @RequirePermission("stack.select")
+  selection(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Body(new ZodPipe(SelectionSchema)) b: z.infer<typeof SelectionSchema>) { return this.a.saveSelection(u, p, b); }
+
+  @Post("selection/finalise")
+  @HttpCode(200)
+  @RequirePermission("stack.select")
+  finalise(@CurrentUser() u: AuthUser, @Param("projectId") p: string) { return this.a.finalise(u, p); }
 
   @Post("recommend")
   @HttpCode(200)

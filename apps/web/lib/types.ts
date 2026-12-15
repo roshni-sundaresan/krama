@@ -60,6 +60,8 @@ export interface Workspace {
     aiReport: {
       readiness_assessment?: { status: string; confidence_score: number; executive_summary: string; estimation_risk_level: string };
       adversarial_gap_matrix?: Gap[];
+      resolutions?: Record<string, { text: string; by: string; at: string; section: string; defaulted?: boolean }>;
+      assignments?: Record<string, { toId: string; to: string; by: string; at: string; note?: string }>;
       sign_off_blocker_questions?: { gap_ids: string[]; question: string; priority_rank: number; why_it_blocks_estimation: string; suggested_contractual_guardrail: string }[];
     } | null;
   };

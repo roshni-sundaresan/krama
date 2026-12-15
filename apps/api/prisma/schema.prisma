@@ -461,6 +461,8 @@ model Document {
   /// Who sent this version for approval, and the approver they chose (BA Lead for BRD and FSD, UI/UX Lead for design).
   submittedById String?
   approverId    String?
+  /// Backup approvers sent the same request; whichever of them (or the main approver) is available first decides.
+  alsoApproverIds String[] @default([])
   approvedById  String?
   approvedAt    DateTime?
   reviewNote    String?
@@ -896,6 +898,8 @@ model ProjectArchitecture {
   recommendation Json?
   /// Architecture, or null before it is drafted.
   architecture   Json?
+  /// StackSelection: the development areas, the technologies chosen in each, and whether the stack is finalised.
+  selection      Json?
   updatedById    String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt

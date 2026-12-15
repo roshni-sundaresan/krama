@@ -27,6 +27,8 @@ async function mutate(back: string, ok: string | ((result: unknown) => string), 
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 /** A form value, or undefined when the field is empty or the form is absent. */
+/** Backup approvers ticked on the send form. */
+const also = (fd: FormData | undefined) => (fd ? fd.getAll("alsoApproverIds").map(String).filter(Boolean) : []);
 const str0 = (fd: FormData | undefined, k: string) => (fd ? String(fd.get(k) ?? "").trim() || undefined : undefined);
 /** The person ticked "use my tokens" on the confirmation card (see components/ai-run.tsx). */
 const consentOf = (fd?: FormData) => {
@@ -206,6 +208,92 @@ export async function confirmAllRequirements(projectId: string, documentId: stri
   await mutate(back, "All requirements confirmed", () => post(`/documents/${documentId}/requirements/confirm-all`));
 }
 
+/** Confirms every AI-drafted statement and requirement in the BRD in one step (after the BA has read them). */
+export async function confirmDrafts(projectId: string, documentId: string, back: string) {
+  await mutate(back, (r) => {
+    const x = r as { statements?: number; requirements?: number };
+    return `Confirmed ${x.statements ?? 0} statement${x.statements === 1 ? "" : "s"} and ${x.requirements ?? 0} requirement${x.requirements === 1 ? "" : "s"}.`;
+  }, () => post(`/documents/${documentId}/confirm-drafts`));
+}
+
+/** Confirms one AI-drafted requirement (the BA has read it). */
+export async function confirmRequirement(projectId: string, requirementId: string, back: string) {
+  await mutate(back, "Requirement confirmed", () => patch(`/requirements/${requirementId}`, { confirmed: true }));
+}
+
+/** Applies every correction Krama can make without AI: confirms AI-drafted content, accepts proposed defaults on the given questions, records Deep Audit defaults. */
+async function applyAutomaticBrdFixes(documentId: string, findingIds: string[]) {
+  let statements = 0, requirements = 0;
+  try {
+    const drafts = await post<{ statements?: number; requirements?: number }>(`/documents/${documentId}/confirm-drafts`);
+    statements = drafts.statements ?? 0;
+    requirements = drafts.requirements ?? 0;
+  } catch { /* nothing to confirm */ }
+  let questions = 0;
+  for (const id of findingIds) {
+    try { await post(`/findings/${id}`, { action: "acceptDefault" }); questions++; } catch { /* already answered */ }
+  }
+  let gaps = 0;
+  try { gaps = (await post<{ resolved?: number }>(`/documents/${documentId}/audit/resolve-all`)).resolved ?? 0; } catch { /* no current Deep Audit */ }
+  return { statements, requirements, questions, gaps };
+}
+
+const fixSummary = (x: { statements: number; requirements: number; questions: number; gaps: number }) => {
+  const parts = [
+    x.statements ? `${x.statements} statement${x.statements === 1 ? "" : "s"}` : "",
+    x.requirements ? `${x.requirements} requirement${x.requirements === 1 ? "" : "s"} confirmed` : "",
+    x.questions ? `${x.questions} client question${x.questions === 1 ? "" : "s"} defaulted` : "",
+    x.gaps ? `${x.gaps} Deep Audit finding${x.gaps === 1 ? "" : "s"} defaulted` : "",
+  ].filter(Boolean);
+  return parts.length ? `Applied automatic fixes: ${parts.join(", ")}.` : "Nothing to fix automatically.";
+};
+
+/** Guided correction tab: fixes every blocker that needs no AI (confirm drafts, default the blocking questions and audit findings). */
+export async function fixAllBrdBlockers(projectId: string, documentId: string, back: string, fd?: FormData) {
+  const ids = fd ? fd.getAll("findingId").map(String).filter(Boolean) : [];
+  await mutate(back, (r) => `${fixSummary(r as { statements: number; requirements: number; questions: number; gaps: number })} Next: save and revalidate.`, () =>
+    applyAutomaticBrdFixes(documentId, ids),
+  );
+}
+
+/** Guided correction tab: fixes what it can without AI, then starts the AI rewrite of the remaining flagged parts as a new BRD version. */
+export async function fixAllWithAi(projectId: string, documentId: string, back: string, fd?: FormData) {
+  const ids = fd ? fd.getAll("findingId").map(String).filter(Boolean) : [];
+  await mutate(back, (r) => `${fixSummary(r as { statements: number; requirements: number; questions: number; gaps: number })} Krama is now rewriting the flagged parts with AI as a new BRD version; this page refreshes when it finishes.`, async () => {
+    const done = await applyAutomaticBrdFixes(documentId, ids);
+    await post(`/projects/${projectId}/brd/draft`, { ...consentOf(fd), mode: "fix" });
+    return done;
+  });
+}
+
+/** Guided correction tab: saves the guardrail check and runs the Deep Audit to verify every blocker is resolved. */
+export async function saveAndRevalidateBrd(projectId: string, documentId: string, back: string, fd?: FormData) {
+  await mutate(back, (r) => {
+    const a = r as { status?: string; criticalCount?: number };
+    return a.status === "BLOCKED_HIGH_RISK"
+      ? `Revalidation found ${a.criticalCount ?? 0} critical finding${a.criticalCount === 1 ? "" : "s"} still blocking. Fix them, then revalidate again.`
+      : "Revalidation passed: the Deep Audit is clear. You can send the BRD for approval now.";
+  }, async () => {
+    await post(`/documents/${documentId}/guardrails/check`, {});
+    return post(`/documents/${documentId}/audit`, consentOf(fd));
+  });
+}
+
+/** Guided correction tab: records one Deep Audit decision without leaving the tab. */
+export async function resolveGapHere(projectId: string, documentId: string, back: string, fd: FormData) {
+  await mutate(back, "Decision added to the BRD. Revalidate to re-check the Deep Audit.", () =>
+    post(`/documents/${documentId}/audit/resolve`, { gapId: str(fd, "gapId"), resolution: str(fd, "resolution") }),
+  );
+}
+
+/** Guided correction tab: accepts every proposed Deep Audit default, then runs the audit again. */
+export async function acceptAuditDefaultsHere(projectId: string, documentId: string, back: string, fd?: FormData) {
+  await mutate(back, "Defaults recorded in the BRD and the Deep Audit re-ran", async () => {
+    await post(`/documents/${documentId}/audit/resolve-all`);
+    return post(`/documents/${documentId}/audit`, consentOf(fd));
+  });
+}
+
 export async function statementAction(projectId: string, documentId: string, back: string, fd: FormData) {
   const stmt = str(fd, "statement");
   await mutate(back, "Saved", () =>
@@ -217,22 +305,45 @@ export async function findingAction(projectId: string, findingId: string, back: 
   await mutate(back, "Question updated", () => post(`/findings/${findingId}`, { action: str(fd, "op"), answer: str(fd, "answer") || undefined }));
 }
 
-export async function submitBrd(projectId: string, documentId: string, fd?: FormData) {
+export async function submitBrd(projectId: string, documentId: string, back: string, fd?: FormData) {
   let error: string | undefined;
   let result: { submitted: boolean; message?: string; self?: boolean } | undefined;
   try {
-    result = await post<{ submitted: boolean; message?: string; self?: boolean }>(`/documents/${documentId}/submit`, { ...consentOf(fd), approverId: str0(fd, "approverId") });
+    result = await post<{ submitted: boolean; message?: string; self?: boolean }>(`/documents/${documentId}/submit`, { ...consentOf(fd), approverId: str0(fd, "approverId"), alsoApproverIds: also(fd) });
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
   revalidatePath(`/projects/${projectId}/brd`);
-  if (error) redirect(`/projects/${projectId}/brd?error=${encodeURIComponent(error)}`);
-  if (!result!.submitted) redirect(`/projects/${projectId}/audit?error=${encodeURIComponent(result!.message ?? "Submission blocked")}`);
+  revalidatePath(`/projects/${projectId}/brd/fix`);
+  if (error) redirect(`${back}?error=${encodeURIComponent(error)}`);
+  if (!result!.submitted) redirect(`${back}?error=${encodeURIComponent(result!.message ?? "Submission blocked")}`);
   redirect(`/projects/${projectId}/approvals?ok=${encodeURIComponent(result!.self ? "Deep Audit passed the gate. The BRD is waiting for your own approval" : "Deep Audit passed the gate. BRD sent for approval; the approver has been emailed")}`);
 }
 
 export async function runAudit(projectId: string, documentId: string, fd?: FormData) {
   await mutate(`/projects/${projectId}/audit`, "Deep Audit finished", () => post(`/documents/${documentId}/audit`, consentOf(fd)));
+}
+
+/** Records the BA's decision for one critical Deep Audit finding in the BRD. */
+export async function resolveGap(projectId: string, documentId: string, fd: FormData) {
+  await mutate(`/projects/${projectId}/audit#fix`, "Decision added to the BRD. Re-check when you are done.", () =>
+    post(`/documents/${documentId}/audit/resolve`, { gapId: str(fd, "gapId"), resolution: str(fd, "resolution") }),
+  );
+}
+
+/** Hands one critical finding to a BA on the project. */
+export async function assignGap(projectId: string, documentId: string, fd: FormData) {
+  await mutate(`/projects/${projectId}/audit#fix`, (r) => `Assigned to ${(r as { assigned?: string }).assigned ?? "the BA"}. They were emailed.`, () =>
+    post(`/documents/${documentId}/audit/assign`, { gapId: str(fd, "gapId"), assigneeId: str(fd, "assigneeId"), note: str(fd, "note") || undefined }),
+  );
+}
+
+/** Accepts every proposed default for the open critical findings, then runs the Deep Audit again. */
+export async function resolveAllAndRecheck(projectId: string, documentId: string, fd?: FormData) {
+  await mutate(`/projects/${projectId}/audit`, "Defaults recorded in the BRD and the Deep Audit re-ran", async () => {
+    await post(`/documents/${documentId}/audit/resolve-all`);
+    return post(`/documents/${documentId}/audit`, consentOf(fd));
+  });
 }
 
 export async function decideBrd(projectId: string, documentId: string, fd: FormData) {
@@ -490,7 +601,7 @@ export async function confirmFsdHere(projectId: string, docId: string, tab: stri
 }
 
 export async function submitFsd(projectId: string, docId: string, fd?: FormData) {
-  await mutate(`/projects/${projectId}/approvals`, (r) => ((r as { self?: boolean })?.self ? "FSD is waiting for your own approval" : "FSD sent for approval; the approver has been emailed"), () => post(`/fsd/${docId}/submit`, { approverId: str0(fd, "approverId") }));
+  await mutate(`/projects/${projectId}/approvals`, (r) => ((r as { self?: boolean })?.self ? "FSD is waiting for your own approval" : "FSD sent for approval; the approver has been emailed"), () => post(`/fsd/${docId}/submit`, { approverId: str0(fd, "approverId"), alsoApproverIds: also(fd) }));
 }
 
 export async function recheckGuardrails(projectId: string, kind: "brd" | "fsd", docId: string, back: string) {
@@ -593,9 +704,43 @@ export async function saveArchInputs(projectId: string, fd: FormData) {
     api(`/projects/${projectId}/architecture/inputs`, { method: "PUT", body: JSON.stringify({ inputs }) }));
 }
 
+type Sel = { areas: string[]; customAreas: { key: string; label: string }[]; picks: Record<string, { name: string; source: "AI" | "CUSTOM"; note?: string }[]> };
+const loadSelection = async (projectId: string): Promise<Sel> =>
+  (await api<{ selection: Sel | null }>(`/projects/${projectId}/architecture`)).selection ?? { areas: [], customAreas: [], picks: {} };
+const saveSel = (projectId: string, sel: Sel) => api(`/projects/${projectId}/architecture/selection`, { method: "PUT", body: JSON.stringify(sel) });
+
+/** Step 1: the development areas that apply (built-in ones ticked, plus any the architect adds). Picks of areas that stay are kept. */
+export async function saveStackAreas(projectId: string, fd: FormData) {
+  const prev = await loadSelection(projectId);
+  const areas = fd.getAll("area").map(String);
+  const kept = prev.customAreas.filter((c) => fd.getAll("customKeep").map(String).includes(c.key));
+  const extra = str(fd, "customArea").split(",").map((x) => x.trim()).filter(Boolean).map((label) => ({ key: `custom-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30)}`, label }));
+  const customAreas = [...kept, ...extra.filter((e) => !kept.some((k) => k.key === e.key))];
+  const keep = new Set([...areas, ...customAreas.map((c) => c.key)]);
+  const picks = Object.fromEntries(Object.entries(prev.picks).filter(([k]) => keep.has(k)));
+  await mutate(stackBack(projectId, "areas"), "Development areas saved. Ask Krama for options, or add your own technologies.", () => saveSel(projectId, { areas, customAreas, picks }));
+}
+
+/** Step 3: the technologies chosen per area: ticked Krama options plus the architect's own (comma separated). */
+export async function saveStackPicks(projectId: string, fd: FormData) {
+  const prev = await loadSelection(projectId);
+  const picks: Sel["picks"] = {};
+  for (const key of [...prev.areas, ...prev.customAreas.map((c) => c.key)]) {
+    const ai = fd.getAll(`pick:${key}`).map(String).map((name) => ({ name, source: "AI" as const }));
+    const own = str(fd, `custom:${key}`).split(",").map((x) => x.trim()).filter(Boolean).map((name) => ({ name, source: "CUSTOM" as const }));
+    picks[key] = [...ai, ...own];
+  }
+  await mutate(stackBack(projectId, "areas"), "Your technology choices are saved.", () => saveSel(projectId, { ...prev, picks }));
+}
+
+/** Step 4: the architect finalises the proposed stack. */
+export async function finaliseStack(projectId: string) {
+  await mutate(stackBack(projectId, "areas"), "The technology stack is finalised. Draft the architecture next.", () => post(`/projects/${projectId}/architecture/selection/finalise`));
+}
+
 /** Ask Krama to recommend the stack from the BRD, FSD and designs (uses the architect's own tokens). */
 export async function recommendStack(projectId: string, fd?: FormData) {
-  await mutate(stackBack(projectId, "stack"), "Krama's stack options are ready below.", () =>
+  await mutate(stackBack(projectId, "areas"), "Krama's options for each area are ready below.", () =>
     post(`/projects/${projectId}/architecture/recommend`, { confirmTokens: fd?.get("confirmTokens") === "yes", ...(str0(fd, "feedback") ? { change: str0(fd, "feedback") } : {}) }));
 }
 
@@ -710,7 +855,7 @@ export async function saveAndSendDesign(projectId: string, docId: string, target
       tokensOnly: bool(fd, "tokensOnly"), a11yNotes: str(fd, "a11yNotes"),
     });
     saved = true;
-    await post(`/design/${docId}/submit`, { approverId: str0(fd, "approverId") });
+    await post(`/design/${docId}/submit`, { approverId: str0(fd, "approverId"), alsoApproverIds: also(fd) });
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
@@ -720,7 +865,7 @@ export async function saveAndSendDesign(projectId: string, docId: string, target
 }
 
 export async function submitDesign(projectId: string, docId: string, fd?: FormData) {
-  await mutate(`/projects/${projectId}/approvals`, "Design sent for approval; the UI/UX Lead has been emailed", () => post(`/design/${docId}/submit`, { approverId: str0(fd, "approverId") }));
+  await mutate(`/projects/${projectId}/approvals`, "Design sent for approval; the UI/UX Lead has been emailed", () => post(`/design/${docId}/submit`, { approverId: str0(fd, "approverId"), alsoApproverIds: also(fd) }));
 }
 
 export async function decideDesign(projectId: string, docId: string, fd: FormData) {

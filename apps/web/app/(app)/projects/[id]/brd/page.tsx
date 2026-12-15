@@ -5,16 +5,17 @@ import { AiRun } from "@/components/ai-run";
 import { WorkflowSteps } from "@/components/workflow-steps";
 import { outOfScope } from "@/components/scope";
 import { AI_FIXABLE_RULES, BRD_SECTIONS, LENS_LABELS, runBrdRuleChecks, type RuleFinding } from "@krama/shared";
-import { confirmAllRequirements, findingAction, fixGuardrails, pauseDraft, recheckGuardrails, startDraft, startQuickDraft, statementAction, submitBrd, updateRequirement, draftFsdAction } from "@/app/actions";
+import { confirmAllRequirements, findingAction, fixGuardrails, pauseDraft, recheckGuardrails, resolveGapHere, startDraft, startQuickDraft, statementAction, submitBrd, updateRequirement, draftFsdAction, confirmDrafts } from "@/app/actions";
 import { AutoRefresh } from "@/components/nav";
 import { RunLog, RunProgress } from "@/components/run-progress";
 import { GuardrailCheckNote } from "@/components/guardrail-check";
 import { GuardrailRemediation } from "@/components/guardrail-remediation";
-import { BlockedNote, IssuesTabs } from "@/components/issues-tabs";
+import { IssuesTabs } from "@/components/issues-tabs";
 import { PendingButton } from "@/components/pending-button";
 import { DownloadMenu } from "@/components/menu";
 import { Chip, Empty, Flash, NotFound, PageHead, one, type SP, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
+import { collectBrdBlockers } from "@/lib/brd-blockers";
 import { fmtDate, human } from "@/lib/format";
 import { can, requireUser } from "@/lib/session";
 import type { Finding, Requirement, Workspace } from "@/lib/types";
@@ -39,7 +40,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
   const fsd = fws?.document ?? null;
   const approval = approvals?.items.find((i) => i.type === "BRD");
   if (!ws) return <NotFound />;
-  const { project: p, document: doc, requirements, findings, sources, run, engine } = ws;
+  const { project: p, document: doc, requirements, findings, sources, run, engine, audit } = ws;
   const editor = can(user, "brd.draft");
   const engineNote = engine && engine.provider !== "rules"
     ? <>Generate uses <b>{engine.providerLabel}</b> ({engine.model}) with your API key ••••{engine.hint}, applies this project&apos;s guardrails, and asks before spending tokens.</>
@@ -123,6 +124,8 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
 
   const checks: RuleFinding[] = runBrdRuleChecks({ requirements, findings: findings.map((f) => ({ ...f })), document: content });
   const blockN = checks.filter((c) => c.severity === "CRITICAL_BLOCKER" || c.severity === "HIGH").length;
+  const blockers = collectBrdBlockers(doc, requirements, findings, audit);
+  const fixHref = `/projects/${id}/brd/fix`;
   const warnN = checks.filter((c) => c.severity === "MEDIUM").length;
   const openQ = findings.filter((f) => f.status === "OPEN");
   const byCode = new Map(requirements.map((r) => [r.code, r]));
@@ -149,6 +152,10 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
   const sectionFindings = findings.filter((f) => f.relatedRequirementCodes.some((c) => codes.has(c)));
   const lensList = sectionFindings.length ? sectionFindings : findings;
 
+  // Issues flagged when this version was first checked that no longer apply: shown as addressed, not as pending.
+  const baseline = ((doc.generation as { issueBaseline?: { items?: { rule: string; refs: string[]; text: string }[] } } | null)?.issueBaseline?.items) ?? [];
+  const nowKeys = new Set(checks.map((c) => `${c.rule}|${c.ref}`));
+  const addressed = baseline.flatMap((b) => b.refs.map((ref) => ({ rule: b.rule, ref, text: b.text }))).filter((a) => !nowKeys.has(`${a.rule}|${a.ref}`));
   const issuesView = one(sp.view) === "issues";
   const issuesPanel = (
     <>
@@ -157,13 +164,16 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
         doc="BRD"
         projectId={id}
         editable={editable}
-        issues={checks.map((c) => ({ rule: c.rule, level: c.severity === "MEDIUM" || c.severity === "LOW" ? "WARN" : "BLOCK", text: c.message, refs: [c.ref] }))}
+        issues={[
+          ...checks.map((c) => ({ rule: c.rule, level: (c.severity === "MEDIUM" || c.severity === "LOW" ? "WARN" : "BLOCK") as "WARN" | "BLOCK", text: c.message, refs: [c.ref] })),
+          ...(doc.unconfirmed > 0 ? [{ rule: "BA-G10", level: "BLOCK" as const, text: `${doc.unconfirmed} AI-drafted statement${doc.unconfirmed === 1 ? "" : "s"} in the BRD text not yet confirmed by a BA.`, refs: ["BRD text"] }] : []),
+        ]}
         ai={editable && checks.some((c) => c.rule in AI_FIXABLE_RULES) ? (
           <AiRun projectId={id} task="brd" dialogKey="brd-fix" label={`Fix ${checks.filter((c) => c.rule in AI_FIXABLE_RULES).length} with AI`} action={fixGuardrails.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} title="Rewrites the affected requirements and sections as a new BRD version; everything else is kept" />
         ) : undefined}
-        bulk={checks.some((c) => c.rule === "BA-G10") ? (
-          <form action={confirmAllRequirements.bind(null, id, doc.id, `/projects/${id}/brd?view=issues#guardrails`)} className="notice info between" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <span className="small"><b>BA-G10:</b> {checks.filter((c) => c.rule === "BA-G10").length} AI-drafted requirement{checks.filter((c) => c.rule === "BA-G10").length === 1 ? "" : "s"} not yet confirmed. Confirm them once you have read them.</span>
+        bulk={checks.some((c) => c.rule === "BA-G10") || doc.unconfirmed > 0 ? (
+          <form action={confirmDrafts.bind(null, id, doc.id, `/projects/${id}/brd?view=issues#guardrails`)} className="notice info between" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <span className="small"><b>BA-G10:</b> {doc.unconfirmed} AI-drafted statement{doc.unconfirmed === 1 ? "" : "s"} and {checks.filter((c) => c.rule === "BA-G10").length} requirement{checks.filter((c) => c.rule === "BA-G10").length === 1 ? "" : "s"} not yet confirmed. Confirm them once you have read them.</span>
             <PendingButton className="btn sm primary" pendingText="Confirming…">I have reviewed them: confirm all</PendingButton>
           </form>
         ) : undefined}
@@ -191,7 +201,98 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           </div>
         ) : undefined}
       />
+      {blockers.openGaps.length > 0 && (
+        <section className="card col" style={{ gap: 8 }} id="audit-gaps">
+          <div className="between" style={{ gap: 8, flexWrap: "wrap" }}>
+            <h3 style={{ margin: 0 }}>Review &amp; fix {blockers.openGaps.length} critical Deep Audit finding{blockers.openGaps.length === 1 ? "" : "s"}</h3>
+            <Link className="btn sm" href={`${fixHref}#gaps`}>Open all in Fix blockers</Link>
+          </div>
+          <p className="tiny muted" style={{ margin: 0 }}>Quick fix records Krama&apos;s proposed default in one click. Or type your own decision and save it.</p>
+          {blockers.openGaps.map((g) => (
+            <div key={g.gap_id} id={`gap-${g.gap_id.replace(/[^A-Za-z0-9_-]/g, "-")}`} className="stmt col" style={{ gap: 6 }}>
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <Chip tone="block">{g.severity.replace(/_/g, " ").toLowerCase()}</Chip>
+                <span className="tiny muted">{g.category} · {g.brd_ref}</span>
+              </div>
+              <span>{g.flaw_or_ambiguity_description}</span>
+              {g.evidence_quote && <span className="tiny muted">“{g.evidence_quote}”</span>}
+              <span className="tiny muted">Proposed default: {g.recommended_default_assumption}</span>
+              {editable && (
+                <div className="col" style={{ gap: 6 }}>
+                  <form action={resolveGapHere.bind(null, id, doc.id, `/projects/${id}/brd?view=issues#audit-gaps`)}>
+                    <input type="hidden" name="gapId" value={g.gap_id} />
+                    <input type="hidden" name="resolution" value={g.recommended_default_assumption} />
+                    <button className="btn sm primary">Quick fix: use the proposed default</button>
+                  </form>
+                  <form action={resolveGapHere.bind(null, id, doc.id, `/projects/${id}/brd?view=issues#audit-gaps`)} className="col" style={{ gap: 6 }}>
+                    <input type="hidden" name="gapId" value={g.gap_id} />
+                    <textarea name="resolution" className="input" rows={2} placeholder="Add your own decision or input" aria-label={`Decision for ${g.gap_id}`} defaultValue={g.recommended_default_assumption} />
+                    <div><button className="btn sm">Save my input</button></div>
+                  </form>
+                </div>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+      {addressed.length > 0 && (
+        <details className="card" open={blockN === 0}>
+          <summary className="small" style={{ cursor: "pointer", fontWeight: 600 }}><Chip tone="ok">Addressed</Chip> {addressed.length} issue{addressed.length === 1 ? "" : "s"} fixed since this version was first checked</summary>
+          <ul className="small bul" style={{ margin: "8px 0 0", paddingLeft: 18 }}>
+            {addressed.slice(0, 60).map((a, n) => (
+              <li key={`${a.rule}-${a.ref}-${n}`}>✓ <Chip tone="ok">{a.rule}</Chip> <Link href={`#${a.ref}`}>{a.ref}</Link> <span className="muted">{a.text}</span></li>
+            ))}
+          </ul>
+        </details>
+      )}
     </>
+  );
+
+  const stmtPending = content.sections.map((sec, i) => ({ i, heading: sec.heading, n: sec.statements.filter((x) => x.aiSuggested && !x.confirmed).length })).filter((x) => x.n > 0);
+  const reqPending = checks.filter((c) => c.rule === "BA-G10").length;
+  const qPending = checks.filter((c) => c.rule === "BA-G07").length;
+  const otherBlock = checks.filter((c) => (c.severity === "CRITICAL_BLOCKER" || c.severity === "HIGH") && c.rule !== "BA-G10" && c.rule !== "BA-G07").length;
+  const gapsPending = blockers.openGaps.length;
+  const draftsPending = doc.unconfirmed + reqPending;
+  const todoCard = editable && (
+    <section id="todo" className="card col" style={{ gap: 10, borderColor: draftsPending || qPending || otherBlock || gapsPending ? "#f5a524" : "#1fa39c" }}>
+      <h2 style={{ margin: 0 }}>{draftsPending || qPending || otherBlock || gapsPending ? "Before you can send this BRD for approval" : "Ready to send for approval"}</h2>
+      {!(draftsPending || qPending || otherBlock || gapsPending) ? (
+        <p style={{ margin: 0 }}>Nothing is blocking. Press <b>Send for approval</b> at the top of the page and choose the BA Lead. When the BA Lead approves, the FSD can be approved.</p>
+      ) : (
+        <ol className="col" style={{ gap: 12, paddingLeft: 20, margin: 0 }}>
+          {draftsPending > 0 && (
+            <li className="col" style={{ gap: 6 }}>
+              <span><b>Confirm the AI-drafted content:</b> {doc.unconfirmed} statement{doc.unconfirmed === 1 ? "" : "s"} in the BRD text{reqPending ? ` and ${reqPending} requirement${reqPending === 1 ? "" : "s"}` : ""}. Read them first; Krama cannot confirm them for you.</span>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <form action={confirmDrafts.bind(null, id, doc.id, `/projects/${id}/brd#todo`)}><PendingButton className="btn sm primary" pendingText="Confirming…">I have read them: confirm all {draftsPending}</PendingButton></form>
+                <Link className="btn sm" href={fixHref}>Review them one by one</Link>
+              </div>
+              {stmtPending.length > 0 && <span className="tiny muted">Statements waiting, by section: {stmtPending.map((x, k) => <span key={x.i}>{k ? " · " : ""}<Link href={`/projects/${id}/brd?s=${x.i + 1}`}>{x.i + 1}. {x.heading} ({x.n})</Link></span>)}</span>}
+            </li>
+          )}
+          {qPending > 0 && (
+            <li className="col" style={{ gap: 6 }}>
+              <span><b>Answer {qPending} open client question{qPending === 1 ? "" : "s"}.</b> Give the client&apos;s answer, or accept Krama&apos;s proposed default.</span>
+              <div><Link className="btn sm primary" href={fixHref}>Answer them</Link></div>
+            </li>
+          )}
+          {otherBlock > 0 && (
+            <li className="col" style={{ gap: 6 }}>
+              <span><b>Fix {otherBlock} other blocking issue{otherBlock === 1 ? "" : "s"}</b> (for example a requirement with no source or no acceptance criterion).</span>
+              <div><Link className="btn sm primary" href={fixHref}>Show me what to fix</Link></div>
+            </li>
+          )}
+          {gapsPending > 0 && (
+            <li className="col" style={{ gap: 6 }}>
+              <span><b>Decide {gapsPending} critical Deep Audit finding{gapsPending === 1 ? "" : "s"}.</b> Give your own answer or accept Krama&apos;s proposed default.</span>
+              <div><Link className="btn sm primary" href={`${fixHref}#gaps`}>Decide them</Link></div>
+            </li>
+          )}
+        </ol>
+      )}
+      <p className="tiny muted" style={{ margin: 0 }}>Order: 1. clear this list · 2. Send for approval (top of page) · 3. the BA Lead approves · 4. then the FSD can be approved.</p>
+    </section>
   );
 
   return (
@@ -201,7 +302,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
         title={
           <span className="row" style={{ gap: 10 }}>
             BRD v{doc.version} <Chip tone={STATUS[doc.status]![1]}>{STATUS[doc.status]![0]}</Chip>
-            <Chip tone={blockN ? "block" : "ok"}>Block {blockN}</Chip>
+            <Chip tone={blockers.total ? "block" : "ok"}>Block {blockers.total}</Chip>
             <Chip tone={warnN ? "warn" : "ok"}>Warn {warnN}</Chip>
             <Chip tone={openQ.length ? "info" : "ok"}>Open questions {openQ.length}</Chip>
           </span>
@@ -226,16 +327,16 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           <AiRun projectId={id} task="brd" label="Regenerate BRD + FSD" primary={false} action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} title={editable ? "Writes a new BRD and FSD version from the intake pack; this version stays in the history" : `BRD v${doc.version} is ${doc.status.toLowerCase().replace(/_/g, " ")}: a new draft version is written; ${doc.status === "IN_REVIEW" ? "the review is withdrawn" : "this version stays in force until the new one is approved"}`} />
         )}
         {editable && can(user, "brd.submit") && (
-          <AiRun projectId={id} task="audit" dialogKey="send-brd" label={doc.status === "CHANGES_REQUESTED" ? "Resubmit for approval" : "Send for approval"} title="Runs the Deep Audit, then sends the BRD to the approver you choose" action={submitBrd.bind(null, id, doc.id)} back={`/projects/${id}/brd`} searchParams={searchParams}
+          <AiRun projectId={id} task="audit" dialogKey="send-brd" label={doc.status === "CHANGES_REQUESTED" ? "Resubmit for approval" : "Send for approval"} title="Runs the Deep Audit, then sends the BRD to the approver you choose" action={submitBrd.bind(null, id, doc.id, `/projects/${id}/brd`)} back={`/projects/${id}/brd`} searchParams={searchParams}
             fields={<ApproverSelect candidates={approval?.candidates ?? []} role="BA Lead" defaultId={approval?.history.find((h) => h.approver)?.approver?.id} />} />
         )}
         {!editable && <Link href={`/projects/${id}/approvals#BRD`} className="btn primary">Approval page</Link>}
       </PageHead>
       <Flash searchParams={searchParams} />
       <ApprovalStatusNote projectId={id} item={approval} />
-      <IssuesTabs base={back} active={issuesView ? "issues" : "doc"} blocking={blockN} />
+      <IssuesTabs base={back} active={issuesView ? "issues" : "doc"} blocking={blockers.total} fix={{ href: fixHref, count: blockers.total }} />
       {issuesView && issuesPanel}
-      {!issuesView && <BlockedNote base={back} blocking={blockN} what="BRD" />}
+      {!issuesView && todoCard}
       {!issuesView && (
         <>
       <WorkflowSteps projectId={id} active="brd" />
@@ -264,7 +365,6 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
         </details>
       )}
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>BA Lead comments:</b> {doc.reviewNote}</div>}
-      {doc.unconfirmed > 0 && editable && <div className="notice warn">{doc.unconfirmed} AI-drafted statement{doc.unconfirmed === 1 ? "" : "s"} still need a BA to confirm, edit or remove {doc.unconfirmed === 1 ? "it" : "them"} before submission (BA-G10).</div>}
 
       <div style={{ display: "grid", gridTemplateColumns: "230px minmax(0,1fr) 320px", gap: 20, alignItems: "start" }} className="brdgrid">
         <nav className="card" aria-label="BRD sections" style={{ padding: 12, position: "sticky", top: 12 }}>
@@ -290,7 +390,7 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
               </div>
               {reqs.length === 0 && <Empty>No requirements of this type were found in the intake pack.</Empty>}
               {reqs.map((r) => (
-                <ReqCard key={r.id} r={r} checks={checks.filter((c) => c.ref === r.code)} editable={editable} action={updateRequirement.bind(null, id, r.id, `${back}#${r.code}`)} srcName={srcName} />
+                <ReqCard key={r.id} r={r} fixed={addressed.filter((a) => a.ref === r.code).map((a) => a.rule)} checks={checks.filter((c) => c.ref === r.code)} editable={editable} action={updateRequirement.bind(null, id, r.id, `${back}#${r.code}`)} srcName={srcName} />
               ))}
             </div>
           )}
@@ -304,10 +404,10 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
                 </form>
               )}
             </div>
-            <SectionBody collapse={Boolean(reqType)} pending={section.statements.some((s) => s.aiSuggested && !s.confirmed)}>
+            <SectionBody collapse={Boolean(reqType)} pending={section.statements.some((s) => s.aiSuggested && !s.confirmed)} open={one(sp.open) === "1"}>
             {section.statements.length === 0 && <Empty>No content in this section yet.</Empty>}
             {section.statements.map((st, k) => (
-              <div key={k} className={`stmt ${st.aiSuggested && !st.confirmed ? "ai" : ""}`}>
+              <div key={k} id={`st-${si}-${k}`} className={`stmt ${st.aiSuggested && !st.confirmed ? "ai" : ""}`}>
                 <div className="row" style={{ gap: 6 }}>
                   {st.aiSuggested && !st.confirmed ? <Chip tone="warn">AI-drafted</Chip> : <Chip tone="ok">Confirmed</Chip>}
                   {st.requirementCodes.map((c) => <Chip key={c} tone="info">{c}</Chip>)}
@@ -372,13 +472,14 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
   );
 }
 
-function ReqCard({ r, checks, editable, action, srcName }: { r: Requirement; checks: RuleFinding[]; editable: boolean; action: (fd: FormData) => Promise<void>; srcName: Map<string, string> }) {
+function ReqCard({ r, checks, editable, action, srcName, fixed }: { fixed?: string[]; r: Requirement; checks: RuleFinding[]; editable: boolean; action: (fd: FormData) => Promise<void>; srcName: Map<string, string> }) {
   const rows = [...r.acceptanceCriteria, { given: "", when: "", then: "" }];
   return (
     <div id={r.code} className={`stmt ${r.confirmed ? "" : "ai"}`}>
       <div className="between">
         <span style={{ fontWeight: 600 }}>{r.code} · {r.title}</span>
         <span className="row" style={{ gap: 6 }}>
+          {fixed && fixed.length > 0 && <Chip tone="ok">Fixed: {fixed.join(", ")}</Chip>}
           <Chip tone="grey">{human(r.priority)}</Chip>
           {r.confirmed ? <Chip tone="ok">BA-confirmed</Chip> : <Chip tone="warn">AI-drafted</Chip>}
         </span>
@@ -446,10 +547,10 @@ function FindingCard({ f, editable, action }: { f: Finding; editable: boolean; a
   );
 }
 
-function SectionBody({ collapse, pending, children }: { collapse: boolean; pending: boolean; children: React.ReactNode }) {
+function SectionBody({ collapse, pending, open, children }: { collapse: boolean; pending: boolean; open?: boolean; children: React.ReactNode }) {
   if (!collapse) return <>{children}</>;
   return (
-    <details>
+    <details open={open}>
       <summary className="small" style={{ cursor: "pointer", color: "var(--blue)" }}>Show the section text{pending ? " (some statements need confirming)" : ""}</summary>
       <div className="col" style={{ marginTop: 10 }}>{children}</div>
     </details>

@@ -25,6 +25,8 @@ const StatementSchema = z.object({
   action: z.enum(["confirm", "remove", "edit", "confirmSection"]),
   text: z.string().max(4000).optional(),
 });
+const GapResolveSchema = z.object({ gapId: z.string().min(1).max(60), resolution: z.string().min(3).max(2000) });
+const GapAssignSchema = z.object({ gapId: z.string().min(1).max(60), assigneeId: z.string().min(1).max(60), note: z.string().max(1000).optional() });
 const FindingSchema = z.object({ action: z.enum(["answer", "acceptDefault", "reopen"]), answer: z.string().max(2000).optional() });
 const DecideSchema = z.object({ decision: z.enum(["APPROVE", "CHANGES"]), note: z.string().max(4000).optional() });
 const WithdrawSchema = z.object({ note: z.string().min(5).max(1000) });
@@ -101,6 +103,34 @@ export class BrdController {
     return this.brd.confirmAllRequirements(user, id);
   }
 
+  @Post("documents/:id/confirm-drafts")
+  @HttpCode(200)
+  @RequirePermission("brd.draft")
+  confirmDrafts(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.brd.confirmDrafts(user, id);
+  }
+
+  @Post("documents/:id/audit/resolve")
+  @HttpCode(200)
+  @RequirePermission("brd.draft")
+  resolveGap(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodPipe(GapResolveSchema)) body: z.infer<typeof GapResolveSchema>) {
+    return this.brd.resolveGap(user, id, body);
+  }
+
+  @Post("documents/:id/audit/resolve-all")
+  @HttpCode(200)
+  @RequirePermission("brd.draft")
+  resolveAllGaps(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.brd.resolveAllGaps(user, id);
+  }
+
+  @Post("documents/:id/audit/assign")
+  @HttpCode(200)
+  @RequirePermission("brd.draft")
+  assignGap(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodPipe(GapAssignSchema)) body: z.infer<typeof GapAssignSchema>) {
+    return this.brd.assignGap(user, id, body);
+  }
+
   /** Re-runs the guardrail rules on the current data and records the result (what the BRD screen shows). */
   @Post("documents/:id/guardrails/check")
   @HttpCode(200)
@@ -131,8 +161,8 @@ export class BrdController {
   @Post("documents/:id/submit")
   @HttpCode(200)
   @RequirePermission("brd.submit")
-  submit(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: { confirmTokens?: boolean; approverId?: string } | undefined) {
-    return this.brd.submit(user, id, body?.confirmTokens, typeof body?.approverId === "string" ? body.approverId : undefined);
+  submit(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: { confirmTokens?: boolean; approverId?: string; alsoApproverIds?: string[] } | undefined) {
+    return this.brd.submit(user, id, body?.confirmTokens, typeof body?.approverId === "string" ? body.approverId : undefined, Array.isArray(body?.alsoApproverIds) ? body.alsoApproverIds.filter((x) => typeof x === "string") : undefined);
   }
 
   @Post("documents/:id/decision")

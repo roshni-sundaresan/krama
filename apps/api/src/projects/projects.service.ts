@@ -348,7 +348,7 @@ export class ProjectsService {
     const projects = await this.prisma.project.findMany({ where, include: STATE_INCLUDE });
     const byId = new Map(projects.map((p) => [p.id, p]));
     // Approvals wait on the approver chosen when the document was sent (spec 11); older ones on anyone with the role.
-    const assignedToMe = (d: { approverId: string | null; submittedById: string | null }, role: Role) => d.approverId === user.id || (!d.approverId && user.roles.includes(role));
+    const assignedToMe = (d: { approverId: string | null; alsoApproverIds?: string[]; submittedById: string | null }, role: Role) => d.approverId === user.id || (d.alsoApproverIds ?? []).includes(user.id) || (!d.approverId && user.roles.includes(role));
     {
       const docs = await this.prisma.document.findMany({ where: { project: where, type: "BRD", status: { in: ["IN_REVIEW", "APPROVED"] } } });
       for (const d of docs) {

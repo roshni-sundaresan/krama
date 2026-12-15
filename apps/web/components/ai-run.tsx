@@ -8,6 +8,7 @@ interface Preview {
   label: string;
   engine: { provider: string; providerLabel: string; model: string | null; hint: string | null };
   estimate: { inputTokens: number; outputTokens: number; costUsd: number | null } | null;
+  usage?: { project: { inputTokens: number; outputTokens: number; costUsd: number; runs: number }; orgThisMonth: { inputTokens: number; outputTokens: number; costUsd: number } };
   guardrails: { rules: number; blocking: number; blueprints: string[] };
 }
 
@@ -82,6 +83,16 @@ export async function AiRun({ projectId, task, label, action, back, searchParams
         <dl className="kv small">
           <dt>Estimated use</dt>
           <dd>{e ? <>about {k(e.inputTokens)} input + {k(e.outputTokens)} output tokens{e.costUsd !== null ? <> · about <b>${e.costUsd.toFixed(2)}</b></> : " · price not known for this model"}</> : "—"}</dd>
+          {p.usage && (
+            <>
+              <dt>Used so far</dt>
+              <dd>
+                This project: {k(p.usage.project.inputTokens + p.usage.project.outputTokens)} tokens in {p.usage.project.runs} run{p.usage.project.runs === 1 ? "" : "s"} (about ${p.usage.project.costUsd.toFixed(2)})<br />
+                Everyone on Krama this month: {k(p.usage.orgThisMonth.inputTokens + p.usage.orgThisMonth.outputTokens)} tokens (about ${p.usage.orgThisMonth.costUsd.toFixed(2)})<br />
+                <span className="tiny muted">From Krama&apos;s own log. Your remaining balance is only shown on your {p.engine.providerLabel} account.</span>
+              </dd>
+            </>
+          )}
           <dt>Guardrails applied</dt>
           <dd>{p.guardrails.rules} rules ({p.guardrails.blocking} blocking or non-waivable){p.guardrails.blueprints.length ? ` · ${p.guardrails.blueprints.join(", ")}` : ""}</dd>
           <dt>Checked first</dt>

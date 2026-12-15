@@ -380,9 +380,9 @@ export class DesignService {
     return { changed };
   }
 
-  async submit(user: AuthUser, id: string, approverId?: string) {
+  async submit(user: AuthUser, id: string, approverId?: string, alsoIds?: string[]) {
     const doc = await this.s.docForUser(user, id, "UIUX_DESIGN", LABEL);
-    return this.s.submit(user, doc, LABEL, await this.checks(doc.projectId, doc.content as unknown as DesignContent), "DESIGN-BLOCKED", "design.submitted", approverId);
+    return this.s.submit(user, doc, LABEL, await this.checks(doc.projectId, doc.content as unknown as DesignContent), "DESIGN-BLOCKED", "design.submitted", approverId, alsoIds);
   }
 
   async decide(user: AuthUser, id: string, input: { decision: "APPROVE" | "CHANGES"; note?: string }) {
@@ -487,7 +487,7 @@ export class DesignController {
   @Post("design/:id/submit")
   @HttpCode(200)
   @RequirePermission("design.edit")
-  submit(@CurrentUser() u: AuthUser, @Param("id") id: string, @Body() b: { approverId?: string } | undefined) { return this.d.submit(u, id, typeof b?.approverId === "string" ? b.approverId : undefined); }
+  submit(@CurrentUser() u: AuthUser, @Param("id") id: string, @Body() b: { approverId?: string; alsoApproverIds?: string[] } | undefined) { return this.d.submit(u, id, typeof b?.approverId === "string" ? b.approverId : undefined, Array.isArray(b?.alsoApproverIds) ? b.alsoApproverIds.filter((x) => typeof x === "string") : undefined); }
 
   @Post("design/:id/decision")
   @HttpCode(200)

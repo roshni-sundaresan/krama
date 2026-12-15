@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import AdmZip from "adm-zip";
-import { STACKS, type Architecture } from "@krama/shared";
+import { consolidateStack, selectedAreas, STACKS, type Architecture, type StackSelection } from "@krama/shared";
 import type { AuthUser } from "../common/auth-user.js";
 import { cleanCodeFiles, type CodeFile } from "../common/code-bundle.js";
 import { PrismaService } from "../prisma/prisma.service.js";
@@ -62,7 +62,7 @@ export class CodeService {
   async generate(user: AuthUser, projectId: string, consent: unknown, change?: string) {
     const project = await this.projects.getOrThrow(user, projectId);
     if (!project.stackKey) throw new BadRequestException("Choose the tech stack first: the code is written for it.");
-    const row = await this.prisma.projectArchitecture.findUnique({ where: { projectId }, select: { architecture: true, inputs: true } });
+    const row = await this.prisma.projectArchitecture.findUnique({ where: { projectId }, select: { architecture: true, inputs: true, selection: true } });
     const architecture = (row?.architecture ?? null) as Architecture | null;
     if (!architecture) throw new BadRequestException("Draft the architecture first (Architecture tab): the code follows it.");
     const engine = await this.ai.keys.assertConsent(user.id, "codegen", consent);
@@ -85,6 +85,7 @@ export class CodeService {
       architecture: { summary: architecture.summary, layers: architecture.layers, edges: architecture.edges, dataStores: architecture.dataStores, integrations: architecture.integrations, security: architecture.security },
       fsd: f ? { functions: (f.functions ?? []).slice(0, 200).map((x) => ({ id: x.id, title: x.title, trigger: x.trigger, steps: (x.steps ?? []).slice(0, 8), brdIds: x.brdIds })), screens: (f.screens ?? []).slice(0, 120), integrations: (f.integrations ?? []).slice(0, 40), validations: (f.validations ?? []).slice(0, 150) } : null,
       requirements: reqs, designScreens: screens, inputs: (row?.inputs ?? {}) as Record<string, string>, packRules,
+      ...(row?.selection && selectedAreas(row.selection as unknown as StackSelection).length ? { selectedStack: consolidateStack(row.selection as unknown as StackSelection) } : {}),
       ...(change?.trim() ? { change: change.trim() } : {}),
     };
     const r = await this.ai.run(user, project, "codegen", "generate_scaffold", payload);

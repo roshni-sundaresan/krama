@@ -213,7 +213,12 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
           <span>BRD v{brd?.version} is newer than the BRD this FSD was drafted from (v{doc.content.brdVersion}). Regenerate the FSD (button above) to bring in the BRD changes; this version stays in the history.</span>
         </div>
       )}
-      {brd && !["APPROVED", "CLIENT_SIGNED_OFF"].includes(brd.status ?? "") && <div className="notice">Drafted alongside BRD v{brd.version}, which is still with the BA team. Reviews can start now; the BA Lead approves the FSD once the BRD is approved.</div>}
+      {brd && !["APPROVED", "CLIENT_SIGNED_OFF"].includes(brd.status ?? "") && (
+        <div className="notice warn between" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <span className="small"><b>This FSD cannot be approved yet:</b> BRD v{brd.version} is {(brd.status ?? "draft").replace(/_/g, " ").toLowerCase()}. The FSD is approved after the BRD it is built from. {brd.status === "IN_REVIEW" ? "The BA Lead needs to approve the BRD." : "Fix what is blocking the BRD and send it for approval."}</span>
+          <Link className="btn sm primary" href={brd.status === "IN_REVIEW" ? `/projects/${id}/approvals#BRD` : `/projects/${id}/brd/fix`}>{brd.status === "IN_REVIEW" ? "Go to the BRD approval" : "Show me what to fix in the BRD"}</Link>
+        </div>
+      )}
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
       <p className="small muted" style={{ margin: 0 }}>
         {c.functions.length} functions · versions: {ws.versions.map((v, i) => <span key={v.id}>{i ? ", " : ""}<Link href={`/projects/${id}/fsd/view?doc=${v.id}`}>v{v.version}</Link></span>)}

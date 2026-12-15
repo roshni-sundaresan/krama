@@ -5,7 +5,7 @@ import { Chip, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
 
 export interface Person { id: string; name: string; email: string }
-export interface Candidate extends Person { onProject: boolean; isMe: boolean }
+export interface Candidate extends Person { onProject: boolean; isMe: boolean; isSuperAdmin?: boolean }
 export interface ApprovalItem {
   type: "BRD" | "FSD" | "UIUX_DESIGN";
   label: string;
@@ -13,7 +13,7 @@ export interface ApprovalItem {
   approverRole: string;
   document: null | {
     id: string; version: number; status: string; statusLabel: string;
-    createdBy: Person | null; submittedBy: Person | null; approver: Person | null; approvedBy: Person | null;
+    createdBy: Person | null; submittedBy: Person | null; approver: Person | null; alsoApprovers?: Person[]; approvedBy: Person | null;
     submittedAt: string | null; approvedAt: string | null; reviewNote: string | null;
   };
   signoff: null | { signedByName: string; signedByEmail: string; signedOn: string; note: string | null; evidenceName: string | null; recordedAt: string };
@@ -35,20 +35,33 @@ export const when = (iso: string | null | undefined) => (iso ? new Date(iso).toL
  * The approver dropdown: names and email addresses of the people with the approver role, project members first.
  * The browser keeps "Send for approval" from submitting until someone is chosen (required).
  */
-export function ApproverSelect({ candidates, role, defaultId, name = "approverId" }: { candidates: Candidate[]; role: string; defaultId?: string | null; name?: string }) {
+export function ApproverSelect({ candidates, role, defaultId, name = "approverId", backups = true }: { candidates: Candidate[]; role: string; defaultId?: string | null; name?: string; backups?: boolean }) {
   if (!candidates.length) return <p className="small" style={{ margin: 0, color: "var(--danger)" }}>There is no {role} in Krama yet. Ask a Super Admin to add one before sending this for approval.</p>;
   return (
-    <label className="f">
-      Approver ({role})
-      <select name={name} className="input" required defaultValue={defaultId && candidates.some((c) => c.id === defaultId) ? defaultId : ""}>
-        <option value="" disabled>Choose the {role}…</option>
-        {candidates.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.name} — {c.email}{c.isMe ? " (you: self-approval)" : ""}{c.onProject ? "" : " · not on this project"}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div className="col" style={{ gap: 8 }}>
+      <label className="f">
+        Approver ({role})
+        <select name={name} className="input" required defaultValue={defaultId && candidates.some((c) => c.id === defaultId) ? defaultId : ""}>
+          <option value="" disabled>Choose the {role}…</option>
+          {candidates.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name} — {c.email}{c.isSuperAdmin ? " · Super Admin" : ""}{c.isMe ? " (you: self-approval)" : ""}{c.onProject ? "" : " · not on this project"}
+            </option>
+          ))}
+        </select>
+      </label>
+      {backups && candidates.length > 1 && name === "approverId" && (
+        <fieldset className="col" style={{ gap: 4, border: "1px solid var(--line)", borderRadius: 8, padding: "8px 12px", margin: 0 }}>
+          <legend className="small"><b>Also send to (optional)</b></legend>
+          <span className="tiny muted">If the approver is away, tick backups. All of them are emailed and whichever is available first decides. Do not tick the main approver again.</span>
+          {candidates.map((c) => (
+            <label key={c.id} className="row small" style={{ gap: 6 }}>
+              <input type="checkbox" name="alsoApproverIds" value={c.id} /> {c.name} — {c.email}{c.isSuperAdmin ? " · Super Admin" : ""}{c.isMe ? " (you)" : ""}
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </div>
   );
 }
 
@@ -56,10 +69,12 @@ export function ApproverSelect({ candidates, role, defaultId, name = "approverId
 export function ApprovalStatusNote({ projectId, item }: { projectId: string; item: ApprovalItem | undefined }) {
   const d = item?.document;
   if (!item || !d || d.status === "DRAFTING") return null;
-  const waiting = d.status === "IN_REVIEW" ? ` · waiting for ${d.approver ? d.approver.name : `the ${item.approverRole}`}` : "";
+  const waiting = d.status === "IN_REVIEW" ? ` · waiting for ${d.approver ? [d.approver, ...(d.alsoApprovers ?? [])].map((x) => x.name).join(" or ") : `the ${item.approverRole}`}` : "";
+  const by = d.approvedBy ?? d.approver;
+  const approved = d.status === "APPROVED" || d.approvedAt ? ` · approved by ${by ? by.name : `the ${item.approverRole}`}${d.approvedAt ? ` on ${new Date(d.approvedAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}` : ""}` : "";
   return (
     <div className="notice between" style={{ gap: 8 }}>
-      <span className="small"><b>Approval:</b> <Chip tone={statusTone(d.status)}>{d.statusLabel}</Chip> {item.label} v{d.version}{waiting}{d.status === "CHANGES_REQUESTED" && d.reviewNote ? ` · rework asked: ${d.reviewNote}` : ""}</span>
+      <span className="small"><b>Approval:</b> <Chip tone={statusTone(d.status)}>{d.statusLabel}</Chip> {item.label} v{d.version}{waiting}{approved}{d.status === "CHANGES_REQUESTED" && d.reviewNote ? ` · rework asked: ${d.reviewNote}` : ""}</span>
       <Link className="btn sm" href={`/projects/${projectId}/approvals#${item.type}`}>Go to approval page</Link>
     </div>
   );

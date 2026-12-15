@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 export const ARCH_TABS = [
+  { key: "areas", label: "Areas and options" },
   { key: "stack", label: "Tech stack" },
   { key: "architecture", label: "Architecture" },
   { key: "inputs", label: "Inputs for Krama" },

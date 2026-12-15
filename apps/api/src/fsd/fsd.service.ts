@@ -307,16 +307,17 @@ export class FsdService {
   // ---------- review and approval ----------
 
   /** Send for approval to the chosen BA Lead (the sender themselves when a BA Lead approves their own FSD). */
-  async submit(user: AuthUser, documentId: string, approverId?: string) {
+  async submit(user: AuthUser, documentId: string, approverId?: string, alsoIds?: string[]) {
     const doc = await this.docForUser(user, documentId);
     this.assertEditable(doc);
     const approver = await this.approvals.chooseApprover(user, doc, approverId);
+    const also = await this.approvals.chooseAlso(user, doc, approver, alsoIds);
     const brd = await this.signedOffBrd(doc.projectId);
     const blocks = runFsdRuleChecks(fsdContent(doc), brd ? await this.frCodes(brd.id) : [], { kramaDesigns: Object.keys(await this.kramaDesigns(doc.projectId, fsdContent(doc))) }).filter((f) => f.level === "BLOCK");
     if (blocks.length) problem(`Fix the blocking rules first: ${blocks.map((b) => `${b.ruleId} (${b.refs.length})`).join(", ")}`, HttpStatus.CONFLICT, "FSD-BLOCKED");
     const sent = await this.prisma.document.update({ where: { id: documentId }, data: { status: "IN_REVIEW", submittedAt: new Date() } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "fsd.submitted", entityType: "document", entityId: documentId, projectId: doc.projectId, data: { version: doc.version } });
-    await this.approvals.submitted(user, sent, approver);
+    await this.approvals.submitted(user, sent, approver, also);
     return { submitted: true, approverId: approver, self: approver === user.id };
   }
 

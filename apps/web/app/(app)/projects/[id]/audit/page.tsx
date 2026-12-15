@@ -2,7 +2,7 @@ import Link from "next/link";
 import { AiRun } from "@/components/ai-run";
 import { loadApprovals } from "@/components/approvals";
 import { outOfScope } from "@/components/scope";
-import { decideBrd, recordSignoff, runAudit, withdrawSignoff } from "@/app/actions";
+import { assignGap, decideBrd, recordSignoff, resolveAllAndRecheck, resolveGap, runAudit, withdrawSignoff } from "@/app/actions";
 import { Chip, Empty, Flash, NotFound, PageHead, type SP, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
 import { fmtDate, human } from "@/lib/format";
@@ -33,8 +33,15 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
   const gaps = r?.adversarial_gap_matrix ?? [];
   const questions = [...(r?.sign_off_blocker_questions ?? [])].sort((a, b) => a.priority_rank - b.priority_rank);
   const rules = audit?.ruleFindings ?? [];
-  const critical = (audit?.criticalCount ?? 0) + rules.filter((x) => x.severity === "CRITICAL_BLOCKER").length;
+  const critical = audit?.criticalCount ?? 0; // already includes the critical rule findings
   const stale = audit && audit.documentVersion !== doc.version;
+  const editable = can(user, "brd.draft") && (doc.status === "DRAFT" || doc.status === "CHANGES_REQUESTED");
+  const resolutions = r?.resolutions ?? {};
+  const assignments = r?.assignments ?? {};
+  const critGaps = gaps.filter((g) => g.severity === "CRITICAL_BLOCKER");
+  const openGaps = critGaps.filter((g) => !resolutions[g.gap_id]);
+  const critRules = rules.filter((x) => x.severity === "CRITICAL_BLOCKER");
+  const bas = p.members.filter((m) => m.user.roles.some((x) => x === "BA" || x === "BALead"));
 
   const gate = (n: number, title: string, body: React.ReactNode, state: Tone, label: string) => (
     <li className="stmt" style={{ flexDirection: "row", gap: 12, alignItems: "flex-start" }}>
@@ -56,14 +63,82 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
         )}
       </PageHead>
       <Flash searchParams={searchParams} />
+      {audit && !stale && audit.status === "BLOCKED_HIGH_RISK" && (
+        <div className="notice warn"><b>{critical} critical finding{critical === 1 ? "" : "s"} are blocking submission.</b> <a href="#fix">Go to the fixes</a>: decide each one, accept the proposed defaults, or send it to a BA.</div>
+      )}
       {stale && <div className="notice warn">This audit ran on v{audit.documentVersion}. The BRD has changed since; submit again to re-run it.</div>}
+
+      {audit && !stale && (critGaps.length > 0 || critRules.length > 0) && (
+        <section className="card col" id="fix" style={{ borderColor: "var(--red, #c0392b)" }}>
+          <div className="between">
+            <h2>Resolve the {critGaps.length + critRules.length} blocking finding{critGaps.length + critRules.length === 1 ? "" : "s"}</h2>
+            <Chip tone="block">{openGaps.length + critRules.length} still open</Chip>
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>
+            For each one, write the decision (it goes into the BRD as a confirmed statement), hand it to a BA, or accept Krama&apos;s proposed default. When all are done, run the Deep Audit again to clear the block.
+          </p>
+          {critRules.length > 0 && (
+            <div className="notice warn">
+              <b>{critRules.length} rule check{critRules.length === 1 ? "" : "s"} must be fixed in the BRD itself</b> ({critRules.map((x) => `${x.rule} at ${x.ref}`).join("; ")}).{" "}
+              <Link href={`/projects/${id}/brd?view=issues#guardrails`}>Open the BRD Blocking issues tab</Link>
+            </div>
+          )}
+          {editable && openGaps.some((g) => g.recommended_default_assumption?.trim()) && (
+            <div className="row">
+              <AiRun projectId={id} task="audit" dialogKey="resolve-all" label={`Accept all ${openGaps.length} proposed defaults and re-check`} title="Record the defaults and run the Deep Audit again" action={resolveAllAndRecheck.bind(null, id, doc.id)} back={`/projects/${id}/audit`} searchParams={searchParams} />
+            </div>
+          )}
+          <ul className="col" style={{ listStyle: "none", padding: 0, margin: 0, gap: 12 }}>
+            {critGaps.map((g) => {
+              const res = resolutions[g.gap_id];
+              const asg = assignments[g.gap_id];
+              return (
+                <li key={g.gap_id} className="stmt col" style={{ gap: 8 }}>
+                  <div className="between">
+                    <b>{g.gap_id} <span className="muted small">at {g.brd_ref}</span></b>
+                    {res ? <Chip tone="ok">Decided</Chip> : asg ? <Chip tone="warn">With {asg.to}</Chip> : <Chip tone="block">Open</Chip>}
+                  </div>
+                  <span className="small muted">&ldquo;{g.evidence_quote}&rdquo;</span>
+                  <span className="small"><b>Question:</b> {g.stakeholder_clarification_question}</span>
+                  {res ? (
+                    <div className="small">
+                      <b>Decision recorded</b> in &ldquo;{res.section}&rdquo; by {res.by}{res.defaulted ? " (Krama's proposed default)" : ""}: {res.text}
+                    </div>
+                  ) : editable ? (
+                    <>
+                      <form action={resolveGap.bind(null, id, doc.id)} className="col" style={{ gap: 6 }}>
+                        <input type="hidden" name="gapId" value={g.gap_id} />
+                        <textarea name="resolution" className="input" required minLength={3} defaultValue={g.recommended_default_assumption} aria-label={`Decision for ${g.gap_id}`} />
+                        <div className="row"><button className="btn primary">Add to the BRD as decided</button><span className="tiny muted">Prefilled with Krama&apos;s proposed default. Edit it if the client said otherwise.</span></div>
+                      </form>
+                      <form action={assignGap.bind(null, id, doc.id)} className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                        <input type="hidden" name="gapId" value={g.gap_id} />
+                        <select name="assigneeId" className="input" required defaultValue={asg?.toId ?? ""} aria-label="Assign to">
+                          <option value="" disabled>Assign to a BA…</option>
+                          {bas.map((m) => <option key={m.userId} value={m.userId}>{m.user.name}</option>)}
+                        </select>
+                        <input name="note" className="input" placeholder="Note for them (optional)" defaultValue={asg?.note ?? ""} aria-label="Note" />
+                        <button className="btn">{asg ? "Reassign" : "Send to BA"}</button>
+                      </form>
+                      {asg && <span className="tiny muted">Sent to {asg.to} by {asg.by} on {fmtDate(asg.at)}.</span>}
+                    </>
+                  ) : (
+                    <span className="small muted">The BRD is {human(doc.status)} and cannot be edited, so this cannot be resolved here.</span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {editable && <div className="row"><AiRun projectId={id} task="audit" dialogKey="recheck" label="Re-check with Deep Audit" primary={false} action={runAudit.bind(null, id, doc.id)} back={`/projects/${id}/audit`} searchParams={searchParams} /></div>}
+        </section>
+      )}
 
       {!audit ? (
         <div className="card"><Empty>Deep Audit has not run yet. It runs when the BA submits the BRD, or with Run Deep Audit only.</Empty></div>
       ) : (
         <>
           <section className="grid4" style={{ gridTemplateColumns: "repeat(5, minmax(0,1fr))" }} aria-label="Audit summary">
-            <div className="card stat"><span className="small muted">Status</span><Chip tone={STATUS_TONE[audit.status]}>{audit.status}</Chip></div>
+            <div className="card stat"><span className="small muted">Status</span><Chip tone={STATUS_TONE[audit.status]}>{audit.status}</Chip>{audit.status === "BLOCKED_HIGH_RISK" && !stale && <a className="btn primary" href="#fix">Fix these now</a>}</div>
             <div className="card stat"><span className="small muted">Critical blockers</span><b>{critical}</b></div>
             <div className="card stat"><span className="small muted">Open gaps</span><b>{gaps.length}</b></div>
             <div className="card stat"><span className="small muted">Estimation risk</span><b style={{ fontSize: 22 }}>{r?.readiness_assessment?.estimation_risk_level ?? "—"}</b></div>
@@ -105,7 +180,7 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
               1,
               "Guardrails and Deep Audit",
               <span className="small muted">
-                {!audit ? "Not run yet." : critical > 0 ? `${critical} critical blocker${critical === 1 ? "" : "s"}. Fix them and submit again.` : `No CRITICAL_BLOCKER. BRD-G11 passed.${rules.length ? ` ${rules.length} rule finding${rules.length === 1 ? "" : "s"} to note.` : ""}`}
+                {!audit ? "Not run yet." : critical > 0 ? `${critical} critical blocker${critical === 1 ? "" : "s"}. Use "Resolve the blocking findings" above, then re-check.` : `No CRITICAL_BLOCKER. BRD-G11 passed.${rules.length ? ` ${rules.length} rule finding${rules.length === 1 ? "" : "s"} to note.` : ""}`}
               </span>,
               !audit ? "grey" : critical ? "block" : "ok",
               !audit ? "Not run" : critical ? "Blocked" : "Passed",
@@ -123,7 +198,7 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
                 </form>
               ) : (
                 <span className="small muted">
-                  {doc.status === "IN_REVIEW" ? `Waiting for ${approval?.document?.approver?.name ?? "the BA Lead"}.` : doc.status === "CHANGES_REQUESTED" ? `Changes requested${doc.reviewNote ? `: ${doc.reviewNote}` : "."}` : doc.approvedAt ? `Approved ${fmtDate(doc.approvedAt)}.` : "The BA submits the BRD first."}
+                  {doc.status === "IN_REVIEW" ? `Waiting for ${approval?.document?.approver?.name ?? "the BA Lead"}.` : doc.status === "CHANGES_REQUESTED" ? `Changes requested${doc.reviewNote ? `: ${doc.reviewNote}` : "."}` : doc.approvedAt ? `Approved by ${approval?.document?.approvedBy?.name ?? approval?.document?.approver?.name ?? "the BA Lead"} on ${fmtDate(doc.approvedAt)}.` : "The BA submits the BRD first."}
                 </span>
               ),
               doc.approvedAt ? "ok" : doc.status === "IN_REVIEW" ? "warn" : doc.status === "CHANGES_REQUESTED" ? "block" : "grey",

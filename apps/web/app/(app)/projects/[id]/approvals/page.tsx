@@ -58,7 +58,7 @@ async function Deliverable({ projectId, item, back, searchParams }: { projectId:
         <dl className="kv small">
           <dt>Created by</dt><dd>{d.createdBy ? `${d.createdBy.name} (${d.createdBy.email})` : "—"}</dd>
           <dt>Sent by</dt><dd>{d.submittedBy ? `${d.submittedBy.name} · ${when(d.submittedAt)}` : "—"}</dd>
-          <dt>Approver</dt><dd>{d.approver ? `${d.approver.name} (${d.approver.email})` : d.status === "DRAFT" || d.status === "DRAFTING" ? `A ${item.approverRole}, chosen when it is sent` : `Any ${item.approverRole}`}</dd>
+          <dt>Approver</dt><dd>{d.approver ? [d.approver, ...(d.alsoApprovers ?? [])].map((x, i) => `${x.name} (${x.email})${i === 0 && (d.alsoApprovers?.length ?? 0) > 0 ? " · main" : ""}`).join("; ") + ((d.alsoApprovers?.length ?? 0) > 0 ? " · any one of them can decide" :  "") : d.status === "DRAFT" || d.status === "DRAFTING" ? item.candidates.length ? `Not chosen yet. You pick one when you send it: ${item.candidates.map((c) => `${c.name}${c.isSuperAdmin ? " (Super Admin)" : ` (${item.approverRole})`}`).join(", ")}` : `No ${item.approverRole} exists in Krama yet. Ask a Super Admin to add one.` : `Any ${item.approverRole}`}</dd>
           {d.approvedBy && <><dt>Approved by</dt><dd>{d.approvedBy.name} · {when(d.approvedAt)}</dd></>}
           {item.signoff && <><dt>Client approval</dt><dd>{item.signoff.signedByName} ({item.signoff.signedByEmail}) on {item.signoff.signedOn}{item.signoff.evidenceName ? ` · evidence: ${item.signoff.evidenceName}` : ""}</dd></>}
         </dl>
@@ -84,7 +84,7 @@ async function Deliverable({ projectId, item, back, searchParams }: { projectId:
         <details>
           <summary className="small" style={{ cursor: "pointer" }}>Hand this approval to someone else</summary>
           <form action={reassignApprover.bind(null, projectId, d.id)} className="col" style={{ gap: 8, marginTop: 8 }}>
-            <ApproverSelect candidates={item.candidates.filter((c) => c.id !== d.approver?.id)} role={item.approverRole} />
+            <ApproverSelect candidates={item.candidates.filter((c) => c.id !== d.approver?.id)} role={item.approverRole} backups={false} />
             <input name="note" className="input" placeholder="Why (optional), for example: on leave this week" aria-label="Reason" />
             <PendingButton className="btn sm" pendingText="Saving…" style={{ alignSelf: "flex-start" }}>Change approver</PendingButton>
           </form>
@@ -125,7 +125,7 @@ async function SendForApproval({ projectId, item, back, searchParams }: { projec
     return (
       <div className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 12 }}>
         <span className="tiny muted">The Deep Audit runs first (it uses your AI tokens); the BRD is sent only when it finds no critical blocker.</span>
-        <AiRun projectId={projectId} task="audit" dialogKey="send-brd" label={`${label} (runs the Deep Audit)`} action={submitBrd.bind(null, projectId, d.id)} back={back} searchParams={searchParams} fields={select} disabled={!item.candidates.length} />
+        <AiRun projectId={projectId} task="audit" dialogKey="send-brd" label={`${label} (runs the Deep Audit)`} action={submitBrd.bind(null, projectId, d.id, back)} back={back} searchParams={searchParams} fields={select} disabled={!item.candidates.length} />
       </div>
     );
   }

@@ -1,12 +1,23 @@
 import Link from "next/link";
 import { Chip } from "@/components/ui";
 
-/** The page's two views: the document itself, and its blocking guardrail issues on their own tab. */
-export function IssuesTabs({ base, active, blocking }: { base: string; active: "doc" | "issues"; blocking: number }) {
+/** The page's views: the document itself, the guided fix workflow (when offered), and its blocking guardrail issues. */
+export function IssuesTabs({ base, active, blocking, fix }: {
+  base: string;
+  active: "doc" | "issues" | "fix";
+  blocking: number;
+  /** Guided correction tab: its link and how many corrections are still open. */
+  fix?: { href: string; count: number };
+}) {
   const issues = `${base}${base.includes("?") ? "&" : "?"}view=issues`;
   return (
     <nav className="row" style={{ gap: 6, borderBottom: "1px solid var(--line)", paddingBottom: 8 }} aria-label="Page views">
       <Link className={`btn sm${active === "doc" ? " primary" : ""}`} href={base} aria-current={active === "doc" ? "page" : undefined}>Document</Link>
+      {fix && (
+        <Link className={`btn sm${active === "fix" ? " primary" : ""}`} href={fix.href} aria-current={active === "fix" ? "page" : undefined}>
+          Fix blockers {fix.count > 0 ? <Chip tone="block">{fix.count}</Chip> : <Chip tone="ok">none</Chip>}
+        </Link>
+      )}
       <Link className={`btn sm${active === "issues" ? " primary" : ""}`} href={issues} aria-current={active === "issues" ? "page" : undefined}>
         Blocking issues {blocking > 0 ? <Chip tone="block">{blocking}</Chip> : <Chip tone="ok">none</Chip>}
       </Link>

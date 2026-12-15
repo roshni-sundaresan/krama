@@ -105,14 +105,14 @@ export function GuardrailRemediation({ doc, projectId, issues, editable, ai, rec
       )}
 
       {warns.length > 0 && (
-        <div className="lvl-WARN">
-          <b className="small">{warns.length} warning{warns.length === 1 ? "" : "s"} (do not block approval)</b>
+        <details className="lvl-WARN">
+          <summary className="small" style={{ cursor: "pointer" }}><b>{warns.length} warning{warns.length === 1 ? "" : "s"}</b> (do not block approval; click to show)</summary>
           <ul className="small bul" style={{ margin: "8px 0 0", paddingLeft: 18 }}>
             {warns.map((i, n) => (
               <li key={`${i.rule}-${n}`}><Chip tone="warn">{i.rule}</Chip> {i.text}{i.refs.length ? <span className="tiny muted"> · {i.refs.slice(0, 8).join(", ")}</span> : null}</li>
             ))}
           </ul>
-        </div>
+        </details>
       )}
       </RuleFilter>
 

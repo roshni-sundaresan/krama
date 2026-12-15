@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { Fragment } from "react";
-import { ARCH_INPUT_FIELDS, DOMAINS, DOMAIN_LABELS, ENTITY_LABELS, ENTITY_TYPES, VERTICAL_LABELS, type ArchInputs, type Architecture, type StackRecommendation, type Vertical, hasEntityType } from "@krama/shared";
+import { ARCH_INPUT_FIELDS, consolidateStack, DEV_AREAS, selectedAreas, type StackSelection, DOMAINS, DOMAIN_LABELS, ENTITY_LABELS, ENTITY_TYPES, VERTICAL_LABELS, type ArchInputs, type Architecture, type StackRecommendation, type Vertical, hasEntityType } from "@krama/shared";
 import { outOfScope } from "@/components/scope";
-import { addMember, draftArchitecture, packDecision, recommendStack, regeneratePack, saveArchInputs, selectStack } from "@/app/actions";
+import { addMember, draftArchitecture, finaliseStack, saveStackAreas, saveStackPicks, packDecision, recommendStack, regeneratePack, saveArchInputs, selectStack } from "@/app/actions";
 import { AiRun } from "@/components/ai-run";
 import { ArchDiagram } from "@/components/arch-diagram";
 import { ARCH_TABS, ArchTabs, type ArchTab } from "@/components/arch-tabs";
@@ -22,6 +22,7 @@ interface ArchWorkspace {
   inputs: ArchInputs;
   recommendation: StackRecommendation | null;
   architecture: Architecture | null;
+  selection: StackSelection | null;
   stackKey: string | null;
   basis: { brd: number | null; fsd: number | null; designScreens: number };
   engine: { provider: string; providerLabel?: string; model: string | null };
@@ -53,7 +54,7 @@ export default async function StackPage({ params, searchParams }: { params: Prom
   const brdApproved = (p as { stackOpen?: boolean }).stackOpen ?? (brd.document && ["APPROVED", "CLIENT_SIGNED_OFF"].includes(brd.document.status));
   const sp = await searchParams;
   const tabParam = one(sp.tab);
-  const tab: ArchTab = ARCH_TABS.some((t) => t.key === tabParam) ? (tabParam as ArchTab) : "stack";
+  const tab: ArchTab = ARCH_TABS.some((t) => t.key === tabParam) ? (tabParam as ArchTab) : "areas";
   const rec = ws?.recommendation ?? null;
   const opt = rec && /^\d+$/.test(one(sp.opt) ?? "") ? rec.options[Number(one(sp.opt))] : undefined;
   const base = `/projects/${id}/stack`;
@@ -108,6 +109,125 @@ export default async function StackPage({ params, searchParams }: { params: Prom
         </div>
       )}
     </section>
+  );
+
+
+  const sel = ws?.selection ?? null;
+  const areaList = sel ? selectedAreas(sel) : [];
+  const finalised = !!sel?.finalisedAt;
+  const missing = areaList.filter((a) => !(sel?.picks[a.key] ?? []).length);
+  const areasView = ws && (
+    <>
+      <div className={`notice ${finalised ? "ok" : "info"} small`}>
+        {finalised
+          ? <>Stack finalised by <b>{sel!.finalisedBy}</b> on {fmtDay(sel!.finalisedAt!)}. Changing a choice below reopens it.</>
+          : <>Work through the four steps: pick the development areas, ask Krama for options, choose the technologies, then finalise. Krama&apos;s options are decision support; the final stack and architecture are yours.</>}
+      </div>
+      {architect ? (
+        <form action={saveStackAreas.bind(null, id)} className="card col" style={{ gap: 10 }}>
+          <h2 style={{ margin: 0 }}>1. Development areas</h2>
+          <p className="small muted" style={{ margin: 0 }}>Tick every area this project needs. Krama recommends technology for each of them from the latest BRD, FSD and designs.</p>
+          <div className="grid2">
+            {DEV_AREAS.map((a) => (
+              <label key={a.key} className="row small" style={{ gap: 8, alignItems: "flex-start" }}>
+                <input type="checkbox" name="area" value={a.key} defaultChecked={sel?.areas.includes(a.key)} />
+                <span><b>{a.label}</b><br /><span className="tiny muted">e.g. {a.examples}</span></span>
+              </label>
+            ))}
+            {(sel?.customAreas ?? []).map((c) => (
+              <label key={c.key} className="row small" style={{ gap: 8, alignItems: "flex-start" }}>
+                <input type="checkbox" name="customKeep" value={c.key} defaultChecked />
+                <span><b>{c.label}</b><br /><span className="tiny muted">your own area</span></span>
+              </label>
+            ))}
+          </div>
+          <label className="f">Any other development area (separate several with commas)
+            <input name="customArea" className="input" placeholder="e.g. Data analytics, Search, DevOps" />
+          </label>
+          <div className="row"><button className="btn primary">Save areas</button></div>
+        </form>
+      ) : null}
+
+      {areaList.length > 0 && architect && (
+        <section className="card col" style={{ gap: 10 }}>
+          <div className="between" style={{ flexWrap: "wrap", gap: 8 }}>
+            <h2 style={{ margin: 0 }}>2. Krama&apos;s options for these areas</h2>
+            <span className="tiny muted">Reads {basisText(ws.basis)} and your Inputs</span>
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>Optional: you can skip this and type your own technologies in step 3. It uses your own AI tokens, and you confirm before anything is spent.</p>
+          <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <AiRun projectId={id} task="architecture" label={rec?.areas?.length ? "Ask Krama again" : "Recommend technologies for these areas"} action={recommendStack.bind(null, id)} back={`${base}?tab=areas`} searchParams={searchParams} dialogKey="rec-areas" primary={!rec?.areas?.length} feedback={{ label: "Anything Krama should consider? (optional)", placeholder: "e.g. the team knows .NET; keep hosting on Azure", required: false }} />
+            {aiNote}
+          </div>
+          {rec?.areas?.length ? <span className="tiny muted">Options from {rec.model || rec.provider} on {fmtDay(rec.generatedAt)}, based on {basisText(rec.basis)}.</span> : null}
+        </section>
+      )}
+
+      {areaList.length > 0 && architect && (
+        <form action={saveStackPicks.bind(null, id)} className="col" style={{ gap: 12 }}>
+          <h2 style={{ margin: "4px 0 0" }}>3. Choose the technologies</h2>
+          <p className="small muted" style={{ margin: 0 }}>Tick one or more options in each area, and add your own below each list (separate several with commas) when Krama&apos;s options do not cover what you need.</p>
+          {areaList.map((a) => {
+            const r = rec?.areas?.find((x) => x.area === a.key);
+            const picked = sel?.picks[a.key] ?? [];
+            const optionNames = new Set((r?.options ?? []).map((o) => o.name));
+            const own = picked.filter((x) => !optionNames.has(x.name)).map((x) => x.name).join(", ");
+            return (
+              <section key={a.key} className="card col" style={{ gap: 8 }}>
+                <div className="between" style={{ flexWrap: "wrap", gap: 6 }}>
+                  <h3 style={{ margin: 0 }}>{a.label}</h3>
+                  {picked.length ? <Chip tone="ok">{picked.map((x) => x.name).join(" + ")}</Chip> : <Chip tone="warn">Nothing chosen yet</Chip>}
+                </div>
+                {r?.summary && <p className="small muted" style={{ margin: 0 }}>{r.summary}</p>}
+                {r?.options.map((o) => (
+                  <label key={o.name} className="stmt row" style={{ gap: 10, alignItems: "flex-start", borderColor: r.recommended.includes(o.name) ? "var(--blue)" : undefined }}>
+                    <input type="checkbox" name={`pick:${a.key}`} value={o.name} defaultChecked={picked.some((x) => x.name === o.name)} />
+                    <span className="col" style={{ gap: 4 }}>
+                      <span className="row" style={{ gap: 6, flexWrap: "wrap" }}><b>{o.name}</b><Chip tone={FIT_TONE[o.fit]}>{r.recommended.includes(o.name) ? "Krama's pick" : o.fit.toLowerCase()}</Chip></span>
+                      <span className="small">{o.why}</span>
+                      <details className="small"><summary style={{ cursor: "pointer" }}>Trade-offs and risks</summary>
+                        <p style={{ margin: "6px 0 0" }}><b>Trade-offs:</b> {o.tradeoffs}</p>
+                        <p style={{ margin: "6px 0 0" }}><b>Risks:</b> {o.risks}</p>
+                      </details>
+                    </span>
+                  </label>
+                ))}
+                {!r && <span className="tiny muted">No options from Krama for this area yet. Type your own below, or ask Krama in step 2.</span>}
+                <label className="f">Your own technology (optional)
+                  <input name={`custom:${a.key}`} className="input" defaultValue={own} placeholder={DEV_AREAS.find((d) => d.key === a.key)?.examples ?? "Name the technology or framework"} />
+                </label>
+              </section>
+            );
+          })}
+          <div className="row"><button className="btn primary">Save my choices</button></div>
+        </form>
+      )}
+
+      {sel && areaList.length > 0 && (
+        <section className="card col" style={{ gap: 10 }}>
+          <div className="between" style={{ flexWrap: "wrap", gap: 8 }}>
+            <h2 style={{ margin: 0 }}>4. Proposed technology stack</h2>
+            {finalised ? <Chip tone="ok">Finalised</Chip> : <Chip tone="warn">Draft</Chip>}
+          </div>
+          <table className="t">
+            <thead><tr><th>Development area</th><th>Technologies</th></tr></thead>
+            <tbody>
+              {consolidateStack(sel).map((r) => (
+                <tr key={r.key}><td><b>{r.label}</b></td><td>{r.technologies.length ? r.technologies.join(" + ") : <span className="muted">not chosen yet</span>}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          {architect && !finalised && (
+            <form action={finaliseStack.bind(null, id)} className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <button className="btn primary" disabled={missing.length > 0}>Finalise this stack</button>
+              {missing.length > 0 && <span className="tiny muted">Choose a technology for {missing.map((m) => m.label).join(", ")} first (save your choices above).</span>}
+            </form>
+          )}
+          {finalised && <div className="row" style={{ gap: 8 }}><Link className="btn sm" href={`${base}?tab=architecture`}>Next: draft the architecture</Link><Link className="btn sm" href={`${base}?tab=stack#choose-stack`}>Choose the guardrails stack</Link></div>}
+          <span className="tiny muted">This stack is sent to Krama when it drafts the architecture and writes the code. For the guardrails pack, also choose the nearest Krama catalogue stack on the Tech stack tab.</span>
+        </section>
+      )}
+    </>
   );
 
   const arch = ws?.architecture ?? null;
@@ -202,6 +322,7 @@ export default async function StackPage({ params, searchParams }: { params: Prom
       </PageHead>
       <Flash searchParams={searchParams} />
       <ArchTabs base={base} active={tab} />
+      {tab === "areas" && areasView}
       {tab === "stack" && (
       <>
       {recPanel}
@@ -391,7 +512,7 @@ export default async function StackPage({ params, searchParams }: { params: Prom
       {tab === "architecture" && archView}
       {tab === "inputs" && inputsView}
       {tab === "code" && <CodeTab projectId={id} base={base} searchParams={searchParams} architect={architect} />}
-      <ChatPanel projectId={id} page="stack" path={tab === "stack" ? base : `${base}?tab=${tab}`} />
+      <ChatPanel projectId={id} page="stack" path={tab === "areas" ? base : `${base}?tab=${tab}`} />
     </>
   );
 }
