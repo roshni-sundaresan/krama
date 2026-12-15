@@ -1,4 +1,6 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Injectable, Module, Param, Put, Post } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, HttpCode, Injectable, Module, Param, Put, Post, Query, Res } from "@nestjs/common";
+import type { Response } from "express";
+import { footerText, renderFile, type Block, type FileFormat, type RenderDoc, type RenderSection } from "../common/render.js";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -96,6 +98,69 @@ export class ArchitectureService {
     await this.prisma.projectArchitecture.update({ where: { projectId }, data: { updatedById: user.id, selection: done as unknown as Prisma.InputJsonValue } });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "architecture.stack_finalised", entityType: "project", entityId: projectId, projectId, data: { stack: consolidateStack(done).map((a) => `${a.label}: ${a.technologies.join(", ")}`) } });
     return done;
+  }
+
+  /**
+   * The architecture as a Word or PDF file. "simple" is the one-page picture (stack, layers, key risks); "detailed"
+   * adds every component, connection, data store, integration, security, deployment and non-functional measure.
+   * "explain" adds what each part does and the step-by-step flows, with a short note on how to read each section.
+   */
+  async export(user: AuthUser, projectId: string, level: "simple" | "detailed", explain: boolean, format: FileFormat) {
+    const project = await this.projects.getOrThrow(user, projectId);
+    const row = await this.prisma.projectArchitecture.findUnique({ where: { projectId } });
+    const arch = (row?.architecture ?? null) as Architecture | null;
+    if (!arch) throw new BadRequestException("There is no architecture to download yet: draft it first.");
+    const sel = (row?.selection ?? null) as StackSelection | null;
+    const name = new Map(arch.layers.flatMap((l) => l.components.map((c) => [c.id, c.name] as const)));
+    const detailed = level === "detailed";
+    const note = (text: string): Block[] => (explain ? [{ kind: "p", text, muted: true }] : []);
+    const sections: RenderSection[] = [];
+    sections.push({ heading: "Overview", blocks: [{ kind: "p", text: arch.summary }, ...note("This is the short version of the design: what the system is made of and how it fits the project's requirements.")] });
+    if (sel && selectedAreas(sel).length) {
+      sections.push({ heading: "Technology stack", blocks: [
+        ...note(`The technologies the Tech Architect chose for each development area${sel.finalisedAt ? " (finalised)" : " (not yet finalised)"}.`),
+        { kind: "table", head: ["Development area", "Technologies"], rows: consolidateStack(sel).map((a) => [a.label, a.technologies.join(" + ") || "not chosen yet"]), widths: [30, 70] },
+      ] });
+    }
+    sections.push({ heading: "Layers and components", blocks: [
+      ...note("Layers run from what the user touches (first) down to data and platform (last). Each layer lists the components in it."),
+      detailed
+        ? { kind: "table", head: explain ? ["Layer", "Component", "Technology", "What it does"] : ["Layer", "Component", "Technology"], rows: arch.layers.flatMap((l) => l.components.map((c, i) => (explain ? [i === 0 ? l.name : "", c.name, c.tech, c.responsibility] : [i === 0 ? l.name : "", c.name, c.tech]))), widths: explain ? [16, 22, 22, 40] : [25, 35, 40] }
+        : { kind: "table", head: ["Layer", "Components"], rows: arch.layers.map((l) => [l.name, l.components.map((c) => `${c.name} (${c.tech})`).join("; ")]), widths: [25, 75] },
+    ] });
+    if (explain && !detailed) {
+      sections.push({ heading: "What each part does", blocks: [{ kind: "bullets", items: arch.layers.flatMap((l) => l.components.map((c) => `${c.name}: ${c.responsibility}`)) }] });
+    }
+    if (detailed && arch.edges.length) {
+      sections.push({ heading: "Connections", blocks: [
+        ...note("Which component talks to which, and what passes between them."),
+        { kind: "table", head: ["From", "To", "What passes"], rows: arch.edges.map((e) => [name.get(e.from) ?? e.from, name.get(e.to) ?? e.to, e.label ?? ""]), widths: [30, 30, 40] },
+      ] });
+    }
+    if (arch.flows.length && (detailed || explain)) {
+      sections.push({ heading: "Main flows", blocks: [
+        ...note("The most important journeys through the system, in order."),
+        ...arch.flows.flatMap((f): Block[] => [{ kind: "p", text: f.name }, explain ? { kind: "bullets", items: f.steps.map((x, i) => `${i + 1}. ${x}`) } : { kind: "p", text: `${f.steps.length} steps`, muted: true }]),
+      ] });
+    }
+    if (detailed) {
+      if (arch.dataStores.length) sections.push({ heading: "Data stores", blocks: [...note("Where data lives and what each store holds."), { kind: "table", head: ["Store", "Technology", "Holds"], rows: arch.dataStores.map((d) => [d.name, d.tech, d.holds]), widths: [25, 25, 50] }] });
+      if (arch.integrations.length) sections.push({ heading: "Integrations", blocks: [...note("External systems the application depends on, and what happens when each is unavailable."), { kind: "table", head: ["System", "Kind", "Fallback"], rows: arch.integrations.map((d) => [d.name, d.kind, d.fallback]), widths: [30, 20, 50] }] });
+      if (arch.security.length) sections.push({ heading: "Security design", blocks: [...note("How access, data and secrets are protected."), { kind: "bullets", items: arch.security }] });
+      if (arch.deployment.length) sections.push({ heading: "Deployment and environments", blocks: [...note("How the system is hosted, released and run."), { kind: "bullets", items: arch.deployment }] });
+      if (arch.nonFunctional.length) sections.push({ heading: "Non-functional measures", blocks: [...note("How performance, availability, scale and backup needs are met."), { kind: "bullets", items: arch.nonFunctional }] });
+    }
+    if (arch.risks.length) sections.push({ heading: "Main risks", blocks: [...note("Things that could go wrong and need watching."), { kind: "bullets", items: detailed ? arch.risks : arch.risks.slice(0, 3) }] });
+    const label = `${detailed ? "Detailed" : "Simplified"}${explain ? " with explanation" : ""}`;
+    const doc: RenderDoc = {
+      title: `Architecture: ${project.name}`,
+      subtitle: label,
+      meta: [["Project", `${project.name} (${project.code})`], ["Version", label], ["Built from", [arch.basis.brd ? `BRD v${arch.basis.brd}` : "", arch.basis.fsd ? `FSD v${arch.basis.fsd}` : "", arch.basis.designScreens ? `${arch.basis.designScreens} design screens` : ""].filter(Boolean).join(", ") || "-"], ["Drafted", `${arch.generatedAt.slice(0, 10)} by ${arch.model || arch.provider}`]],
+      sections,
+      footer: footerText({ project: project.code, version: `Architecture (${label})`, user: user.email }),
+    };
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "architecture.downloaded", entityType: "project", entityId: projectId, projectId, data: { level, explain, format } });
+    return renderFile(doc, `${project.code}-architecture-${level}${explain ? "-explained" : ""}`, format);
   }
 
   private async currentInputs(projectId: string): Promise<ArchInputs> {
@@ -202,6 +267,14 @@ export class ArchitectureController {
   @Put("inputs")
   @RequirePermission("stack.select")
   inputs(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Body(new ZodPipe(InputsSchema)) b: z.infer<typeof InputsSchema>) { return this.a.saveInputs(u, p, b.inputs); }
+
+  @Get("export")
+  async exportFile(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Query("level") level: string, @Query("explain") explain: string, @Query("format") format: string, @Res() res: Response) {
+    const f = await this.a.export(u, p, level === "detailed" ? "detailed" : "simple", explain === "1", format === "pdf" ? "pdf" : "docx");
+    res.setHeader("content-type", f.type);
+    res.setHeader("content-disposition", `attachment; filename="${f.name}"`);
+    res.send(f.body);
+  }
 
   @Put("selection")
   @RequirePermission("stack.select")

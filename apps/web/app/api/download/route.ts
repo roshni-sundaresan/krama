@@ -17,6 +17,7 @@ const ALLOWED = [
   /^\/guardrails\/versions\/[\w-]+\/download\?format=(docx|pdf)$/,
   /^\/guardrails\/versions\/[\w-]+\/document$/,
   /^\/projects\/[\w-]+\/code\/[\w-]+\/download$/,
+  /^\/projects\/[\w-]+\/architecture\/export\?[\w=&%.-]*$/,
 ];
 
 export async function GET(req: NextRequest) {

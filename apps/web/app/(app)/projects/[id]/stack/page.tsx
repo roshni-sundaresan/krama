@@ -239,6 +239,15 @@ export default async function StackPage({ params, searchParams }: { params: Prom
       <section className="card col" style={{ gap: 10 }}>
         <div className="between" style={{ flexWrap: "wrap", gap: 8 }}>
           <h2>End-to-end architecture</h2>
+          {arch && (
+            <DownloadMenu
+              label="Download architecture"
+              items={(["simple", "detailed"] as const).flatMap((lv) => ([0, 1] as const).flatMap((ex) => (["docx", "pdf"] as const).map((fm) => ({
+                label: `${lv === "simple" ? "Simplified" : "Detailed"}${ex ? " with explanation" : ""} (${fm === "docx" ? "Word" : "PDF"})`,
+                path: `/projects/${id}/architecture/export?level=${lv}&explain=${ex}&format=${fm}`,
+              }))))}
+            />
+          )}
           {arch && <span className="tiny muted">For {stackName2(arch.stackKey)} · {arch.model || arch.provider} · {fmtDay(arch.generatedAt)} · from {basisText(arch.basis)}</span>}
         </div>
         <p className="small muted" style={{ margin: 0 }}>
