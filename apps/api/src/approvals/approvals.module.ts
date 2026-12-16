@@ -174,7 +174,9 @@ export class ApprovalsService {
         paragraphs: (p) => [
           `${user.name} approved ${label} of ${p.name} (${p.code})${how}.`,
           ...(note?.trim() ? [`Comments: ${note.trim()}`] : []),
-          doc.type === "UIUX_DESIGN"
+          doc.type === "TEST_CASES"
+            ? "Next: start the testing rounds from the Testing tracker."
+            : doc.type === "UIUX_DESIGN"
             ? "Next: client review or sign-off of the design, where the project needs it."
             : "Next: get the client's approval and ask the BA Lead to record it in Krama. Internal approval does not count as client approval.",
         ],
@@ -249,7 +251,7 @@ export class ApprovalsService {
       const inReview = doc?.status === "IN_REVIEW";
       const canDecide = inReview && (assigned || legacyRole || superAdminRoute);
       const signoff = doc ? signoffs.find((s) => s.documentId === doc.id) ?? null : null;
-      const editPerm = type === "UIUX_DESIGN" ? "design.edit" : type === "FSD" ? "fsd.draft" : "brd.submit";
+      const editPerm = type === "UIUX_DESIGN" ? "design.edit" : type === "FSD" ? "fsd.draft" : type === "TEST_CASES" ? "tests.edit" : "brd.submit";
       return {
         type,
         label: APPROVAL_DOC_LABEL[type],
@@ -266,7 +268,7 @@ export class ApprovalsService {
           decide: canDecide,
           decideAs: canDecide ? (assigned || legacyRole ? (doc!.submittedById === user.id ? "SELF" : "LEAD") : "SUPER_ADMIN") : null,
           reassign: inReview && (assigned || legacyRole || superAdminRoute),
-          recordClient: !!doc && doc.status === "APPROVED" && (type === "UIUX_DESIGN" ? can(user.roles, "signoff.record") : can(user.roles, "client.approve")),
+          recordClient: type !== "TEST_CASES" && !!doc && doc.status === "APPROVED" && (type === "UIUX_DESIGN" ? can(user.roles, "signoff.record") : can(user.roles, "client.approve")),
         },
         candidates: await this.candidates(user, projectId, type),
         history: events.filter((e) => e.docType === type).map((e) => ({ id: e.id, action: e.action, version: e.version, actor: who(e.actorId), approver: who(e.approverId), route: e.route, note: e.note, data: e.data, at: e.createdAt })),

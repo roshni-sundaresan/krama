@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { AiRun } from "@/components/ai-run";
 import { ApprovalHistory, ApproverSelect, loadApprovals, statusTone, when, type ApprovalItem } from "@/components/approvals";
-import { decideApproval, reassignApprover, recordClientApproval, submitBrd, submitDesign, submitFsd } from "@/app/actions";
+import { decideApproval, reassignApprover, recordClientApproval, submitBrd, submitDesign, submitFsd, submitTestCases } from "@/app/actions";
 import { Chip, Flash, NotFound, PageHead, type SP } from "@/components/ui";
 import { PendingButton } from "@/components/pending-button";
 import { requireUser } from "@/lib/session";
@@ -10,6 +10,7 @@ const FLOW: Record<ApprovalItem["type"], string> = {
   BRD: "Generate → send for approval → BA Lead reviews → rework or approve → client approval recorded by the BA Lead",
   FSD: "Generate → send for approval → BA Lead reviews (the three FSD reviews are advice) → rework or approve → client approval recorded → UI/UX design unlocks",
   UIUX_DESIGN: "FSD client-approved → designer generates → send for approval → UI/UX Lead reviews → rework or approve → client review where needed",
+  TEST_CASES: "Generate → tester reviews and confirms → send for approval → Lead Tester reviews → rework or approve → testing rounds start",
 };
 
 /**
@@ -44,14 +45,14 @@ async function Deliverable({ projectId, item, back, searchParams }: { projectId:
     : d.status === "DRAFT" ? "Ready to send for approval."
     : d.status === "IN_REVIEW" ? `Waiting for ${d.approver ? `${d.approver.name} (${d.approver.email})` : `the ${item.approverRole}`}${d.approver && d.submittedBy && d.approver.id === d.submittedBy.id ? ", who sent it (self-approval)" : ""}.`
     : d.status === "CHANGES_REQUESTED" ? `Rework required${d.reviewNote ? `: ${d.reviewNote}` : "."} Revise it, then resubmit.`
-    : d.status === "APPROVED" ? (item.type === "UIUX_DESIGN" ? "Approved. Next: client review or sign-off where the project needs it." : "Approved internally. Next: the BA Lead records the client's approval when it arrives.")
+    : d.status === "APPROVED" ? (item.type === "TEST_CASES" ? "Approved. Next: start the testing rounds." : item.type === "UIUX_DESIGN" ? "Approved. Next: client review or sign-off where the project needs it." : "Approved internally. Next: the BA Lead records the client's approval when it arrives.")
     : d.status === "CLIENT_SIGNED_OFF" ? (item.type === "FSD" ? "Client approved. UI/UX design is unlocked." : "Client approved.")
     : "";
   return (
     <section id={item.type} className="card col" style={{ gap: 12 }}>
       <div className="between" style={{ gap: 8, flexWrap: "wrap" }}>
         <h2 style={{ margin: 0 }}>{item.label}{d ? ` v${d.version}` : ""} {d && <Chip tone={statusTone(d.status)}>{d.statusLabel}</Chip>}</h2>
-        <Link className="btn sm" href={`/projects/${projectId}/${item.page}`}>Open {item.type === "UIUX_DESIGN" ? "design" : item.label}</Link>
+        <Link className="btn sm" href={`/projects/${projectId}/${item.page}`}>Open {item.type === "UIUX_DESIGN" ? "design" : item.type === "TEST_CASES" ? "test cases" : item.label}</Link>
       </div>
       <p className="tiny muted" style={{ margin: 0 }}>{FLOW[item.type]}</p>
       {d && (
@@ -129,7 +130,7 @@ async function SendForApproval({ projectId, item, back, searchParams }: { projec
       </div>
     );
   }
-  const action = item.type === "FSD" ? submitFsd.bind(null, projectId, d.id) : submitDesign.bind(null, projectId, d.id);
+  const action = item.type === "FSD" ? submitFsd.bind(null, projectId, d.id) : item.type === "TEST_CASES" ? submitTestCases.bind(null, projectId, d.id) : submitDesign.bind(null, projectId, d.id);
   return (
     <form action={action} className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 12 }}>
       {select}

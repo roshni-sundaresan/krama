@@ -98,6 +98,17 @@ export interface TestCase {
   actual?: string;
   execStatus?: ExecStatus;
   remarks?: string;
+  /** Who runs this case (set by the Lead Tester). */
+  assigneeId?: string;
+  assigneeName?: string;
+  assignedAt?: string;
+  /** Lead Tester's comment on this case during review; the tester marks it resolved after changing the case. */
+  reviewNote?: string;
+  reviewBy?: string;
+  reviewAt?: string;
+  reviewResolved?: boolean;
+  /** When the tester last recorded a result. */
+  executedAt?: string;
 }
 
 export interface TestCaseContent {

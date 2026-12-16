@@ -1,11 +1,14 @@
 import Link from "next/link";
 import { PageTabs } from "@/components/page-tabs";
+import { LiveFilter } from "@/components/live-filter";
 import { ChatPanel } from "@/components/chat-panel";
 import { AiRun } from "@/components/ai-run";
 import { outOfScope } from "@/components/scope";
+import { canManageVertical } from "@krama/shared";
 import { DEFAULT_TEST_SELECTION, EXEC_STATUSES, testBasisLabel, testCategoryLabel, TEST_GROUPS, TEST_PRIORITIES, TEST_SEVERITIES, TEST_TYPE_LABEL, TEST_TYPES, type TestCase, type TestCaseContent, type ValidationSummary } from "@krama/shared";
-import { addTestCase, confirmAllTests, decideTestCases, generateTestCasesAction, recordTestResult, removeTestCase, saveTestCase, submitTestCases } from "@/app/actions";
+import { addTestCase, confirmAllTests, decideTestCases, generateTestCasesAction, recordTestResult, assignTestCases, remindTests, resolveTestReview, reviewTestCase, removeTestCase, saveTestCase, submitTestCases } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
+import { ApprovalStatusNote, loadApprovals, SendForApprovalInline } from "@/components/approvals";
 import { ApprovalCard, editableStatus, NotYet, RuleChecks, StageTitle, type Finding } from "@/components/stage";
 import { Chip, Flash, NotFound, one, PageHead, type SP } from "@/components/ui";
 import { load } from "@/lib/api";
@@ -156,23 +159,29 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
   const type = one(sp.type);
   const search = (one(sp.q) ?? "").trim().toLowerCase();
   const stat = one(sp.status) ?? "";
-  const shown = c.cases.filter((t) => (!type || t.type === type) && (!stat || (t.execStatus ?? "NOT_RUN") === stat) && (!search || [t.id, t.title, t.traces.join(" "), t.steps.join(" "), t.testData ?? ""].join(" ").toLowerCase().includes(search)));
+  const shown = c.cases.filter((t) => (one(sp.view) !== "mine" || t.assigneeId === user.id) && (!type || t.type === type) && (!stat || (t.execStatus ?? "NOT_RUN") === stat) && (!search || [t.id, t.title, t.traces.join(" "), t.steps.join(" "), t.testData ?? ""].join(" ").toLowerCase().includes(search)));
   const q = [type && `type=${type}`, search && `q=${encodeURIComponent(search)}`, stat && `status=${stat}`].filter(Boolean).join("&");
   const qs = q ? `?${q}` : "";
   const canRun = can(user, "tests.edit") && doc.status !== "SUPERSEDED";
   const sum = ws.summary;
-  const view = ["validation", "regenerate", "approval"].includes(one(sp.view) ?? "") ? one(sp.view)! : "cases";
+  const isLead = can(user, "tests.approve");
+  const mineCount = c.cases.filter((t) => t.assigneeId === user.id).length;
+  const view = ["validation", "regenerate", "approval", "mine", ...(isLead ? ["dashboard", "assign"] : [])].includes(one(sp.view) ?? "") ? one(sp.view)! : "cases";
+  const [dash, testers] = isLead && (view === "dashboard" || view === "assign")
+    ? await Promise.all([load<Dash | null>(`/projects/${id}/test-cases/dashboard`).catch(() => null), load<Tester[]>(`/projects/${id}/test-cases/testers`).catch(() => [] as Tester[])])
+    : [null, [] as Tester[]];
+  const openComments = c.cases.filter((t) => t.reviewNote && !t.reviewResolved).length;
   const counts = TEST_TYPES.map((t) => [t, c.cases.filter((x) => x.type === t).length] as const).filter(([, n]) => n > 0);
   const apiNewer = api && api.version !== c.apiVersion;
+  const approval = (await loadApprovals(id))?.items.find((x) => x.type === "TEST_CASES");
+  const approverList = approval?.document?.approver ? [approval.document.approver, ...(approval.document.alsoApprovers ?? [])] : [];
 
   return (
     <>
       <PageHead eyebrow={head} title={<StageTitle name="Test cases" version={doc.version} status={doc.status} findings={ws.findings} />}>
         <DownloadMenu label="Export" items={[{ label: "Excel", hint: ".xlsx", path: `/test-cases/${doc.id}/export?format=xlsx` }, { label: "CSV", hint: ".csv", path: `/test-cases/${doc.id}/export?format=csv` }, ...wordPdf(`/test-cases/${doc.id}/export`)]} />
         {editable && (
-          <form action={submitTestCases.bind(null, id, doc.id)}>
-            <button className="btn primary" disabled={blocks > 0} aria-disabled={blocks > 0} title={blocks ? "Clear the blocking rules first" : undefined}>Submit for approval</button>
-          </form>
+          <Link className="btn primary" href={`/projects/${id}/test-cases?view=approval`}>{doc.status === "CHANGES_REQUESTED" ? "Resubmit for approval" : "Submit for approval"}</Link>
         )}
       </PageHead>
       <p className="muted" style={{ margin: "-10px 0 0" }}>{c.cases.length} cases from {testBasisLabel(c)}.</p>
@@ -187,6 +196,8 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
 
       <PageTabs base={`/projects/${id}/test-cases`} active={view} tabs={[
         { key: "cases", label: `Test cases (${c.cases.length})` },
+        ...(can(user, "tests.edit") ? [{ key: "mine", label: `My cases (${mineCount})` }] : []),
+        ...(isLead ? [{ key: "dashboard", label: "Dashboard" }, { key: "assign", label: "Assign" }] : []),
         { key: "validation", label: "Validation", count: blocks, hideZero: true },
         { key: "regenerate", label: "Refine and regenerate" },
         { key: "approval", label: "Approval and history" },
@@ -194,6 +205,14 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
       {go && can(user, "tests.edit") && doc.status !== "IN_REVIEW" && view !== "regenerate" && <div className="card"><PlanRun /></div>}
       {view === "validation" && (
         <section className="col" style={{ gap: 12, maxWidth: 820 }}>
+          <div className="card col" style={{ gap: 4 }}>
+            <b>Approver</b>
+            {approverList.length
+              ? <span className="small">{approverList.map((x, i) => <span key={x.id}>{i ? " or " : ""}<b>{x.name}</b> <span className="muted">({x.email})</span></span>)} (Lead Tester){approval?.document?.status === "IN_REVIEW" ? ". The approval email was sent here; waiting for a decision" : ""}{(approval?.document?.status === "APPROVED" || approval?.document?.approvedAt) && (approval?.document?.approvedBy ?? approval?.document?.approver) ? `. Approved by ${(approval?.document?.approvedBy ?? approval?.document?.approver)!.name} (${(approval?.document?.approvedBy ?? approval?.document?.approver)!.email})` : ""}.</span>
+              : doc.status === "IN_REVIEW"
+                ? <span className="small muted">Sent before a specific Lead Tester was chosen, so any Lead Tester can decide. To name one, ask for changes (or wait for the decision) and resubmit from the <Link href={`/projects/${id}/test-cases?view=approval`}>Approval tab</Link>.</span>
+                : <span className="small muted">Not sent yet. Choose the Lead Tester on the <Link href={`/projects/${id}/test-cases?view=approval`}>Approval tab</Link>.</span>}
+          </div>
           {sum && (
             <section className="card col" style={{ gap: 8 }}>
               <h3 style={{ margin: 0 }}>Validation summary</h3>
@@ -212,7 +231,8 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
             </section>
           )}
           <RuleChecks findings={ws.findings} passText="All testing rules pass." />
-          <ApprovalCard approverLabel="Lead Tester" status={doc.status} approvedBy={ws.approvedBy} reviewNote={doc.reviewNote} canDecide={can(user, "tests.approve")} action={decideTestCases.bind(null, id, doc.id)} approveLabel="Approve test cases"
+          {canManageVertical(user.roles, "TESTING") && <p className="tiny muted" style={{ margin: 0 }}>These rules come from the Testing guardrails. As Lead Tester you can edit them, add rules or upload a revised document in <Link href="/guardrails">Guardrail management</Link>.</p>}
+          <ApprovalCard approvers={approverList} approverLabel="Lead Tester" status={doc.status} approvedBy={ws.approvedBy} reviewNote={doc.reviewNote} canDecide={can(user, "tests.approve")} action={decideTestCases.bind(null, id, doc.id)} approveLabel="Approve test cases"
             after={doc.status === "APPROVED" ? <Link className="btn sm" href={`/projects/${id}/testing`} style={{ alignSelf: "flex-start" }}>Open testing tracker</Link> : null} />
         </section>
       )}
@@ -227,9 +247,13 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
           )}
         </section>
       )}
+      {view === "dashboard" && isLead && <Dashboard id={id} doc={doc} dash={dash} />}
+      {view === "assign" && isLead && <AssignPanel id={id} doc={doc} cases={c.cases} testers={testers} />}
       {view === "approval" && (
         <section className="col" style={{ gap: 12, maxWidth: 820 }}>
-<ApprovalCard approverLabel="Lead Tester" status={doc.status} approvedBy={ws.approvedBy} reviewNote={doc.reviewNote} canDecide={can(user, "tests.approve")} action={decideTestCases.bind(null, id, doc.id)} approveLabel="Approve test cases"
+          <ApprovalStatusNote projectId={id} item={approval} />
+          {editable && <SendForApprovalInline item={approval} action={submitTestCases.bind(null, id, doc.id)} blockedHref={`/projects/${id}/test-cases?view=validation`} blocked={blocks ? `Clear the ${blocks} blocking rule${blocks === 1 ? "" : "s"} first` : undefined} />}
+<ApprovalCard approvers={approverList} approverLabel="Lead Tester" status={doc.status} approvedBy={ws.approvedBy} reviewNote={doc.reviewNote} canDecide={can(user, "tests.approve")} action={decideTestCases.bind(null, id, doc.id)} approveLabel="Approve test cases"
             after={doc.status === "APPROVED" ? <Link className="btn sm" href={`/projects/${id}/testing`} style={{ alignSelf: "flex-start" }}>Open testing tracker</Link> : null} />
           {ws.history.length > 1 && (
             <section className="card col" style={{ gap: 6 }}>
@@ -241,7 +265,7 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
           )}
         </section>
       )}
-      {view === "cases" && (
+      {(view === "cases" || view === "mine") && (
       <div>
         <section className="col" style={{ gap: 12 }}>
           <div className="between" style={{ gap: 8, flexWrap: "wrap" }}>
@@ -251,14 +275,14 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
             </div>
             {editable && unconfirmed > 0 && <form action={confirmAllTests.bind(null, id, doc.id)}><button className="btn sm">Confirm all {unconfirmed}</button></form>}
           </div>
-          <form method="get" action={`/projects/${id}/test-cases`} className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <LiveFilter className="row" style={{ gap: 8, flexWrap: "wrap" }}>
             {type && <input type="hidden" name="type" value={type} />}
             <input name="q" className="input" defaultValue={search} placeholder="Search ID, scenario, reference, data" style={{ flex: "1 1 240px" }} aria-label="Search test cases" />
             <select name="status" className="input" defaultValue={stat} style={{ width: 150 }} aria-label="Execution status"><option value="">Any status</option>{EXEC_STATUSES.map((x) => <option key={x} value={x}>{x.replace("_", " ").toLowerCase()}</option>)}</select>
-            <button className="btn sm">Filter</button>
+            <button className="btn sm" type="submit">Search</button>
             {(search || stat) && <Link className="btn sm" href={`/projects/${id}/test-cases${type ? `?type=${type}` : ""}`}>Clear</Link>}
             <span className="tiny muted">{shown.length} of {c.cases.length} shown</span>
-          </form>
+          </LiveFilter>
 
 
           <section className="card flush">
@@ -270,8 +294,23 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
                     <td className="small" style={{ whiteSpace: "nowrap" }}><b>{t.id}</b></td>
                     <td className="small">
                       <details>
-                        <summary style={{ cursor: "pointer" }}>{t.title}</summary>
+                        <summary style={{ cursor: "pointer" }}>{t.title}{t.reviewNote && !t.reviewResolved && <> <Chip tone="warn">Review comment</Chip></>}{t.assigneeName && <span className="tiny muted"> · {t.assigneeName}</span>}</summary>
                         <div className="col" style={{ gap: 4, marginTop: 6 }}>
+                          {t.reviewNote && (
+                            <div className={`notice ${t.reviewResolved ? "" : "warn"} small`}>
+                              <b>{t.reviewBy ?? "Lead Tester"}:</b> {t.reviewNote}{t.reviewResolved && <span className="muted"> (resolved)</span>}
+                              {!t.reviewResolved && can(user, "tests.edit") && doc.status !== "SUPERSEDED" && <form action={resolveTestReview.bind(null, id, doc.id, t.id, qs)} style={{ display: "inline", marginLeft: 8 }}><button className="btn sm">Mark resolved</button></form>}
+                            </div>
+                          )}
+                          {isLead && doc.status !== "SUPERSEDED" && (
+                            <details>
+                              <summary className="tiny" style={{ cursor: "pointer", color: "var(--blue)" }}>{t.reviewNote ? "Change review comment" : "Add review comment"}</summary>
+                              <form action={reviewTestCase.bind(null, id, doc.id, t.id, qs)} className="col" style={{ gap: 6, marginTop: 6 }}>
+                                <textarea name="note" className="input" rows={2} defaultValue={t.reviewNote} placeholder="What should the tester change? Leave empty to clear." aria-label="Review comment" />
+                                <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Save comment</button>
+                              </form>
+                            </details>
+                          )}
                           {t.preconditions && <span className="tiny"><b>Pre:</b> {t.preconditions}</span>}
                           <ol className="tiny" style={{ margin: 0, paddingLeft: 18 }}>{t.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
                           {t.testData && <span className="tiny"><b>Test data:</b> {t.testData}</span>}
@@ -324,5 +363,87 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
       )}
       <ChatPanel projectId={id} page="test-cases" path={`/projects/${id}/test-cases`} />
     </>
+  );
+}
+
+interface Tester { id: string; name: string; email: string; onProject: boolean }
+interface Counts { total: number; notRun: number; passed: number; failed: number; blocked: number }
+interface Dash {
+  document: { id: string; version: number; status: string; submittedAt: string | null; waitingDays: number | null };
+  approvers: { name: string; email: string }[];
+  totals: Counts; unassigned: number;
+  testers: (Counts & { id: string; name: string; lastActivity: string | null; idleDays: number | null })[];
+  failed: { id: string; title: string; assignee: string | null; severity: string | null }[];
+  openComments: { id: string; title: string; note: string; by: string | null; assignee: string | null }[];
+}
+
+/** Lead Tester: approval state, progress by tester, failed cases and open review comments, with manual reminders. */
+function Dashboard({ id, doc, dash }: { id: string; doc: { id: string; status: string }; dash: Dash | null }) {
+  if (!dash) return <div className="notice">No test cases yet.</div>;
+  const done = dash.totals.total ? Math.round(((dash.totals.passed + dash.totals.failed) / dash.totals.total) * 100) : 0;
+  const idle = dash.testers.filter((x) => x.notRun > 0 && (x.idleDays ?? 0) >= 2);
+  return (
+    <section className="col" style={{ gap: 12, maxWidth: 900 }}>
+      <div className="card col" style={{ gap: 6 }}>
+        <div className="between"><h3 style={{ margin: 0 }}>Approval</h3><Chip tone={dash.document.status === "APPROVED" ? "ok" : dash.document.status === "IN_REVIEW" ? "info" : "grey"}>{dash.document.status.replace(/_/g, " ").toLowerCase()}</Chip></div>
+        <p className="small" style={{ margin: 0 }}>Version {dash.document.version}.{" "}
+          {dash.approvers.length ? <>Approver: {dash.approvers.map((a, i) => <span key={a.email}>{i ? " or " : ""}<b>{a.name}</b> <span className="muted">({a.email})</span></span>)}.</> : "No approver chosen yet."}
+          {dash.document.waitingDays !== null && <> Waiting {dash.document.waitingDays} day{dash.document.waitingDays === 1 ? "" : "s"}.</>}</p>
+        {doc.status === "IN_REVIEW" && <form action={remindTests.bind(null, id, doc.id, "approver")}><button className="btn sm">Remind the approver</button></form>}
+      </div>
+      <div className="grid4" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 8, textAlign: "center" }}>
+        {([["Cases", dash.totals.total], ["Not run", dash.totals.notRun], ["Passed", dash.totals.passed], ["Failed", dash.totals.failed], ["Blocked", dash.totals.blocked], ["Unassigned", dash.unassigned]] as const).map(([l, v]) => <div key={l} className="card"><b style={{ fontSize: 20 }}>{v}</b><div className="tiny muted">{l}</div></div>)}
+      </div>
+      <p className="tiny muted" style={{ margin: 0 }}>{done}% of cases have a pass or fail result.{dash.unassigned > 0 && <> <Link href={`/projects/${id}/test-cases?view=assign`}>Assign the {dash.unassigned} unassigned</Link>.</>}</p>
+      <section className="card flush">
+        <div className="between" style={{ padding: "12px 16px" }}><h3 style={{ margin: 0 }}>Progress by tester</h3>{idle.length > 0 && <form action={remindTests.bind(null, id, doc.id, "testers")}><button className="btn sm">Remind testers with cases left</button></form>}</div>
+        {dash.testers.length === 0 ? <p className="small muted" style={{ padding: "0 16px 12px", margin: 0 }}>No cases are assigned yet.</p> : (
+          <table className="t"><thead><tr><th>Tester</th><th>Assigned</th><th>Not run</th><th>Passed</th><th>Failed</th><th>Blocked</th><th>Last activity</th></tr></thead>
+            <tbody>{dash.testers.map((x) => <tr key={x.id}><td className="small"><b>{x.name}</b></td><td>{x.total}</td><td>{x.notRun}</td><td>{x.passed}</td><td>{x.failed}</td><td>{x.blocked}</td><td className="tiny">{x.lastActivity ? new Date(x.lastActivity).toLocaleDateString("en-GB", { day: "2-digit", month: "short" }) : "none yet"}{x.notRun > 0 && (x.idleDays ?? 0) >= 2 ? <> <Chip tone="warn">idle {x.idleDays}d</Chip></> : null}</td></tr>)}</tbody></table>
+        )}
+      </section>
+      {dash.failed.length > 0 && (
+        <section className="card col" style={{ gap: 6 }}>
+          <h3 style={{ margin: 0 }}>Failed cases ({dash.failed.length})</h3>
+          <ul className="small" style={{ margin: 0, paddingLeft: 16 }}>{dash.failed.map((f) => <li key={f.id}><Link href={`/projects/${id}/test-cases#${f.id}`}>{f.id}</Link> {f.title}{f.severity ? ` · ${f.severity.toLowerCase()}` : ""}{f.assignee ? ` · ${f.assignee}` : ""}</li>)}</ul>
+        </section>
+      )}
+      {dash.openComments.length > 0 && (
+        <section className="card col" style={{ gap: 6 }}>
+          <h3 style={{ margin: 0 }}>Open review comments ({dash.openComments.length})</h3>
+          <ul className="small" style={{ margin: 0, paddingLeft: 16 }}>{dash.openComments.map((o) => <li key={o.id}><Link href={`/projects/${id}/test-cases#${o.id}`}>{o.id}</Link> {o.note}{o.assignee ? ` · for ${o.assignee}` : ""}</li>)}</ul>
+        </section>
+      )}
+    </section>
+  );
+}
+
+/** Lead Tester: give chosen cases, a whole test type, or everything unassigned to a tester. */
+function AssignPanel({ id, doc, cases, testers }: { id: string; doc: { id: string; status: string }; cases: TestCase[]; testers: Tester[] }) {
+  if (doc.status === "SUPERSEDED") return <div className="notice">This version was replaced; assign on the latest version.</div>;
+  const types = TEST_TYPES.map((t) => [t, cases.filter((x) => x.type === t).length] as const).filter(([, n]) => n > 0);
+  const unassigned = cases.filter((x) => !x.assigneeId).length;
+  return (
+    <section className="col" style={{ gap: 12, maxWidth: 900 }}>
+      <form action={assignTestCases.bind(null, id, doc.id)} className="card col" style={{ gap: 10 }}>
+        <h3 style={{ margin: 0 }}>Assign test cases</h3>
+        <p className="small muted" style={{ margin: 0 }}>Tick cases below, or pick a whole group. The tester is emailed. Choose "No one" to take cases back.</p>
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <select name="assigneeId" className="input" style={{ minWidth: 260 }} aria-label="Tester">
+            <option value="">No one (unassign)</option>
+            {testers.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.email}){x.onProject ? "" : " · not on this project"}</option>)}
+          </select>
+          <select name="scope" className="input" style={{ minWidth: 220 }} aria-label="Which cases (used when none are ticked)">
+            <option value="unassigned">All unassigned ({unassigned})</option>
+            {types.map(([t, n]) => <option key={t} value={t}>{TYPE_LABEL[t]} ({n})</option>)}
+          </select>
+          <button className="btn primary">Assign</button>
+        </div>
+        {testers.length === 0 && <span className="tiny" style={{ color: "var(--danger)" }}>No Tester or Lead Tester users exist yet. A Super Admin adds them in Access administration.</span>}
+        <div style={{ maxHeight: 420, overflow: "auto", borderTop: "1px solid var(--line)" }}>
+          <table className="t"><tbody>{cases.map((t) => <tr key={t.id}><td style={{ width: 28 }}><input type="checkbox" name="tc" value={t.id} aria-label={`Select ${t.id}`} /></td><td className="small" style={{ whiteSpace: "nowrap" }}><b>{t.id}</b></td><td className="small">{t.title}</td><td className="tiny muted">{TYPE_LABEL[t.type]}</td><td className="tiny">{t.assigneeName ?? <span className="muted">unassigned</span>}</td></tr>)}</tbody></table>
+        </div>
+      </form>
+    </section>
   );
 }

@@ -41,9 +41,9 @@ export function RuleChecks({ findings, passText }: { findings: Finding[]; passTe
 }
 
 /** Single-approver decision card (UI/UX Lead, Tech Architect, Lead Tester). */
-export function ApprovalCard({ approverLabel, status, approvedBy, reviewNote, canDecide, action, approveLabel, after }: {
+export function ApprovalCard({ approverLabel, status, approvedBy, reviewNote, canDecide, action, approveLabel, after, approvers }: {
   approverLabel: string; status: string; approvedBy: string | null; reviewNote: string | null; canDecide: boolean;
-  action: (fd: FormData) => Promise<void>; approveLabel: string; after?: ReactNode;
+  action: (fd: FormData) => Promise<void>; approveLabel: string; after?: ReactNode; approvers?: { name: string; email: string }[];
 }) {
   return (
     <section className="card col">
@@ -54,6 +54,7 @@ export function ApprovalCard({ approverLabel, status, approvedBy, reviewNote, ca
           {status === "APPROVED" || status === "CLIENT_SIGNED_OFF" ? "Approved" : status === "CHANGES_REQUESTED" ? "Changes" : status === "IN_REVIEW" ? "To decide" : "Not submitted"}
         </Chip>
       </div>
+      {approvers && approvers.length > 0 && <p className="small" style={{ margin: 0 }}>{status === "IN_REVIEW" ? "Sent to" : "Approver"}: {approvers.map((a, i) => <span key={a.email}>{i ? " or " : ""}<b>{a.name}</b> <span className="muted">({a.email})</span></span>)}</p>}
       {reviewNote && status !== "IN_REVIEW" && <p className="tiny muted" style={{ margin: 0 }}>Note: {reviewNote}</p>}
       {status === "IN_REVIEW" && canDecide && (
         <form action={action} className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>

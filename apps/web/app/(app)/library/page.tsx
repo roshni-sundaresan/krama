@@ -1,3 +1,4 @@
+import { LiveFilter } from "@/components/live-filter";
 import Link from "next/link";
 import { DOMAINS, DOMAIN_LABELS, VERTICALS, VERTICAL_LABELS, type Vertical } from "@krama/shared";
 import { DownloadMenu } from "@/components/menu";
@@ -38,15 +39,14 @@ export default async function LibraryPage({ searchParams }: { searchParams: SP }
             <Link key={x} role="tab" aria-selected={x === v.vertical} className={`tab ${x === v.vertical ? "on" : ""}`} href={`/library?${new URLSearchParams({ v: x, ...(domain ? { domain } : {}) })}`}>{VERTICAL_LABELS[x]}</Link>
           ))}
         </div>
-        <form className="row" method="get">
+        <LiveFilter className="row">
           <input type="hidden" name="v" value={v.vertical} />
           <label className="sr-only" htmlFor="domain">Domain</label>
           <select id="domain" name="domain" className="input" defaultValue={domain} style={{ width: 200 }}>
             <option value="">All domains</option>
             {DOMAINS.map((d) => <option key={d} value={d}>{DOMAIN_LABELS[d]}</option>)}
           </select>
-          <button className="btn">Filter</button>
-        </form>
+        </LiveFilter>
       </div>
 
       <div className="grid2" style={{ gridTemplateColumns: "minmax(0,2fr) minmax(0,1fr)" }}>

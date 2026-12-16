@@ -636,13 +636,13 @@ function signoffForm(fd: FormData) {
 
 // ---------- approvals (spec 11) ----------
 const approvalsBack = (projectId: string) => `/projects/${projectId}/approvals`;
-const DECIDE_PATH: Record<string, (id: string) => string> = { BRD: (id) => `/documents/${id}/decision`, FSD: (id) => `/fsd/${id}/decision`, UIUX_DESIGN: (id) => `/design/${id}/decision` };
+const DECIDE_PATH: Record<string, (id: string) => string> = { BRD: (id) => `/documents/${id}/decision`, FSD: (id) => `/fsd/${id}/decision`, UIUX_DESIGN: (id) => `/design/${id}/decision`, TEST_CASES: (id) => `/test-cases/${id}/decision` };
 
 /** Approve or request rework from the approval page (assigned approver, self-approval or Super Admin). */
 export async function decideApproval(projectId: string, type: string, docId: string, fd: FormData) {
   const decision = str(fd, "decision") === "CHANGES" ? "CHANGES" : "APPROVE";
   const path = DECIDE_PATH[type];
-  await mutate(approvalsBack(projectId), decision === "APPROVE" ? "Approved. Next: record the client's approval when it arrives" : "Rework requested; the team has been emailed", async () => {
+  await mutate(approvalsBack(projectId), decision === "APPROVE" ? (type === "TEST_CASES" ? "Approved. Next: start the testing rounds" : "Approved. Next: record the client's approval when it arrives") : "Rework requested; the team has been emailed", async () => {
     if (!path) throw new Error("This document has no approval step");
     return post(path(docId), { decision, note: str(fd, "note") || undefined });
   });
@@ -951,6 +951,30 @@ export async function recordTestResult(projectId: string, docId: string, tcId: s
   );
 }
 
+/** The Lead Tester hands cases to a tester: ticked cases, or every case of a type, or every unassigned case. */
+export async function assignTestCases(projectId: string, docId: string, fd: FormData) {
+  const picked = fd.getAll("tc").map(String).filter(Boolean);
+  const scope = str(fd, "scope");
+  const body: Record<string, unknown> = { assigneeId: str0(fd, "assigneeId") ?? null };
+  if (picked.length) body.tcIds = picked;
+  else if (scope && scope !== "unassigned") body.type = scope;
+  await mutate(`${testsBack(projectId)}?view=assign`, "Test cases assigned; the tester has been emailed", () => post(`/test-cases/${docId}/assign`, body));
+}
+
+/** Lead Tester's comment on one case (an empty comment clears it). */
+export async function reviewTestCase(projectId: string, docId: string, tcId: string, q: string, fd: FormData) {
+  await mutate(`${testsBack(projectId, q)}#${tcId}`, `${tcId} comment saved`, () => post(`/test-cases/${docId}/cases/${tcId}/review`, { note: str(fd, "note") }));
+}
+
+export async function resolveTestReview(projectId: string, docId: string, tcId: string, q: string) {
+  await mutate(`${testsBack(projectId, q)}#${tcId}`, `${tcId} comment marked resolved`, () => post(`/test-cases/${docId}/cases/${tcId}/review`, { resolved: true }));
+}
+
+/** A manual nudge to the approver, or to testers with cases still to run. */
+export async function remindTests(projectId: string, docId: string, target: "approver" | "testers") {
+  await mutate(`${testsBack(projectId)}?view=dashboard`, target === "approver" ? "Reminder sent to the approver" : "Reminder sent to the testers with cases left to run", () => post(`/test-cases/${docId}/remind`, { target }));
+}
+
 export async function saveTestCase(projectId: string, docId: string, tcId: string, q: string, fd: FormData) {
   const confirm = str(fd, "intent") === "confirm";
   await mutate(`${testsBack(projectId, q)}#${tcId}`, confirm ? `${tcId} confirmed` : `${tcId} saved`, () =>
@@ -975,8 +999,8 @@ export async function confirmAllTests(projectId: string, docId: string) {
   await mutate(testsBack(projectId), "All test cases confirmed", () => post(`/test-cases/${docId}/cases/confirm-all`));
 }
 
-export async function submitTestCases(projectId: string, docId: string) {
-  await mutate(testsBack(projectId), "Test cases sent to the Lead Tester for approval", () => post(`/test-cases/${docId}/submit`));
+export async function submitTestCases(projectId: string, docId: string, fd?: FormData) {
+  await mutate(`${testsBack(projectId)}?view=validation`, "Test cases sent to the Lead Tester for approval; they have been emailed", () => post(`/test-cases/${docId}/submit`, { approverId: str0(fd, "approverId"), alsoApproverIds: also(fd) }));
 }
 
 export async function decideTestCases(projectId: string, docId: string, fd: FormData) {

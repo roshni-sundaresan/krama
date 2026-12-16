@@ -1,3 +1,4 @@
+import { LiveFilter } from "@/components/live-filter";
 import type { ProjectType } from "@krama/shared";
 import Link from "next/link";
 import { DOMAIN_LABELS, type Domain } from "@krama/shared";
@@ -22,10 +23,10 @@ export default async function ProjectsPage({ searchParams }: { searchParams: SP 
   return (
     <>
       <PageHead eyebrow="Super Admin · all projects" title="Consolidated dashboard">
-        <form className="row" role="search">
+        <LiveFilter className="row">
           <label className="sr-only" htmlFor="q">Search projects</label>
           <input id="q" name="q" className="input" placeholder="Search" defaultValue={q} style={{ width: 220 }} />
-        </form>
+        </LiveFilter>
         {can(user, "project.create") && <Link href="/projects/new" className="btn primary">New project</Link>}
       </PageHead>
       <p className="muted" style={{ margin: "-10px 0 0" }}>Every project in Krama, with its status and progress. Other roles see only the projects they are tagged to.</p>
@@ -106,10 +107,10 @@ async function MyProjects({ rows, inbox, q, canCreate, searchParams }: { rows: R
   return (
     <>
       <PageHead title="My projects">
-        <form className="row" role="search">
+        <LiveFilter className="row">
           <label className="sr-only" htmlFor="q">Search projects</label>
           <input id="q" name="q" className="input" placeholder="Search" defaultValue={q} style={{ width: 220 }} />
-        </form>
+        </LiveFilter>
         {canCreate && <Link href="/projects/new" className="btn primary">New project</Link>}
       </PageHead>
       <p className="muted" style={{ margin: "-10px 0 0" }}>The projects you are tagged to. Open one to see its status, approvals, blocked gates and open questions.</p>

@@ -7,7 +7,7 @@ import { load } from "@/lib/api";
 export interface Person { id: string; name: string; email: string }
 export interface Candidate extends Person { onProject: boolean; isMe: boolean; isSuperAdmin?: boolean }
 export interface ApprovalItem {
-  type: "BRD" | "FSD" | "UIUX_DESIGN";
+  type: "BRD" | "FSD" | "UIUX_DESIGN" | "TEST_CASES";
   label: string;
   page: string;
   approverRole: string;
