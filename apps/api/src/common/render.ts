@@ -6,6 +6,7 @@ import {
   Document,
   Footer,
   HeadingLevel,
+  ImageRun,
   Packer,
   Paragraph,
   ShadingType,
@@ -16,7 +17,14 @@ import {
   WidthType,
 } from "docx";
 
+import type { DiagramLayout } from "@krama/shared";
+import { layoutToSvg } from "@krama/shared";
+
+// 1x1 transparent PNG: Word needs a raster fallback next to an SVG picture; current Word shows the SVG itself.
+const PNG_FALLBACK = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+
 export type Block =
+  | { kind: "diagram"; layout: DiagramLayout; caption?: string }
   | { kind: "p"; text: string; muted?: boolean }
   | { kind: "bullets"; items: string[] }
   | { kind: "table"; head: string[]; rows: string[][]; widths?: number[] };
@@ -77,6 +85,14 @@ export async function toDocx(doc: RenderDoc): Promise<Buffer> {
       if (b.kind === "p") children.push(new Paragraph({ spacing: { after: 120 }, children: [new TextRun({ text: b.text, color: b.muted ? "4A5875" : undefined, italics: b.muted })] }));
       if (b.kind === "bullets") for (const it of b.items) children.push(new Paragraph({ bullet: { level: 0 }, children: [new TextRun(it)] }));
       if (b.kind === "table") children.push(table(b.head, b.rows, b.widths), new Paragraph({ text: "" }));
+      if (b.kind === "diagram") {
+        const scale = Math.min(1, 610 / b.layout.width, 820 / b.layout.height);
+        children.push(new Paragraph({
+          spacing: { after: 80 },
+          children: [new ImageRun({ type: "svg", data: Buffer.from(layoutToSvg(b.layout)), transformation: { width: Math.round(b.layout.width * scale), height: Math.round(b.layout.height * scale) }, fallback: { type: "png", data: PNG_FALLBACK } })],
+        }));
+        if (b.caption) children.push(new Paragraph({ spacing: { after: 120 }, children: [new TextRun({ text: b.caption, italics: true, color: "4A5875", size: 18 })] }));
+      }
     }
   }
   const document = new Document({
@@ -109,6 +125,7 @@ export function toMarkdown(doc: RenderDoc): string {
     for (const b of s.blocks) {
       if (b.kind === "p") out.push(b.muted ? `_${b.text}_` : b.text, "");
       if (b.kind === "bullets") out.push(...b.items.map((i) => `- ${i}`), "");
+      if (b.kind === "diagram") out.push(`![Architecture diagram](data:image/svg+xml;base64,${Buffer.from(layoutToSvg(b.layout)).toString("base64")})`, "", ...(b.caption ? [`_${b.caption}_`, ""] : []));
       if (b.kind === "table") out.push(`| ${b.head.map(esc).join(" | ")} |`, `| ${b.head.map(() => "---").join(" | ")} |`, ...b.rows.map((r) => `| ${r.map(esc).join(" | ")} |`), "");
     }
   }
@@ -175,6 +192,38 @@ export async function toPdf(doc: RenderDoc): Promise<Buffer> {
       if (b.kind === "p") { ensure(30); pdf.fillColor(b.muted ? "#4A5875" : "#1F2937").font(b.muted ? "Helvetica-Oblique" : "Helvetica").fontSize(10).text(pdfText(b.text), L, pdf.y, { width: W }); pdf.moveDown(0.5); }
       if (b.kind === "bullets") { for (const it of b.items) { ensure(20); pdf.fillColor("#1F2937").font("Helvetica").fontSize(10).text(`•  ${pdfText(it)}`, L + 8, pdf.y, { width: W - 8 }); pdf.moveDown(0.15); } pdf.moveDown(0.4); }
       if (b.kind === "table") drawTable(b.head, b.rows, b.widths);
+      if (b.kind === "diagram") {
+        const lay = b.layout;
+        const avail = bottom() - pdf.page.margins.top - 20;
+        let sc = Math.min(W / lay.width, avail / lay.height);
+        let h = lay.height * sc;
+        if (pdf.y + h > bottom()) pdf.addPage();
+        const ox = L + (W - lay.width * sc) / 2, oy = pdf.y;
+        const X = (v: number) => ox + v * sc, Y = (v: number) => oy + v * sc;
+        for (const band of lay.bands) {
+          if (band.shade) pdf.rect(L, Y(band.y), W, band.h * sc).fillColor("#0b6b6b").fillOpacity(0.05).fill().fillOpacity(1);
+          pdf.fillColor("#16302f").font("Helvetica-Bold").fontSize(Math.max(6, 12 * sc)).text(pdfText(band.name.slice(0, 16)), X(16), Y(band.y + band.h / 2 - 4), { width: lay.labelW * sc, lineBreak: false });
+        }
+        for (const e of lay.edges) {
+          const p = e.pts;
+          pdf.lineWidth(Math.max(0.6, 1.3 * sc)).strokeColor("#6b7f7e");
+          pdf.moveTo(X(p[0]!), Y(p[1]!));
+          if (p.length === 4) pdf.lineTo(X(p[2]!), Y(p[3]!)); else pdf.bezierCurveTo(X(p[2]!), Y(p[3]!), X(p[4]!), Y(p[5]!), X(p[6]!), Y(p[7]!));
+          pdf.stroke();
+          const ex = X(p[p.length - 2]!), ey = Y(p[p.length - 1]!), px = X(p[p.length === 4 ? 0 : 4]!), py = Y(p[p.length === 4 ? 1 : 5]!);
+          const ang = Math.atan2(ey - py, ex - px), s = Math.max(3, 6 * sc);
+          pdf.moveTo(ex, ey).lineTo(ex - s * Math.cos(ang - 0.45), ey - s * Math.sin(ang - 0.45)).lineTo(ex - s * Math.cos(ang + 0.45), ey - s * Math.sin(ang + 0.45)).closePath().fillColor("#6b7f7e").fill();
+          if (e.label) pdf.fillColor("#44605f").font("Helvetica").fontSize(Math.max(5, 9 * sc)).text(pdfText(e.label.slice(0, 26)), X(e.lx) - 50 * sc, Y(e.ly) - 6 * sc, { width: 100 * sc, align: "center", lineBreak: false });
+        }
+        for (const bx of lay.boxes) {
+          pdf.roundedRect(X(bx.x), Y(bx.y), bx.w * sc, bx.h * sc, 8 * sc).lineWidth(Math.max(0.6, 1.4 * sc)).strokeColor("#0b6b6b").fillAndStroke("#ffffff", "#0b6b6b");
+          const n = bx.lines.length, step = n === 1 ? 0 : n === 2 ? 18 : 16, start = bx.y + bx.h / 2 - ((n - 1) * step) / 2;
+          bx.lines.forEach((t, i) => pdf.fillColor(i === 0 ? "#16302f" : "#44605f").font(i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(Math.max(5, (i === 0 ? 12 : 10.5) * sc)).text(pdfText(t), X(bx.x), Y(start + i * step - 5), { width: bx.w * sc, align: "center", lineBreak: false }));
+        }
+        pdf.x = L; pdf.y = oy + h + 6;
+        if (b.caption) { pdf.fillColor("#4A5875").font("Helvetica-Oblique").fontSize(8.5).text(pdfText(b.caption), L, pdf.y, { width: W }); }
+        pdf.moveDown(0.8);
+      }
     }
   }
   const range = pdf.bufferedPageRange();

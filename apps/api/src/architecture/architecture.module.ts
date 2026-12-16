@@ -4,7 +4,7 @@ import { footerText, renderFile, type Block, type FileFormat, type RenderDoc, ty
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { ARCH_INPUT_FIELDS, consolidateStack, normaliseArchitecture, normaliseSelection, normaliseStackRecommendation, selectedAreas, STACKS, type ArchInputs, type Architecture, type StackRecommendation, type StackSelection } from "@krama/shared";
+import { ARCH_INPUT_FIELDS, consolidateStack, layoutArchitecture, normaliseArchitecture, normaliseSelection, normaliseStackRecommendation, selectedAreas, STACKS, type ArchInputs, type Architecture, type StackRecommendation, type StackSelection } from "@krama/shared";
 import { CurrentUser, RequirePermission, type AuthUser } from "../common/auth-user.js";
 import { ZodPipe } from "../common/zod.pipe.js";
 import { PrismaService } from "../prisma/prisma.service.js";
@@ -116,6 +116,10 @@ export class ArchitectureService {
     const note = (text: string): Block[] => (explain ? [{ kind: "p", text, muted: true }] : []);
     const sections: RenderSection[] = [];
     sections.push({ heading: "Overview", blocks: [{ kind: "p", text: arch.summary }, ...note("This is the short version of the design: what the system is made of and how it fits the project's requirements.")] });
+    sections.push({ heading: "Architecture diagram", blocks: [
+      ...note(detailed ? "Every component with its technology, and the connections between them. Layers run from what the user touches (top) to data and platform (bottom)." : "One box per layer, from what the user touches (top) down to data and platform (bottom). The detailed version shows every component and connection."),
+      { kind: "diagram", layout: layoutArchitecture(arch, detailed ? "detailed" : "simple"), caption: `${detailed ? "Detailed" : "Simplified"} architecture diagram` },
+    ] });
     if (sel && selectedAreas(sel).length) {
       sections.push({ heading: "Technology stack", blocks: [
         ...note(`The technologies the Tech Architect chose for each development area${sel.finalisedAt ? " (finalised)" : " (not yet finalised)"}.`),

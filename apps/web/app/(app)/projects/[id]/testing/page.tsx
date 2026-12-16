@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PageTabs } from "@/components/page-tabs";
 import { outOfScope } from "@/components/scope";
 import { RESULT_LABELS, RESULT_STATUSES, VAPT_SEVERITIES, VAPT_STATUSES, type CaseResult, type QcCheck, type RoundSummary } from "@krama/shared";
 import { addVapt, closeRound, giveQcSignoff, revokeQc, saveRoundResults, startRound, updateVapt } from "@/app/actions";
@@ -31,6 +32,7 @@ export default async function TestingPage({ params, searchParams }: { params: Pr
   if (blocked) return blocked;
   const user = await requireUser();
   const sp = await searchParams;
+  const view = one(sp.view) === "qc" ? "qc" : one(sp.view) === "vapt" ? "vapt" : "rounds";
   const roundQ = one(sp.round);
   const ws = await load<Workspace>(`/projects/${id}/testing${roundQ ? `?round=${encodeURIComponent(roundQ)}` : ""}`);
   if (!ws) return <NotFound />;
@@ -81,7 +83,84 @@ export default async function TestingPage({ params, searchParams }: { params: Pr
       </PageHead>
       <Flash searchParams={searchParams} />
 
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 330px", gap: 20, alignItems: "start" }} className="brdgrid">
+      <PageTabs base={`/projects/${id}/testing`} active={view} tabs={[
+        { key: "rounds", label: `Rounds (${ws.rounds.length})` },
+        { key: "qc", label: "QC sign-off" },
+        { key: "vapt", label: "VAPT", count: ws.vapt.length, tone: "grey" },
+      ]} />
+      {view === "qc" && <section className="col" style={{ gap: 12, maxWidth: 820 }}>
+          <section className="card col">
+            <h2>QC sign-off</h2>
+            {ws.readiness.map((c) => (
+              <div key={c.id} className="row small" style={{ gap: 8, alignItems: "flex-start" }}>
+                <span aria-hidden style={{ color: c.ok ? "var(--success)" : "var(--danger)", fontWeight: 700, width: 14 }}>{c.ok ? "✓" : "✗"}</span>
+                <span className="col" style={{ gap: 0 }}>{c.label}<span className="tiny muted">{c.detail}</span></span>
+              </div>
+            ))}
+            {active && (
+              <div className="col" style={{ gap: 6, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+                <span className="small"><b>Signed off</b> by {active.signedBy} on {day(active.createdAt)} · build {active.build}</span>
+                {active.note && <span className="tiny muted">{active.note}</span>}
+                {can(user, "qc.signoff") && (
+                  <details><summary className="small" style={{ cursor: "pointer", color: "var(--danger)" }}>Revoke sign-off</summary>
+                    <form action={revokeQc.bind(null, id, active.id)} className="col" style={{ gap: 6, marginTop: 6 }}>
+                      <textarea name="note" className="input" rows={2} required minLength={3} placeholder="Why (for example, a defect found in UAT)" aria-label="Reason for revoking" />
+                      <button className="btn sm danger" style={{ alignSelf: "flex-start" }}>Revoke</button>
+                    </form>
+                  </details>
+                )}
+              </div>
+            )}
+            {can(user, "qc.signoff") && (!active || active.roundId !== ws.rounds[0]?.id) && (
+              <form action={giveQcSignoff.bind(null, id)} className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+                <textarea name="note" className="input" rows={2} placeholder="Note for the release (optional)" aria-label="QC note" />
+                <button className="btn sm primary" disabled={!ready} aria-disabled={!ready} title={ready ? undefined : "All checks must pass first"} style={{ alignSelf: "flex-start" }}>Give QC sign-off</button>
+              </form>
+            )}
+            {!can(user, "qc.signoff") && !active && <p className="tiny muted" style={{ margin: 0 }}>The Lead Tester gives the QC sign-off.</p>}
+            {ws.qc.filter((q) => q.revokedAt).length > 0 && (
+              <details><summary className="tiny muted" style={{ cursor: "pointer" }}>History</summary>
+                {ws.qc.filter((q) => q.revokedAt).map((q) => <p key={q.id} className="tiny muted" style={{ margin: "4px 0" }}>Build {q.build}: signed by {q.signedBy} {day(q.createdAt)}, revoked by {q.revokedBy} — {q.revokeNote}</p>)}
+              </details>
+            )}
+          </section>
+
+</section>}
+      {view === "vapt" && <section className="col" style={{ gap: 12, maxWidth: 820 }}>
+          <section className="card col" id="vapt">
+            <div className="between"><h2>VAPT</h2>{ws.vaptRequired ? <Chip tone="info">Required</Chip> : <Chip tone="grey">Optional</Chip>}</div>
+            {ws.vapt.length === 0 && <p className="small muted" style={{ margin: 0 }}>No findings recorded. For a clean report, add one LOW entry such as &quot;VAPT report: no findings&quot; with status Retested.</p>}
+            {ws.vapt.map((v) => (
+              <div key={v.id} className="col" style={{ gap: 4, borderTop: "1px solid var(--line)", paddingTop: 8 }}>
+                <span className="small"><Chip tone={SEV_TONE[v.severity] ?? "grey"}>{v.severity}</Chip> {v.title}</span>
+                <span className="tiny muted">{v.reference ? `${v.reference} · ` : ""}{v.status.toLowerCase()}{v.note ? ` · ${v.note}` : ""}</span>
+                {run && (
+                  <form action={updateVapt.bind(null, id, v.id)} className="row" style={{ gap: 6 }}>
+                    <select name="status" className="input" defaultValue={v.status} aria-label="Status" style={{ padding: "3px 6px", width: 110 }}>{VAPT_STATUSES.map((s) => <option key={s} value={s}>{s.toLowerCase()}</option>)}</select>
+                    <input name="note" className="input" placeholder="Note" aria-label="Note" style={{ padding: "3px 6px", flex: 1, minWidth: 0 }} />
+                    <button className="btn sm">Update</button>
+                  </form>
+                )}
+              </div>
+            ))}
+            {run && (
+              <details style={{ borderTop: "1px solid var(--line)", paddingTop: 8 }}>
+                <summary className="small" style={{ cursor: "pointer", color: "var(--blue)" }}>Add a finding</summary>
+                <form action={addVapt.bind(null, id)} className="col" style={{ gap: 6, marginTop: 6 }}>
+                  <input name="title" className="input" required minLength={3} placeholder="IDOR on /applications/{id}" aria-label="Finding" />
+                  <div className="row" style={{ gap: 6 }}>
+                    <select name="severity" className="input" defaultValue="HIGH" aria-label="Severity">{VAPT_SEVERITIES.map((s) => <option key={s}>{s}</option>)}</select>
+                    <select name="status" className="input" defaultValue="OPEN" aria-label="Status">{VAPT_STATUSES.map((s) => <option key={s} value={s}>{s.toLowerCase()}</option>)}</select>
+                  </div>
+                  <input name="reference" className="input" placeholder="Report reference (optional)" aria-label="Reference" />
+                  <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Add</button>
+                </form>
+              </details>
+            )}
+          </section>
+</section>}
+      {view === "rounds" && (
+      <div>
         <section className="col" style={{ gap: 14 }}>
           {ws.rounds.length > 0 ? (
             <div className="tabs" role="tablist" aria-label="Rounds">
@@ -173,77 +252,8 @@ export default async function TestingPage({ params, searchParams }: { params: Pr
             </>
           )}
         </section>
-
-        <aside className="col" style={{ gap: 16 }}>
-          <section className="card col">
-            <h2>QC sign-off</h2>
-            {ws.readiness.map((c) => (
-              <div key={c.id} className="row small" style={{ gap: 8, alignItems: "flex-start" }}>
-                <span aria-hidden style={{ color: c.ok ? "var(--success)" : "var(--danger)", fontWeight: 700, width: 14 }}>{c.ok ? "✓" : "✗"}</span>
-                <span className="col" style={{ gap: 0 }}>{c.label}<span className="tiny muted">{c.detail}</span></span>
-              </div>
-            ))}
-            {active && (
-              <div className="col" style={{ gap: 6, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-                <span className="small"><b>Signed off</b> by {active.signedBy} on {day(active.createdAt)} · build {active.build}</span>
-                {active.note && <span className="tiny muted">{active.note}</span>}
-                {can(user, "qc.signoff") && (
-                  <details><summary className="small" style={{ cursor: "pointer", color: "var(--danger)" }}>Revoke sign-off</summary>
-                    <form action={revokeQc.bind(null, id, active.id)} className="col" style={{ gap: 6, marginTop: 6 }}>
-                      <textarea name="note" className="input" rows={2} required minLength={3} placeholder="Why (for example, a defect found in UAT)" aria-label="Reason for revoking" />
-                      <button className="btn sm danger" style={{ alignSelf: "flex-start" }}>Revoke</button>
-                    </form>
-                  </details>
-                )}
-              </div>
-            )}
-            {can(user, "qc.signoff") && (!active || active.roundId !== ws.rounds[0]?.id) && (
-              <form action={giveQcSignoff.bind(null, id)} className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-                <textarea name="note" className="input" rows={2} placeholder="Note for the release (optional)" aria-label="QC note" />
-                <button className="btn sm primary" disabled={!ready} aria-disabled={!ready} title={ready ? undefined : "All checks must pass first"} style={{ alignSelf: "flex-start" }}>Give QC sign-off</button>
-              </form>
-            )}
-            {!can(user, "qc.signoff") && !active && <p className="tiny muted" style={{ margin: 0 }}>The Lead Tester gives the QC sign-off.</p>}
-            {ws.qc.filter((q) => q.revokedAt).length > 0 && (
-              <details><summary className="tiny muted" style={{ cursor: "pointer" }}>History</summary>
-                {ws.qc.filter((q) => q.revokedAt).map((q) => <p key={q.id} className="tiny muted" style={{ margin: "4px 0" }}>Build {q.build}: signed by {q.signedBy} {day(q.createdAt)}, revoked by {q.revokedBy} — {q.revokeNote}</p>)}
-              </details>
-            )}
-          </section>
-
-          <section className="card col" id="vapt">
-            <div className="between"><h2>VAPT</h2>{ws.vaptRequired ? <Chip tone="info">Required</Chip> : <Chip tone="grey">Optional</Chip>}</div>
-            {ws.vapt.length === 0 && <p className="small muted" style={{ margin: 0 }}>No findings recorded. For a clean report, add one LOW entry such as &quot;VAPT report: no findings&quot; with status Retested.</p>}
-            {ws.vapt.map((v) => (
-              <div key={v.id} className="col" style={{ gap: 4, borderTop: "1px solid var(--line)", paddingTop: 8 }}>
-                <span className="small"><Chip tone={SEV_TONE[v.severity] ?? "grey"}>{v.severity}</Chip> {v.title}</span>
-                <span className="tiny muted">{v.reference ? `${v.reference} · ` : ""}{v.status.toLowerCase()}{v.note ? ` · ${v.note}` : ""}</span>
-                {run && (
-                  <form action={updateVapt.bind(null, id, v.id)} className="row" style={{ gap: 6 }}>
-                    <select name="status" className="input" defaultValue={v.status} aria-label="Status" style={{ padding: "3px 6px", width: 110 }}>{VAPT_STATUSES.map((s) => <option key={s} value={s}>{s.toLowerCase()}</option>)}</select>
-                    <input name="note" className="input" placeholder="Note" aria-label="Note" style={{ padding: "3px 6px", flex: 1, minWidth: 0 }} />
-                    <button className="btn sm">Update</button>
-                  </form>
-                )}
-              </div>
-            ))}
-            {run && (
-              <details style={{ borderTop: "1px solid var(--line)", paddingTop: 8 }}>
-                <summary className="small" style={{ cursor: "pointer", color: "var(--blue)" }}>Add a finding</summary>
-                <form action={addVapt.bind(null, id)} className="col" style={{ gap: 6, marginTop: 6 }}>
-                  <input name="title" className="input" required minLength={3} placeholder="IDOR on /applications/{id}" aria-label="Finding" />
-                  <div className="row" style={{ gap: 6 }}>
-                    <select name="severity" className="input" defaultValue="HIGH" aria-label="Severity">{VAPT_SEVERITIES.map((s) => <option key={s}>{s}</option>)}</select>
-                    <select name="status" className="input" defaultValue="OPEN" aria-label="Status">{VAPT_STATUSES.map((s) => <option key={s} value={s}>{s.toLowerCase()}</option>)}</select>
-                  </div>
-                  <input name="reference" className="input" placeholder="Report reference (optional)" aria-label="Reference" />
-                  <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Add</button>
-                </form>
-              </details>
-            )}
-          </section>
-        </aside>
       </div>
+      )}
     </>
   );
 }

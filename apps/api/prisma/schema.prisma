@@ -288,6 +288,7 @@ model Project {
   tenant                Tenant        @relation(fields: [tenantId], references: [id])
   architecture          ProjectArchitecture?
   gitLink               ProjectGitLink?
+  codeRuns              CodeGenRun[]
   code                  String
   name                  String
   clientName            String
@@ -955,4 +956,26 @@ model ProjectCodeBundle {
 
   @@unique([projectId, version])
   @@index([projectId, createdAt])
+}
+
+/// One code generation run, started in the background so the page can show its progress and offer the download when done.
+model CodeGenRun {
+  id          String    @id @default(cuid())
+  tenantId    String
+  projectId   String
+  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// RUNNING, DONE or FAILED.
+  status      String    @default("RUNNING")
+  /// COLLECTING, WRITING, CHECKING, SAVING or DONE.
+  stage       String    @default("COLLECTING")
+  /// [{ at, kind, text }] progress lines.
+  log         Json      @default("[]")
+  bundleId    String?
+  error       String?
+  model       String?
+  startedById String
+  startedAt   DateTime  @default(now())
+  finishedAt  DateTime?
+
+  @@index([projectId, startedAt])
 }

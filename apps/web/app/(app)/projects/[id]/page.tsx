@@ -1,6 +1,7 @@
+import { PageTabs } from "@/components/page-tabs";
 import Link from "next/link";
 import { BRAND_FLOW_LABELS, DOMAIN_LABELS, PROJECT_TYPE_LABELS, ROLE_LABELS, type Domain, type ProjectType, type Role } from "@krama/shared";
-import { Chip, Empty, Flash, NotFound, PageHead, Pipeline, type PipeStep, type SP, type Tone } from "@/components/ui";
+import { Chip, Empty, Flash, NotFound, PageHead, Pipeline, one, type PipeStep, type SP, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
 
@@ -29,6 +30,8 @@ export default async function ProjectOverview({ params, searchParams }: { params
   if (!o) return <NotFound />;
   const p = o.project;
   const active = p.status === "ACTIVE";
+  const sp = await searchParams;
+  const view = ["documents", "questions", "activity"].includes(one(sp.view) ?? "") ? one(sp.view)! : "overview";
   const pct = o.progress.total ? Math.round((o.progress.done / o.progress.total) * 100) : 0;
 
   return (
@@ -44,6 +47,14 @@ export default async function ProjectOverview({ params, searchParams }: { params
       </p>
       <Flash searchParams={searchParams} />
 
+      <PageTabs base={`/projects/${id}`} active={view} tabs={[
+        { key: "overview", label: "Overview" },
+        { key: "documents", label: "Documents" },
+        { key: "questions", label: "Questions and blockers", count: o.openQuestions.length + o.blocked.length, tone: "warn", hideZero: true },
+        { key: "activity", label: "Activity and team" },
+      ]} />
+      {view === "overview" && (
+        <>
       <section className="grid4" aria-label="Summary">
         {([
           ["Progress", `${pct}%`, `${o.progress.done} of ${o.progress.total} phases done`],
@@ -64,7 +75,7 @@ export default async function ProjectOverview({ params, searchParams }: { params
         <Pipeline steps={o.pipeline} projectId={id} />
       </section>
 
-      <div className="grid2" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", alignItems: "start" }}>
+          <div className="grid2" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", alignItems: "start" }}>
         <section className="card col">
           <h2>Waiting on you</h2>
           {o.myActions.length === 0 ? <Empty>Nothing needs your action on this project.</Empty> : o.myActions.map((a, n) => (
@@ -83,7 +94,28 @@ export default async function ProjectOverview({ params, searchParams }: { params
             </tbody></table>
           )}
         </section>
-
+          </div>
+        </>
+      )}
+      {view === "documents" && <div style={{ maxWidth: 820 }}>
+        <section className="card col">
+          <h2>Documents</h2>
+          {o.documents.length === 0 ? <Empty>No documents yet.</Empty> : (
+            <table className="t"><tbody>
+              {o.documents.map((d) => {
+                const [label, tone] = DOC_STATUS[d.status] ?? [d.status, "grey" as Tone];
+                return <tr key={d.type}><td className="small"><b>{d.label}</b> v{d.version}<div className="tiny muted">updated {fmtDate(d.updatedAt)}</div></td><td style={{ textAlign: "right" }}><Chip tone={tone}>{label}</Chip></td></tr>;
+              })}
+            </tbody></table>
+          )}
+          {o.testing && (
+            <p className="small" style={{ margin: 0, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+              <b>Testing:</b> {o.testing.round ? `${o.testing.round} (${o.testing.status === "OPEN" ? "open" : "closed"}) · ${o.testing.passed} passed, ${o.testing.failed} failed, ${o.testing.blocked} blocked of ${o.testing.total}` : "no round yet"} · {o.testing.qcSignedOff ? <Chip tone="ok">QC signed off · build {o.testing.build}</Chip> : <Chip tone="grey">No QC sign-off</Chip>}
+            </p>
+          )}
+        </section>
+      </div>}
+      {view === "questions" && <div className="col" style={{ gap: 12, maxWidth: 820 }}>
         <section className="card col">
           <h2>Blocked gates</h2>
           {o.blocked.length === 0 ? <Empty>No gate is blocked.</Empty> : o.blocked.map((b, n) => (
@@ -103,24 +135,8 @@ export default async function ProjectOverview({ params, searchParams }: { params
           ))}
           {o.openQuestions.length > 6 && <span className="tiny muted">+{o.openQuestions.length - 6} more</span>}
         </section>
-
-        <section className="card col">
-          <h2>Documents</h2>
-          {o.documents.length === 0 ? <Empty>No documents yet.</Empty> : (
-            <table className="t"><tbody>
-              {o.documents.map((d) => {
-                const [label, tone] = DOC_STATUS[d.status] ?? [d.status, "grey" as Tone];
-                return <tr key={d.type}><td className="small"><b>{d.label}</b> v{d.version}<div className="tiny muted">updated {fmtDate(d.updatedAt)}</div></td><td style={{ textAlign: "right" }}><Chip tone={tone}>{label}</Chip></td></tr>;
-              })}
-            </tbody></table>
-          )}
-          {o.testing && (
-            <p className="small" style={{ margin: 0, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-              <b>Testing:</b> {o.testing.round ? `${o.testing.round} (${o.testing.status === "OPEN" ? "open" : "closed"}) · ${o.testing.passed} passed, ${o.testing.failed} failed, ${o.testing.blocked} blocked of ${o.testing.total}` : "no round yet"} · {o.testing.qcSignedOff ? <Chip tone="ok">QC signed off · build {o.testing.build}</Chip> : <Chip tone="grey">No QC sign-off</Chip>}
-            </p>
-          )}
-        </section>
-
+      </div>}
+      {view === "activity" && <div style={{ maxWidth: 820 }}>
         <section className="card col">
           <div className="between"><h2>Recent updates</h2><Link className="small" href={`/projects/${id}/team`}>Team ({o.team.length})</Link></div>
           {o.activity.length === 0 ? <Empty>No activity yet.</Empty> : o.activity.map((a) => (
@@ -131,7 +147,8 @@ export default async function ProjectOverview({ params, searchParams }: { params
           ))}
           <span className="tiny muted">Team: {o.team.map((t) => `${t.name} (${t.roles.map((r) => ROLE_LABELS[r] ?? r).join(", ")})`).join("; ")}</span>
         </section>
-      </div>
+
+      </div>}
     </>
   );
 }

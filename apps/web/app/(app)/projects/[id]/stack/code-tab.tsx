@@ -2,6 +2,10 @@ import Link from "next/link";
 import { AiRun } from "@/components/ai-run";
 import { PendingButton } from "@/components/pending-button";
 import { Chip, Empty, one, type SP } from "@/components/ui";
+import { AutoRefresh } from "@/components/auto-refresh";
+import { Elapsed } from "@/components/elapsed";
+import { RunLog } from "@/components/run-progress";
+import type { RunLogLine } from "@/lib/types";
 import { generateCode, linkGit, pushCode, removeGitMcp, saveGitMcp, testGit, testGitMcp, unlinkGit } from "@/app/actions";
 import { load } from "@/lib/api";
 import { fmtDay } from "@/lib/format";
@@ -10,6 +14,8 @@ interface GitStatus {
   linked: boolean; provider?: string; repoUrl?: string; repoName?: string | null; defaultBranch?: string; hasToken?: boolean; tokenHint?: string | null; verifiedAt?: string | null; canPush?: boolean;
   mcp?: { name: string | null; url: string; hasToken: boolean; tokenHint: string | null; info: { server: string; version: string; tools: { name: string; description: string }[]; testedAt: string } | null } | null;
 }
+interface CodeRun { id: string; status: "RUNNING" | "DONE" | "FAILED"; stage: string; log: RunLogLine[]; bundleId: string | null; error: string | null; model: string | null; startedAt: string; finishedAt: string | null }
+const STAGES = [["COLLECTING", "Collect the BRD, FSD, architecture and stack"], ["WRITING", "Model writes the scaffold"], ["CHECKING", "Check and clean the files"], ["DONE", "Save as a version, ready to download"]] as const;
 interface CodeList {
   stackKey: string | null; hasArchitecture: boolean; engine: { provider: string };
   bundles: { id: string; version: number; summary: string; model: string; createdAt: string; pushedBranch: string | null; pushedUrl: string | null; prUrl: string | null; fileCount: number }[];
@@ -20,14 +26,17 @@ const PROVIDER = { GITHUB: "GitHub", GITLAB: "GitLab", AZURE: "Azure DevOps", OT
 
 /** Git link, optional MCP server, code generation and the generated versions: the Tech Architect's "Git and code" page. */
 export async function CodeTab({ projectId, base, searchParams, architect }: { projectId: string; base: string; searchParams: SP; architect: boolean }) {
-  const [git, code] = await Promise.all([load<GitStatus>(`/projects/${projectId}/git`), load<CodeList>(`/projects/${projectId}/code`)]);
+  const [git, code, run] = await Promise.all([load<GitStatus>(`/projects/${projectId}/git`), load<CodeList>(`/projects/${projectId}/code`), load<CodeRun>(`/projects/${projectId}/code/run`)]);
   const sp = await searchParams;
   const bundleId = one(sp.bundle) ?? code?.bundles[0]?.id;
   const filePath = one(sp.file);
   const detail = bundleId ? await load<Detail>(`/projects/${projectId}/code/${bundleId}`).catch(() => null) : null;
   const fileView = detail && filePath ? await load<{ path: string; content: string }>(`/projects/${projectId}/code/${detail.id}/file?path=${encodeURIComponent(filePath)}`).catch(() => null) : null;
   const here = `${base}?tab=code`;
-  const ready = !!code?.stackKey && !!code?.hasArchitecture;
+  const running = run?.status === "RUNNING";
+  const recentRun = run && (running || !run.finishedAt || Date.now() - new Date(run.finishedAt).getTime() < 6 * 3600_000);
+  const ready = !!code?.stackKey && !!code?.hasArchitecture && !running;
+  const stageAt = Math.max(0, STAGES.findIndex(([k]) => k === run?.stage));
 
   return (
     <>
@@ -113,12 +122,44 @@ export async function CodeTab({ projectId, base, searchParams, architect }: { pr
         </section>
       )}
 
+      {recentRun && run && (
+        <section id="progress" className="card col" style={{ gap: 12 }} aria-live="polite">
+          {running && <AutoRefresh />}
+          <div className="between" style={{ gap: 10, flexWrap: "wrap" }}>
+            <h2 style={{ margin: 0 }}>{running ? <><span className="spin" aria-hidden /> Krama is writing the code</> : run.status === "DONE" ? "Code generation finished" : "Code generation did not finish"}</h2>
+            <span className="small muted">{running ? <>Elapsed <b><Elapsed since={run.startedAt} /></b></> : <>Took {Math.max(1, Math.round((new Date(run.finishedAt ?? run.startedAt).getTime() - new Date(run.startedAt).getTime()) / 1000))} s</>}{run.model ? ` · ${run.model}` : ""}</span>
+          </div>
+          {running && (
+            <>
+              <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(((stageAt + 0.5) / STAGES.length) * 100)} style={{ height: 8, borderRadius: 999, background: "var(--surface-2)", overflow: "hidden", border: "1px solid var(--line)" }}>
+                <div style={{ width: `${Math.round(((stageAt + 0.5) / STAGES.length) * 100)}%`, height: "100%", background: "var(--blue)", transition: "width .6s" }} />
+              </div>
+              <ol className="steps" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                {STAGES.map(([k, label], i) => (
+                  <li key={k} className={`step${i === stageAt ? " on" : ""}${i < stageAt ? " done" : ""}`}><span className="num">{i < stageAt ? "✓" : i + 1}</span><span>{i === stageAt ? <b>{label}…</b> : label}</span></li>
+                ))}
+              </ol>
+              <p className="tiny muted" style={{ margin: 0 }}>The model call is the long step, so the bar moves between steps rather than line by line. This page updates by itself every few seconds.</p>
+            </>
+          )}
+          {run.status === "DONE" && run.bundleId && (
+            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <a className="btn primary" href={`/api/download?path=${encodeURIComponent(`/projects/${projectId}/code/${run.bundleId}/download`)}`}>Download the code (.zip)</a>
+              <Link className="btn" href={`${here}&bundle=${run.bundleId}#versions`}>View the files</Link>
+            </div>
+          )}
+          {run.status === "FAILED" && <div className="notice warn small">{run.error ?? "The run stopped."}</div>}
+          <details open={running}><summary className="small" style={{ cursor: "pointer" }}>Progress log</summary><div style={{ marginTop: 8 }}><RunLog log={run.log} /></div></details>
+        </section>
+      )}
+
       <section className="card col" style={{ gap: 10 }}>
         <h2>Generate the code</h2>
         <p className="small muted" style={{ margin: 0 }}>
           Krama writes a starting scaffold (structure, configuration, a stub for each FSD function and screen, integration adapters with their fallbacks, tests, CI and a README) for the chosen stack, following the architecture and the approved guardrails pack. It is a starting point to review, not a finished application. Uses your own AI tokens; you confirm first.
         </p>
-        {!ready && (
+        {running && <div className="notice info small">A code generation is running. Its progress is shown above.</div>}
+        {!ready && !running && (
           <div className="notice warn small">
             {!code?.stackKey && <>Choose the tech stack first (<Link href={`${base}?tab=stack`}>Tech stack tab</Link>). </>}
             {code?.stackKey && !code?.hasArchitecture && <>Draft the architecture first (<Link href={`${base}?tab=architecture`}>Architecture tab</Link>): the code follows it. </>}

@@ -139,10 +139,16 @@ SYSTEM = {
     "validation cases, every endpoint with API cases, the security rules in input_data.securityRules, "
     "accessibility when input_data.accessibilityRequired is true, and measurable non-functional requirements. "
     "Each case traces to the ids it proves (FR, NFR, FN, SCR, VAL, MSG, INT, API or guardrail ids that exist in "
-    "the input), with preconditions, numbered steps and one observable expected result. Apply the TESTING "
+    "the input), with preconditions, numbered steps, test data and one observable expected result. "
+    "input_data.testTypes lists the test types the tester selected: write cases ONLY of those types (all types when "
+    "the list is absent). input_data.instructions is the tester's own guidance: follow it. input_data.existingCases "
+    "lists cases that already exist (title, type, traces): do not repeat them; add only new scenarios, edge cases and "
+    "coverage for input_data.gaps (requirement ids with no case yet). Apply the TESTING "
     "guardrails in input_data.guardrails." + DETAIL + " Schema: "
-    '{"cases":[{"title":str,"type":"FUNCTIONAL|NEGATIVE|VALIDATION|API|SECURITY|ACCESSIBILITY|PERFORMANCE|VISUAL",'
-    '"priority":"HIGH|MEDIUM|LOW","traces":[str],"preconditions":str,"steps":[str],"expected":str}]}',
+    '{"cases":[{"title":str,"type":"FUNCTIONAL|NEGATIVE|VALIDATION|BOUNDARY|E2E|UIUX|VISUAL|ACCESSIBILITY|REGRESSION|SMOKE|'
+    'SANITY|ALTERNATE|COMPATIBILITY|SECURITY|VAPT|PRIVACY|PERFORMANCE|LOAD|STRESS|SCALABILITY|API|INTEGRATION",'
+    '"priority":"HIGH|MEDIUM|LOW","severity":"CRITICAL|MAJOR|MINOR|TRIVIAL","traces":[str],"preconditions":str,'
+    '"testData":str,"steps":[str],"expected":str}]}',
     "recommend_stack": COMMON
     + " You are a principal technology architect advising the project's Tech Architect. Recommend the technology stack "
     "for this project from the BRD requirements (input_data.requirements), the FSD (input_data.fsd), the UI/UX design "

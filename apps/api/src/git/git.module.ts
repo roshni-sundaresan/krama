@@ -38,6 +38,8 @@ export class GitController {
   @Post("git/mcp/test") @HttpCode(200) @RequirePermission("stack.select")
   testMcp(@CurrentUser() u: AuthUser, @Param("projectId") p: string) { return this.git.testMcp(u, p); }
 
+  @Get("code/run") codeRun(@CurrentUser() u: AuthUser, @Param("projectId") p: string) { return this.code.latestRun(u, p); }
+
   @Get("code") codes(@CurrentUser() u: AuthUser, @Param("projectId") p: string) { return this.code.list(u, p); }
 
   @Post("code/generate") @HttpCode(200) @RequirePermission("stack.select")

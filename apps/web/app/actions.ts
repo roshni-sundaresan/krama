@@ -397,7 +397,7 @@ export async function confirmChecklist(projectId: string, fd: FormData) {
 
 export async function checkUpload(projectId: string, fd: FormData) {
   const file = fd.get("file");
-  await mutate(`/projects/${projectId}/development#check`, "Project check finished", async () => {
+  await mutate(`/projects/${projectId}/development?view=check#check`, "Project check finished", async () => {
     if (!(file instanceof File) || file.size === 0) throw new Error("Choose a ZIP of your project");
     const body = new FormData();
     body.set("file", file, file.name);
@@ -406,18 +406,18 @@ export async function checkUpload(projectId: string, fd: FormData) {
 }
 
 export async function checkRepo(projectId: string, fd: FormData) {
-  await mutate(`/projects/${projectId}/development#check`, "Project check finished", () => post(`/projects/${projectId}/checks/repo`, { repoUrl: str(fd, "repoUrl") }));
+  await mutate(`/projects/${projectId}/development?view=check#check`, "Project check finished", () => post(`/projects/${projectId}/checks/repo`, { repoUrl: str(fd, "repoUrl") }));
 }
 
 export async function requestException(projectId: string, fd: FormData) {
   const days = Number(str(fd, "days") || "14");
-  await mutate(`/projects/${projectId}/development#exceptions`, "Exception requested", () =>
+  await mutate(`/projects/${projectId}/development?view=exceptions#exceptions`, "Exception requested", () =>
     post(`/exceptions`, { projectId, ruleId: str(fd, "ruleId"), reason: str(fd, "reason"), compensatingControl: str(fd, "compensatingControl"), expiresAt: new Date(Date.now() + days * 86400000).toISOString() }),
   );
 }
 
 export async function decideException(projectId: string, id: string, fd: FormData) {
-  await mutate(`/projects/${projectId}/development#exceptions`, "Exception updated", () => post(`/exceptions/${id}/decision`, { decision: str(fd, "decision"), note: str(fd, "note") || undefined }));
+  await mutate(`/projects/${projectId}/development?view=exceptions#exceptions`, "Exception updated", () => post(`/exceptions/${id}/decision`, { decision: str(fd, "decision"), note: str(fd, "note") || undefined }));
 }
 
 // ---------- access ----------
@@ -718,7 +718,7 @@ export async function saveStackAreas(projectId: string, fd: FormData) {
   const customAreas = [...kept, ...extra.filter((e) => !kept.some((k) => k.key === e.key))];
   const keep = new Set([...areas, ...customAreas.map((c) => c.key)]);
   const picks = Object.fromEntries(Object.entries(prev.picks).filter(([k]) => keep.has(k)));
-  await mutate(stackBack(projectId, "areas"), "Development areas saved. Ask Krama for options, or add your own technologies.", () => saveSel(projectId, { areas, customAreas, picks }));
+  await mutate(`${stackBack(projectId, "areas")}&step=2`, "Development areas saved. Ask Krama for options, or add your own technologies.", () => saveSel(projectId, { areas, customAreas, picks }));
 }
 
 /** Step 3: the technologies chosen per area: ticked Krama options plus the architect's own (comma separated). */
@@ -730,17 +730,17 @@ export async function saveStackPicks(projectId: string, fd: FormData) {
     const own = str(fd, `custom:${key}`).split(",").map((x) => x.trim()).filter(Boolean).map((name) => ({ name, source: "CUSTOM" as const }));
     picks[key] = [...ai, ...own];
   }
-  await mutate(stackBack(projectId, "areas"), "Your technology choices are saved.", () => saveSel(projectId, { ...prev, picks }));
+  await mutate(`${stackBack(projectId, "areas")}&step=4`, "Your technology choices are saved.", () => saveSel(projectId, { ...prev, picks }));
 }
 
 /** Step 4: the architect finalises the proposed stack. */
 export async function finaliseStack(projectId: string) {
-  await mutate(stackBack(projectId, "areas"), "The technology stack is finalised. Draft the architecture next.", () => post(`/projects/${projectId}/architecture/selection/finalise`));
+  await mutate(`${stackBack(projectId, "areas")}&step=4`, "The technology stack is finalised. Draft the architecture next.", () => post(`/projects/${projectId}/architecture/selection/finalise`));
 }
 
 /** Ask Krama to recommend the stack from the BRD, FSD and designs (uses the architect's own tokens). */
 export async function recommendStack(projectId: string, fd?: FormData) {
-  await mutate(stackBack(projectId, "areas"), "Krama's options for each area are ready below.", () =>
+  await mutate(`${stackBack(projectId, "areas")}&step=3`, "Krama's options for each area are ready below.", () =>
     post(`/projects/${projectId}/architecture/recommend`, { confirmTokens: fd?.get("confirmTokens") === "yes", ...(str0(fd, "feedback") ? { change: str0(fd, "feedback") } : {}) }));
 }
 
@@ -776,10 +776,8 @@ export async function testGitMcp(projectId: string) {
 
 /** Ask Krama to write the project scaffold for the chosen stack and the drafted architecture. */
 export async function generateCode(projectId: string, fd?: FormData) {
-  await mutate(codeBack(projectId), (r) => {
-    const x = r as { version?: number; files?: number; skipped?: string[] };
-    return `Code version ${x.version} generated: ${x.files} files.${x.skipped?.length ? ` ${x.skipped.length} file${x.skipped.length === 1 ? " was" : "s were"} left out (see the version details).` : ""}`;
-  }, () => post(`/projects/${projectId}/code/generate`, { confirmTokens: fd?.get("confirmTokens") === "yes", ...(str0(fd, "feedback") ? { change: str0(fd, "feedback") } : {}) }));
+  // Starts the run and returns at once: the page shows the progress and the download when it is done.
+  await mutate(`${codeBack(projectId)}#progress`, "Code generation started. Follow the progress below; you can leave this page and come back.", () => post(`/projects/${projectId}/code/generate`, { confirmTokens: fd?.get("confirmTokens") === "yes", ...(str0(fd, "feedback") ? { change: str0(fd, "feedback") } : {}) }));
 }
 
 /** Push a generated version to a NEW branch of the linked GitHub repository and open a draft pull request. */
@@ -938,7 +936,19 @@ export async function decideApiSpec(projectId: string, docId: string, fd: FormDa
 const testsBack = (projectId: string, q = "") => `/projects/${projectId}/test-cases${q}`;
 
 export async function generateTestCasesAction(projectId: string, fd?: FormData) {
-  await mutate(testsBack(projectId), aiDone("Test cases generated"), () => post(`/projects/${projectId}/test-cases/generate`, consentOf(fd)));
+  const types = fd ? fd.getAll("types").map(String).filter(Boolean) : [];
+  const instructions = str(fd ?? new FormData(), "instructions");
+  const mode = fd?.get("mode") === "add" ? "add" : "replace";
+  await mutate(testsBack(projectId), aiDone(mode === "add" ? "New test cases added in a new version" : "Test cases generated"), () =>
+    post(`/projects/${projectId}/test-cases/generate`, { confirmTokens: fd?.get("confirmTokens") === "yes", ...(types.length ? { types } : {}), ...(instructions ? { instructions } : {}), mode }),
+  );
+}
+
+/** Actual result, status and remarks recorded while running a case. */
+export async function recordTestResult(projectId: string, docId: string, tcId: string, q: string, fd: FormData) {
+  await mutate(`${testsBack(projectId, q)}#${tcId}`, `${tcId} result saved`, () =>
+    patch(`/test-cases/${docId}/cases/${tcId}/execution`, { actual: str(fd, "actual"), execStatus: str(fd, "execStatus"), remarks: str(fd, "remarks") }),
+  );
 }
 
 export async function saveTestCase(projectId: string, docId: string, tcId: string, q: string, fd: FormData) {
@@ -946,14 +956,14 @@ export async function saveTestCase(projectId: string, docId: string, tcId: strin
   await mutate(`${testsBack(projectId, q)}#${tcId}`, confirm ? `${tcId} confirmed` : `${tcId} saved`, () =>
     patch(`/test-cases/${docId}/cases/${tcId}`, {
       title: str(fd, "title"), type: str(fd, "type"), priority: str(fd, "priority"), traces: listOf(fd, "traces").map((x) => x.toUpperCase()),
-      preconditions: str(fd, "preconditions"), steps: linesOf(fd, "steps"), expected: str(fd, "expected"), ...(confirm ? { confirmed: true } : {}),
+      preconditions: str(fd, "preconditions"), steps: linesOf(fd, "steps"), expected: str(fd, "expected"), testData: str(fd, "testData"), severity: str(fd, "severity") || undefined, ...(confirm ? { confirmed: true } : {}),
     }),
   );
 }
 
 export async function addTestCase(projectId: string, docId: string, fd: FormData) {
   await mutate(testsBack(projectId), "Test case added", () =>
-    post(`/test-cases/${docId}/cases`, { title: str(fd, "title"), type: str(fd, "type"), priority: str(fd, "priority"), traces: listOf(fd, "traces").map((x) => x.toUpperCase()), preconditions: str(fd, "preconditions"), steps: linesOf(fd, "steps"), expected: str(fd, "expected") }),
+    post(`/test-cases/${docId}/cases`, { title: str(fd, "title"), type: str(fd, "type"), priority: str(fd, "priority"), traces: listOf(fd, "traces").map((x) => x.toUpperCase()), preconditions: str(fd, "preconditions"), steps: linesOf(fd, "steps"), expected: str(fd, "expected"), testData: str(fd, "testData"), severity: str(fd, "severity") || undefined }),
   );
 }
 
@@ -1157,12 +1167,17 @@ export async function saveAiRouting(capabilities: string[], fd: FormData) {
   await mutate("/profile#ai-tasks", "Model choices saved", () => api("/me/ai/routing", { method: "PUT", body: JSON.stringify({ routing }) }));
 }
 
+/** Display settings kept in cookies on this device: theme, text size, font and density. */
 export async function setTheme(fd: FormData) {
-  const t = str(fd, "theme");
-  const theme = t === "dark" || t === "system" ? t : "light";
-  (await cookies()).set("krama-theme", theme, { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", httpOnly: false });
+  const pick = <T extends string>(k: string, allowed: readonly T[], dflt: T): T => { const v = str(fd, k); return (allowed as readonly string[]).includes(v) ? (v as T) : dflt; };
+  const jar = await cookies();
+  const opts = { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax" as const, httpOnly: false };
+  jar.set("krama-theme", pick("theme", ["light", "dark", "system"], "light"), opts);
+  jar.set("krama-size", pick("size", ["sm", "md", "lg", "xl"], "md"), opts);
+  jar.set("krama-font", pick("font", ["inter", "system", "serif", "readable"], "inter"), opts);
+  jar.set("krama-density", pick("density", ["comfortable", "compact"], "comfortable"), opts);
   revalidatePath("/", "layout");
-  redirect(`/profile?ok=${encodeURIComponent(theme === "system" ? "Theme now follows your device" : `${theme === "dark" ? "Dark" : "Light"} mode on`)}`);
+  redirect(`/profile?ok=${encodeURIComponent("Display settings saved")}#display`);
 }
 
 // ---------- Krama chat and memory ----------

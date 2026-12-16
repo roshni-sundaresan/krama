@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { draftFsd } from "../src/fsd.js";
 import { draftDesign, runDesignRuleChecks } from "../src/design.js";
 import { apiTypeOf, draftApiSpec, runApiRuleChecks, toOpenApi } from "../src/apispec.js";
-import { generateTestCases, runTestCaseChecks, testCasesCsv } from "../src/testcases.js";
+import { generateTestCases, mergeTestCases, runTestCaseChecks, summariseValidation, testCasesCsv } from "../src/testcases.js";
 import { can, PERMISSIONS } from "../src/roles.js";
 import { canManageVertical, VERTICALS } from "../src/catalog.js";
 import { qcReadiness, summarizeRound, type CaseResult } from "../src/testing.js";
@@ -60,6 +60,41 @@ describe("test cases", () => {
     const ctx = { frCodes: ["FR-001"], fsd, api, accessibilityRequired: true, securityRuleIds: ["SEC-G02"] };
     expect(runTestCaseChecks(tc, ctx).map((f) => f.ruleId)).toEqual(["TST-G09"]);
     expect(testCasesCsv(tc).split("\r\n")[0]).toContain("Expected result");
+  });
+});
+
+describe("test case selection, validation summary and regeneration", () => {
+  const api = draftApiSpec(fsd, 1, "Demo");
+  const base = { requirements: reqs, fsd, fsdVersion: 1, api, apiVersion: 1, accessibilityRequired: true, securityRules: [{ id: "SEC-G02", title: "Authorisation on the server" }] };
+  it("writes only the selected testing types and does not demand the others", () => {
+    const tc = generateTestCases({ ...base, selection: ["boundary", "smoke"] });
+    expect(new Set(tc.cases.map((c) => c.type))).toEqual(new Set(["BOUNDARY", "SMOKE"]));
+    const ids = runTestCaseChecks(tc, { frCodes: [], fsd, api, accessibilityRequired: true, securityRuleIds: ["SEC-G02"] }).map((f) => f.ruleId);
+    expect(ids).not.toContain("TST-G02");
+    expect(ids).not.toContain("TST-G03");
+    expect(ids).not.toContain("TST-G04");
+  });
+  it("gives every case test data, severity and an execution status", () => {
+    const tc = generateTestCases(base);
+    expect(tc.cases.every((c) => c.severity && c.execStatus === "NOT_RUN" && c.testData !== undefined)).toBe(true);
+  });
+  it("flags duplicates and summarises without dropping anything", () => {
+    const tc = generateTestCases(base);
+    const dup = { ...tc.cases[0]!, id: "TC-999" };
+    const c = { ...tc, cases: [...tc.cases, dup] };
+    const f = runTestCaseChecks(c, { frCodes: ["FR-001"], fsd, api, accessibilityRequired: true, securityRuleIds: ["SEC-G02"] });
+    const sum = summariseValidation(c, f);
+    expect(sum.total).toBe(c.cases.length);
+    expect(sum.reviewIds).toContain("TC-999");
+    expect(sum.validated + sum.needReview).toBe(sum.total);
+  });
+  it("adds only new cases when regenerating", () => {
+    const first = generateTestCases({ ...base, selection: ["smoke"] });
+    const more = generateTestCases({ ...base, selection: ["smoke", "boundary"] });
+    const m = mergeTestCases(first.cases, more.cases);
+    expect(m.cases.length).toBe(more.cases.length);
+    expect(m.skipped).toBe(first.cases.length);
+    expect(new Set(m.cases.map((x) => x.id)).size).toBe(m.cases.length);
   });
 });
 

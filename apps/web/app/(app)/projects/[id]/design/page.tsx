@@ -3,7 +3,7 @@ import { DESIGN_STATES, designBasisLabel, type DesignBasis, type DesignContent }
 import { ChatPanel } from "@/components/chat-panel";
 import { ApprovalStatusNote, ApproverSelect, loadApprovals, SendForApprovalInline } from "@/components/approvals";
 import { DesignRuleChecks } from "@/components/design-rules";
-import { BlockedNote, IssuesTabs } from "@/components/issues-tabs";
+import { PageTabs } from "@/components/page-tabs";
 import { DrawScreens, ScreenPreview } from "@/components/design-visuals";
 import { AiRun } from "@/components/ai-run";
 import { outOfScope } from "@/components/scope";
@@ -137,27 +137,30 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
   const c = doc.content;
   const editable = can(user, "design.edit") && editableStatus(doc.status);
   const blocks = ws.findings.filter((f) => f.level === "BLOCK").length;
-  const issuesView = one((await searchParams).view) === "issues";
+  const sp = await searchParams;
+  const view = ["issues", "approval", "settings"].includes(one(sp.view) ?? "") ? one(sp.view)! : "doc";
+  const expand = one(sp.x) === "1";
   const ready = c.screens.filter((s) => s.ready).length;
 
   return (
     <>
       <PageHead eyebrow={head} title={<StageTitle name="Design" version={doc.version} status={doc.status} findings={ws.findings} />}>
         <DownloadMenu label="Export" items={[...wordPdf(`/design/${doc.id}/export`), { label: "Markdown", hint: ".md", path: `/design/${doc.id}/export?format=md` }, { label: "Drawn screens", hint: ".zip — HTML per screen, imports into Figma", path: `/design/${doc.id}/export?format=visuals` }, { label: "Figma plugin", hint: ".zip — import once in Figma, rebuilds the frames", path: `/design/${doc.id}/export?format=figma` }]} />
-        <Link className="btn" href={`/projects/${id}/approvals#UIUX_DESIGN`}>Approval page</Link>
+        <Link className="btn primary" href={`/projects/${id}/design?view=approval`}>{editable ? "Send for approval" : "Approval"}</Link>
       </PageHead>
-      <p className="muted" style={{ margin: "-10px 0 0" }}>Built from {designBasisLabel(c)}. {ready} of {c.screens.length} screens ready for hand-off.</p>
       <Flash searchParams={searchParams} />
       <ApprovalStatusNote projectId={id} item={approval} />
-      <IssuesTabs base={`/projects/${id}/design`} active={issuesView ? "issues" : "doc"} blocking={blocks} />
-      {issuesView && <DesignRuleChecks findings={ws.findings} projectId={id} docId={doc.id} canFix={editable} />}
-      {!issuesView && <BlockedNote base={`/projects/${id}/design`} blocking={blocks} what="design" />}
-      {editable && <SendForApprovalInline item={approval} action={submitDesign.bind(null, id, doc.id)} blockedHref={`/projects/${id}/design?view=issues`} blocked={blocks ? `Clear the ${blocks} blocking rule${blocks === 1 ? "" : "s"} first` : undefined} />}
-      {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
+      <PageTabs base={`/projects/${id}/design`} active={view} tabs={[
+        { key: "doc", label: `Screens (${ready}/${c.screens.length} ready)` },
+        { key: "settings", label: "Design system and upload" },
+        { key: "issues", label: "Blocking issues", count: blocks },
+        { key: "approval", label: "Approval" },
+      ]} />
+      {view === "issues" && <DesignRuleChecks findings={ws.findings} projectId={id} docId={doc.id} canFix={editable} />}
+      {view === "doc" && blocks > 0 && <div className="notice warn between" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}><span className="small"><b>{blocks} blocking issue{blocks === 1 ? "" : "s"}</b> on this design. Built from {designBasisLabel(c)}.</span><Link className="btn sm primary" href={`/projects/${id}/design?view=issues`}>Fix them</Link></div>}
 
-      {!issuesView && (
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 320px", gap: 20, alignItems: "start" }} className="brdgrid">
-        <section className="col" style={{ gap: 16 }}>
+      {view === "settings" && (
+        <section className="col" style={{ gap: 12, maxWidth: 860 }}>
           <section className="card col" style={{ gap: 8 }}>
             <div className="between"><h3>Design system &amp; Figma</h3>{c.designSystem ? <a className="small" href={c.designSystem} target="_blank" rel="noreferrer">Open design system</a> : <span className="small muted">No design system linked</span>}</div>
             <p className="small" style={{ margin: 0 }}>
@@ -188,19 +191,49 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
             )}
           </section>
 
-          {editable && uploadCard(id, true)}
+          {editable ? uploadCard(id, true) : <p className="small muted">The UI/UX Lead or a designer manages the design system and uploads.</p>}
+        </section>
+      )}
+
+      {view === "approval" && (
+        <section className="col" style={{ gap: 12, maxWidth: 820 }}>
+          {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
+          {blocks > 0 && <div className="notice warn small"><b>{blocks} blocking rule{blocks === 1 ? "" : "s"} stop this design being sent.</b> <Link href={`/projects/${id}/design?view=issues`}>Fix them</Link>.</div>}
+          {editable && <SendForApprovalInline item={approval} action={submitDesign.bind(null, id, doc.id)} blockedHref={`/projects/${id}/design?view=issues`} blocked={blocks ? `Clear the ${blocks} blocking rule${blocks === 1 ? "" : "s"} first` : undefined} />}
+
+
+          <ApprovalCard approverLabel="UI/UX Lead" status={doc.status} approvedBy={ws.approvedBy} reviewNote={doc.reviewNote} canDecide={!!approval?.can.decide} action={decideDesign.bind(null, id, doc.id)} approveLabel="Approve design" />
+          {(doc.status === "APPROVED" || doc.status === "CLIENT_SIGNED_OFF") && (
+            <section className="card col">
+              <h2>Client sign-off</h2>
+              {ws.signoff ? <p className="small" style={{ margin: 0 }}>Signed off by {ws.signoff.signedByName} on {ws.signoff.signedOn}.</p>
+                : can(user, "signoff.record") ? <SignoffForm owner={p.clientSignoffOwner} action={signoffDesign.bind(null, id, doc.id)} />
+                : <p className="small muted" style={{ margin: 0 }}>Waiting for the BA to record the client&apos;s sign-off.</p>}
+            </section>
+          )}
+          <Link className="btn" href={`/projects/${id}/approvals#UIUX_DESIGN`} style={{ alignSelf: "flex-start" }}>Open the approvals page</Link>
+        </section>
+      )}
+
+      {view === "doc" && (
+        <section className="col" style={{ gap: 12 }}>
 
           {editable && c.screens.length > 0 && <DrawScreens screens={c.screens.map((s) => ({ id: s.id, title: s.title, has: !!s.visual && /<body/i.test(s.visual.html) }))} step={drawDesignStep.bind(null, id, doc.id)} run={c.drawRun} setRun={setDrawRun.bind(null, doc.id)} />}
 
+          <div className="between small" style={{ marginBottom: -4 }}>
+            <span className="muted">{c.screens.length} screens. Click one to open it.</span>
+            <Link href={`/projects/${id}/design${expand ? "" : "?x=1"}`}>{expand ? "Collapse all" : "Expand all"}</Link>
+          </div>
           {c.screens.map((s) => (
-            <article key={s.id} id={s.id} className="card col" style={{ gap: 8 }}>
-              <div className="between">
-                <h3>{s.id} · {s.title}</h3>
+            <details key={s.id} id={s.id} open={expand} className="card" style={{ padding: "12px 16px" }}>
+              <summary className="between" style={{ cursor: "pointer", gap: 8 }}>
+                <h3 style={{ fontSize: 15 }}>{s.id} · {s.title}</h3>
                 <span className="row" style={{ gap: 6 }}>
                   <Chip tone="info">{s.scrId}</Chip>
                   {s.ready ? <Chip tone="ok">Ready</Chip> : <Chip tone="grey">In design</Chip>}
                 </span>
-              </div>
+              </summary>
+              <div className="col" style={{ gap: 8, marginTop: 10 }}>
               <p className="small" style={{ margin: 0 }}>
                 <b>Design:</b> {s.link ? <a href={s.link} target="_blank" rel="noreferrer">open frame</a> : red("not linked (DES-G03)")}
                 {s.prototypeLink && <> · <a href={s.prototypeLink} target="_blank" rel="noreferrer">prototype</a></>}
@@ -258,7 +291,8 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
                   </form>
                 </details>
               )}
-            </article>
+              </div>
+            </details>
           ))}
           {editable && (
             <details className="card" open={c.screens.length === 0}>
@@ -271,20 +305,6 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
             </details>
           )}
         </section>
-
-        <aside className="col" style={{ gap: 16 }}>
-
-          <ApprovalCard approverLabel="UI/UX Lead" status={doc.status} approvedBy={ws.approvedBy} reviewNote={doc.reviewNote} canDecide={!!approval?.can.decide} action={decideDesign.bind(null, id, doc.id)} approveLabel="Approve design" />
-          {(doc.status === "APPROVED" || doc.status === "CLIENT_SIGNED_OFF") && (
-            <section className="card col">
-              <h2>Client sign-off</h2>
-              {ws.signoff ? <p className="small" style={{ margin: 0 }}>Signed off by {ws.signoff.signedByName} on {ws.signoff.signedOn}.</p>
-                : can(user, "signoff.record") ? <SignoffForm owner={p.clientSignoffOwner} action={signoffDesign.bind(null, id, doc.id)} />
-                : <p className="small muted" style={{ margin: 0 }}>Waiting for the BA to record the client&apos;s sign-off.</p>}
-            </section>
-          )}
-        </aside>
-      </div>
       )}
       <ChatPanel projectId={id} page="design" path={`/projects/${id}/design`} />
     </>

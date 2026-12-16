@@ -14,7 +14,7 @@ import urllib.request
 from krama_ai.gateway import ModelRequest, ModelResponse
 from krama_ai.providers.continuation import generate_with_continuation
 from krama_ai.providers.http_errors import USER_AGENT, ProviderKeyError, http_error_detail, raise_for_status
-from krama_ai.providers.progress import tick
+from krama_ai.providers.progress import beating, tick
 
 API_URL = "https://api.anthropic.com/v1/messages"
 
@@ -66,7 +66,7 @@ class AnthropicProvider:
         input_tokens = output_tokens = 0
         stop_reason = None
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as res:
+            with beating(), urllib.request.urlopen(req, timeout=self.timeout) as res:
                 for raw in res:
                     tick()
                     line = raw.decode("utf-8").strip()

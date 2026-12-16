@@ -73,8 +73,8 @@ h1 { font-size: 26px; font-weight: 700; margin: 0; }
 h2 { font-size: 17px; font-weight: 700; margin: 0; }
 h3 { font-size: 15px; font-weight: 700; margin: 0; }
 
-.shell { display: flex; min-height: 100vh; }
-.side { width: 248px; flex: 0 0 248px; background: var(--surface); border-right: 1px solid var(--line); color: var(--side-text); padding: 24px 16px; display: flex; flex-direction: column; gap: 18px; position: sticky; top: 0; height: 100vh; overflow-y: auto; box-sizing: border-box; }
+.shell { display: flex; min-height: calc(100vh / var(--z, 1)); zoom: var(--z, 1); }
+.side { width: 248px; flex: 0 0 248px; background: var(--surface); border-right: 1px solid var(--line); color: var(--side-text); padding: 24px 16px; display: flex; flex-direction: column; gap: 18px; position: sticky; top: 0; height: calc(100vh / var(--z, 1)); overflow-y: auto; box-sizing: border-box; }
 .side a { text-decoration: none; }
 .main { flex: 1; min-width: 0; padding: 28px 36px 60px; display: flex; flex-direction: column; gap: 20px; box-sizing: border-box; }
 .navlink { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 38px; padding: 0 10px; border-radius: 8px; font-size: 14px; color: var(--side-text); }
@@ -175,3 +175,24 @@ div.f { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-w
 .steps .step.done .num { background: var(--success); color: #fff; }
 .steps .step.on .num { background: var(--blue); color: var(--on-primary); }
 .steps .sep { color: var(--muted); }
+
+/* Page tabs: one job per page view */
+.ptabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-top: 2px; }
+.ptab { display: inline-flex; align-items: center; gap: 6px; padding: 9px 14px; font-size: 14px; font-weight: 600; color: var(--muted, #5b6b6b); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.ptab:hover { color: var(--ink); }
+.ptab.on { color: var(--ink); border-bottom-color: var(--blue, #0e7c7b); }
+.ptab .chip { padding: 1px 8px; font-size: 11px; }
+
+/* Display settings (Profile -> Display): text size, font and density, kept per device. */
+html[data-size="sm"] { --z: .92; } html[data-size="lg"] { --z: 1.1; } html[data-size="xl"] { --z: 1.22; }
+html[data-font="system"] body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+html[data-font="serif"] body { font-family: Georgia, "Times New Roman", serif; }
+html[data-font="readable"] body { font-family: "Atkinson Hyperlegible", Verdana, system-ui, sans-serif; letter-spacing: .01em; }
+html[data-density="compact"] .main { padding: 18px 24px 40px; gap: 12px; }
+html[data-density="compact"] .card { padding: 14px; }
+html[data-density="compact"] .col { gap: 6px; }
+html[data-density="compact"] .btn { min-height: 34px; }
+html[data-density="compact"] .stmt { padding: 8px 10px; }
+html[data-density="compact"] .t td, html[data-density="compact"] .t th { padding-top: 6px; padding-bottom: 6px; }
+html[data-density="compact"] h1 { font-size: 22px; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

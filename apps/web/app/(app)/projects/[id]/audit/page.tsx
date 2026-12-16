@@ -1,9 +1,10 @@
+import { PageTabs } from "@/components/page-tabs";
 import Link from "next/link";
 import { AiRun } from "@/components/ai-run";
 import { loadApprovals } from "@/components/approvals";
 import { outOfScope } from "@/components/scope";
 import { assignGap, decideBrd, recordSignoff, resolveAllAndRecheck, resolveGap, runAudit, withdrawSignoff } from "@/app/actions";
-import { Chip, Empty, Flash, NotFound, PageHead, type SP, type Tone } from "@/components/ui";
+import { Chip, Empty, Flash, NotFound, PageHead, type SP, type Tone, one } from "@/components/ui";
 import { load } from "@/lib/api";
 import { fmtDate, human } from "@/lib/format";
 import { can, requireUser } from "@/lib/session";
@@ -53,6 +54,8 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
     </li>
   );
 
+  const sp = await searchParams;
+  const view = one(sp.view) === "gaps" ? "gaps" : one(sp.view) === "gates" ? "gates" : "summary";
   return (
     <>
       <PageHead eyebrow={`${p.name} · BRD v${doc.version}`} title="Deep Audit and approval">
@@ -68,7 +71,13 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
       )}
       {stale && <div className="notice warn">This audit ran on v{audit.documentVersion}. The BRD has changed since; submit again to re-run it.</div>}
 
-      {audit && !stale && (critGaps.length > 0 || critRules.length > 0) && (
+      <PageTabs base={`/projects/${id}/audit`} active={view} tabs={[
+        { key: "summary", label: "Summary and fixes" },
+        { key: "gaps", label: "Gap matrix", count: audit ? gaps.length : undefined, tone: "grey" },
+        { key: "gates", label: "Gates and questions" },
+      ]} />
+
+      {view === "summary" && audit && !stale && (critGaps.length > 0 || critRules.length > 0) && (
         <section className="card col" id="fix" style={{ borderColor: "var(--red, #c0392b)" }}>
           <div className="between">
             <h2>Resolve the {critGaps.length + critRules.length} blocking finding{critGaps.length + critRules.length === 1 ? "" : "s"}</h2>
@@ -137,6 +146,7 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
         <div className="card"><Empty>Deep Audit has not run yet. It runs when the BA submits the BRD, or with Run Deep Audit only.</Empty></div>
       ) : (
         <>
+          {view === "summary" && (<>
           <section className="grid4" style={{ gridTemplateColumns: "repeat(5, minmax(0,1fr))" }} aria-label="Audit summary">
             <div className="card stat"><span className="small muted">Status</span><Chip tone={STATUS_TONE[audit.status]}>{audit.status}</Chip>{audit.status === "BLOCKED_HIGH_RISK" && !stale && <a className="btn primary" href="#fix">Fix these now</a>}</div>
             <div className="card stat"><span className="small muted">Critical blockers</span><b>{critical}</b></div>
@@ -145,7 +155,9 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
             <div className="card stat"><span className="small muted">Confidence (info only)</span><b>{r?.readiness_assessment?.confidence_score ?? "—"}</b></div>
           </section>
           {r?.readiness_assessment?.executive_summary && <p className="muted" style={{ margin: 0 }}>{r.readiness_assessment.executive_summary} Audit ran {fmtDate(audit.createdAt)}.</p>}
+          </>)}
 
+          {view === "gaps" && (
           <section className="card flush">
             <div className="between" style={{ padding: "16px 20px" }}><h2>Gap matrix</h2><span className="tiny muted">Every finding quotes the BRD text it is based on</span></div>
             {gaps.length === 0 ? (
@@ -169,9 +181,11 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
               </table>
             )}
           </section>
+          )}
         </>
       )}
 
+      {view === "gates" && (
       <div className="grid2">
         <section className="card col">
           <h2>Gates</h2>
@@ -274,6 +288,7 @@ export default async function AuditPage({ params, searchParams }: { params: Prom
           )}
         </section>
       </div>
+      )}
     </>
   );
 }

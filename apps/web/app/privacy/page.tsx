@@ -54,7 +54,7 @@ export default function PrivacyPage() {
       <Section title="6. Cookies">
         <ul>
           <li><b>Session cookie:</b> keeps you signed in. It is needed for Krama to work.</li>
-          <li><b>krama-theme:</b> remembers light, dark or device mode.</li>
+          <li><b>krama-theme, krama-size, krama-font, krama-density:</b> remember your light, dark or device mode, text size, font and spacing.</li>
         </ul>
       </Section>
 

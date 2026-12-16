@@ -1,8 +1,9 @@
+import { PageTabs } from "@/components/page-tabs";
 import { DOMAIN_LABELS } from "@krama/shared";
 import { outOfScope } from "@/components/scope";
 import { checkRepo, checkUpload, confirmChecklist, decideException, requestException } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
-import { Chip, Empty, Flash, LEVEL_LABEL, NotFound, PageHead, levelTone, type SP, type Tone } from "@/components/ui";
+import { Chip, Empty, Flash, LEVEL_LABEL, NotFound, PageHead, levelTone, one, type SP, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
 import { fmtDate, fmtDay } from "@/lib/format";
 import { can, requireUser } from "@/lib/session";
@@ -39,6 +40,7 @@ export default async function DevelopmentPage({ params, searchParams }: { params
   const latest = v.checks[0];
   const results = latest?.report?.results.filter((r) => r.status !== "pass") ?? [];
   const waivable = pack?.rules.filter((r) => r.level !== "NON_WAIVABLE") ?? [];
+  const view = ["check", "exceptions", "team"].includes(one((await searchParams).view) ?? "") ? one((await searchParams).view)! : "setup";
   const steps = ["Confirm software", "Download packs", "Pull", "Generate with your AI agent", "Push", "Optional check in Krama"];
 
   return (
@@ -76,6 +78,13 @@ export default async function DevelopmentPage({ params, searchParams }: { params
         <div className="card"><Empty>Development opens once the Tech Architect approves the guardrails pack.</Empty></div>
       ) : (
         <>
+          <PageTabs base={`/projects/${id}/development`} active={view} tabs={[
+            { key: "setup", label: "Checklist and downloads" },
+            { key: "check", label: "Project check" },
+            { key: "exceptions", label: "Exceptions", count: v.exceptions.filter((e) => e.status === "REQUESTED").length, tone: "warn", hideZero: true },
+            { key: "team", label: "Team confirmation" },
+          ]} />
+          {view === "setup" && (<>
           <ol className="pipe" style={{ gridTemplateColumns: "repeat(6, minmax(0,1fr))", listStyle: "none", padding: 0, margin: 0 }}>
             {steps.map((s, i) => (
               <li key={s} className={`step ${i === 0 ? (confirmed ? "done" : "active") : i === 1 && confirmed ? "active" : ""}`}>
@@ -131,7 +140,9 @@ export default async function DevelopmentPage({ params, searchParams }: { params
               <p className="tiny muted" style={{ margin: 0 }}>Steps 3 to 5 happen in your own repository and AI coding tool. Never paste client personal data into a prompt.</p>
             </section>
           </div>
+          </>)}
 
+          {view === "check" && (
           <section className="card col" id="check">
             <div className="between">
               <h2>6 · Optional project check</h2>
@@ -180,8 +191,10 @@ export default async function DevelopmentPage({ params, searchParams }: { params
               <Empty>No checks yet.</Empty>
             )}
           </section>
+          )}
 
-          <div className="grid2">
+          <div className="grid2" style={{ gridTemplateColumns: "minmax(0,1fr)", maxWidth: 860 }}>
+            {view === "exceptions" && (
             <section className="card col" id="exceptions">
               <h2>Guardrail exceptions</h2>
               {v.exceptions.length === 0 ? (
@@ -222,6 +235,8 @@ export default async function DevelopmentPage({ params, searchParams }: { params
                 </details>
               )}
             </section>
+            )}
+            {view === "team" && (
             <section className="card col">
               <div className="between"><h2>Team confirmation</h2><span className="tiny muted">Each developer confirms; Krama does not scan machines</span></div>
               {v.team.length === 0 ? (
@@ -237,6 +252,7 @@ export default async function DevelopmentPage({ params, searchParams }: { params
                 </table>
               )}
             </section>
+            )}
           </div>
         </>
       )}

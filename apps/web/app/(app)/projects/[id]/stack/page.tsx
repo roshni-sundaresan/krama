@@ -116,14 +116,23 @@ export default async function StackPage({ params, searchParams }: { params: Prom
   const areaList = sel ? selectedAreas(sel) : [];
   const finalised = !!sel?.finalisedAt;
   const missing = areaList.filter((a) => !(sel?.picks[a.key] ?? []).length);
+  const stepParam = Number(one(sp.step));
+  const step = [1, 2, 3, 4].includes(stepParam) ? stepParam : !architect ? 4 : !sel || !areaList.length ? 1 : finalised ? 4 : rec?.areas?.length || Object.values(sel.picks).some((a) => (a as unknown[]).length) ? 3 : 2;
+  const STEPS = ["Areas", "Krama's options", "Choose technologies", "Proposed stack"];
   const areasView = ws && (
     <>
-      <div className={`notice ${finalised ? "ok" : "info"} small`}>
-        {finalised
-          ? <>Stack finalised by <b>{sel!.finalisedBy}</b> on {fmtDay(sel!.finalisedAt!)}. Changing a choice below reopens it.</>
-          : <>Work through the four steps: pick the development areas, ask Krama for options, choose the technologies, then finalise. Krama&apos;s options are decision support; the final stack and architecture are yours.</>}
-      </div>
-      {architect ? (
+      {finalised && <div className="notice ok small">Stack finalised by <b>{sel!.finalisedBy}</b> on {fmtDay(sel!.finalisedAt!)}. Changing a choice reopens it.</div>}
+      <nav className="ptabs" aria-label="Steps">
+        {STEPS.map((label, i) => (
+          <Link key={label} className={`ptab${step === i + 1 ? " on" : ""}`} aria-current={step === i + 1 ? "step" : undefined} href={`${base}?tab=areas&step=${i + 1}`} scroll={false}>
+            {i + 1}. {label}
+            {i === 0 && areaList.length > 0 && <Chip tone="ok">{areaList.length}</Chip>}
+            {i === 2 && areaList.length > 0 && (missing.length ? <Chip tone="warn">{areaList.length - missing.length}/{areaList.length}</Chip> : <Chip tone="ok">done</Chip>)}
+            {i === 3 && finalised && <Chip tone="ok">final</Chip>}
+          </Link>
+        ))}
+      </nav>
+      {step === 1 && (architect ? (
         <form action={saveStackAreas.bind(null, id)} className="card col" style={{ gap: 10 }}>
           <h2 style={{ margin: 0 }}>1. Development areas</h2>
           <p className="small muted" style={{ margin: 0 }}>Tick every area this project needs. Krama recommends technology for each of them from the latest BRD, FSD and designs.</p>
@@ -146,9 +155,9 @@ export default async function StackPage({ params, searchParams }: { params: Prom
           </label>
           <div className="row"><button className="btn primary">Save areas</button></div>
         </form>
-      ) : null}
+      ) : null)}
 
-      {areaList.length > 0 && architect && (
+      {step === 2 && areaList.length > 0 && architect && (
         <section className="card col" style={{ gap: 10 }}>
           <div className="between" style={{ flexWrap: "wrap", gap: 8 }}>
             <h2 style={{ margin: 0 }}>2. Krama&apos;s options for these areas</h2>
@@ -156,14 +165,14 @@ export default async function StackPage({ params, searchParams }: { params: Prom
           </div>
           <p className="small muted" style={{ margin: 0 }}>Optional: you can skip this and type your own technologies in step 3. It uses your own AI tokens, and you confirm before anything is spent.</p>
           <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <AiRun projectId={id} task="architecture" label={rec?.areas?.length ? "Ask Krama again" : "Recommend technologies for these areas"} action={recommendStack.bind(null, id)} back={`${base}?tab=areas`} searchParams={searchParams} dialogKey="rec-areas" primary={!rec?.areas?.length} feedback={{ label: "Anything Krama should consider? (optional)", placeholder: "e.g. the team knows .NET; keep hosting on Azure", required: false }} />
+            <AiRun projectId={id} task="architecture" label={rec?.areas?.length ? "Ask Krama again" : "Recommend technologies for these areas"} action={recommendStack.bind(null, id)} back={`${base}?tab=areas&step=2`} searchParams={searchParams} dialogKey="rec-areas" primary={!rec?.areas?.length} feedback={{ label: "Anything Krama should consider? (optional)", placeholder: "e.g. the team knows .NET; keep hosting on Azure", required: false }} />
             {aiNote}
           </div>
           {rec?.areas?.length ? <span className="tiny muted">Options from {rec.model || rec.provider} on {fmtDay(rec.generatedAt)}, based on {basisText(rec.basis)}.</span> : null}
         </section>
       )}
 
-      {areaList.length > 0 && architect && (
+      {step === 3 && areaList.length > 0 && architect && (
         <form action={saveStackPicks.bind(null, id)} className="col" style={{ gap: 12 }}>
           <h2 style={{ margin: "4px 0 0" }}>3. Choose the technologies</h2>
           <p className="small muted" style={{ margin: 0 }}>Tick one or more options in each area, and add your own below each list (separate several with commas) when Krama&apos;s options do not cover what you need.</p>
@@ -203,7 +212,7 @@ export default async function StackPage({ params, searchParams }: { params: Prom
         </form>
       )}
 
-      {sel && areaList.length > 0 && (
+      {step === 4 && sel && areaList.length > 0 && (
         <section className="card col" style={{ gap: 10 }}>
           <div className="between" style={{ flexWrap: "wrap", gap: 8 }}>
             <h2 style={{ margin: 0 }}>4. Proposed technology stack</h2>
@@ -227,10 +236,12 @@ export default async function StackPage({ params, searchParams }: { params: Prom
           <span className="tiny muted">This stack is sent to Krama when it drafts the architecture and writes the code. For the guardrails pack, also choose the nearest Krama catalogue stack on the Tech stack tab.</span>
         </section>
       )}
+      {step === 4 && !(sel && areaList.length > 0) && <section className="card"><Empty>No areas chosen yet. Start with step 1.</Empty></section>}
     </>
   );
 
   const arch = ws?.architecture ?? null;
+  const diagramMode: "simple" | "detailed" = one(sp.view) === "simple" ? "simple" : "detailed";
   const list = (title: string, items: string[]) => items.length > 0 && (
     <section className="card col" style={{ gap: 6 }}><h3 style={{ margin: 0 }}>{title}</h3><ul className="small" style={{ margin: 0, paddingLeft: 18 }}>{items.map((x, i) => <li key={i}>{x}</li>)}</ul></section>
   );
@@ -266,8 +277,13 @@ export default async function StackPage({ params, searchParams }: { params: Prom
         <>
           <section className="card col" style={{ gap: 10 }}>
             <p style={{ margin: 0 }}>{arch.summary}</p>
-            <ArchDiagram arch={arch} />
-            <span className="tiny muted">Hover a box for what it does. Layers run from what the user touches (top) down to data and platform.</span>
+            <div className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <b className="small">Diagram:</b>
+              <Link className={`btn sm${diagramMode === "simple" ? " primary" : ""}`} href={`${base}?tab=architecture&view=simple`}>Simplified</Link>
+              <Link className={`btn sm${diagramMode === "detailed" ? " primary" : ""}`} href={`${base}?tab=architecture&view=detailed`}>Detailed</Link>
+            </div>
+            <ArchDiagram arch={arch} mode={diagramMode} />
+            <span className="tiny muted">{diagramMode === "simple" ? "One box per layer. Switch to Detailed for every component and connection." : "Hover a box for what it does."} Layers run from what the user touches (top) down to data and platform. The downloads include this diagram.</span>
           </section>
           <section className="card col" style={{ gap: 8 }}>
             <h3 style={{ margin: 0 }}>Components</h3>
@@ -324,7 +340,7 @@ export default async function StackPage({ params, searchParams }: { params: Prom
   return (
     <>
       <PageHead
-        eyebrow={`${p.name} · Build · domain ${DOMAIN_LABELS[p.domain]}${p.domainConfirmed ? ", confirmed by Tech Architect" : ", not yet confirmed"} · only Tech Architects can select or change the stack`}
+        eyebrow={`${p.name} · Build · ${DOMAIN_LABELS[p.domain]}${p.domainConfirmed ? "" : " (domain not confirmed)"}`}
         title="Tech stack and guardrails pack"
       >
         {packsRes.decisions[0] && <Chip tone="info">ADR-P{String(packsRes.decisions[0].number).padStart(2, "0")} recorded</Chip>}
@@ -477,6 +493,10 @@ export default async function StackPage({ params, searchParams }: { params: Prom
         )}
       </section>
 
+      </>
+      )}
+      {tab === "team" && (
+        <>
       <div className="grid2">
         <section className="card col">
           <h2>Architecture decisions</h2>
@@ -516,7 +536,7 @@ export default async function StackPage({ params, searchParams }: { params: Prom
           )}
         </section>
       </div>
-      </>
+        </>
       )}
       {tab === "architecture" && archView}
       {tab === "inputs" && inputsView}

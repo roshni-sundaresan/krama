@@ -10,9 +10,9 @@ import { AutoRefresh } from "@/components/nav";
 import { RunLog, RunProgress } from "@/components/run-progress";
 import { GuardrailCheckNote } from "@/components/guardrail-check";
 import { GuardrailRemediation } from "@/components/guardrail-remediation";
-import { IssuesTabs } from "@/components/issues-tabs";
+import { PageTabs } from "@/components/page-tabs";
 import { PendingButton } from "@/components/pending-button";
-import { DownloadMenu } from "@/components/menu";
+import { Menu } from "@/components/menu";
 import { Chip, Empty, Flash, NotFound, PageHead, one, type SP, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
 import { collectBrdBlockers } from "@/lib/brd-blockers";
@@ -156,7 +156,6 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
   const baseline = ((doc.generation as { issueBaseline?: { items?: { rule: string; refs: string[]; text: string }[] } } | null)?.issueBaseline?.items) ?? [];
   const nowKeys = new Set(checks.map((c) => `${c.rule}|${c.ref}`));
   const addressed = baseline.flatMap((b) => b.refs.map((ref) => ({ rule: b.rule, ref, text: b.text }))).filter((a) => !nowKeys.has(`${a.rule}|${a.ref}`));
-  const issuesView = one(sp.view) === "issues";
   const issuesPanel = (
     <>
       <GuardrailCheckNote check={(doc.generation as { guardrailCheck?: never } | null)?.guardrailCheck} doc={`BRD v${doc.version}`} />
@@ -295,6 +294,14 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
     </section>
   );
 
+  const view = one(sp.fb) === "1" ? "redraft" : (["issues", "approval", "redraft"].includes(one(sp.view) ?? "") ? one(sp.view)! : "doc");
+  const todoCount = draftsPending + qPending + otherBlock + gapsPending;
+  const dl = (label: string, path: string) => <a key={label} className="menu-item" role="menuitem" href={`/api/download?path=${encodeURIComponent(path)}`}>{label}</a>;
+  const sendButton = editable && can(user, "brd.submit") ? (
+    <AiRun projectId={id} task="audit" dialogKey="send-brd" label={doc.status === "CHANGES_REQUESTED" ? "Resubmit for approval" : "Send for approval"} title="Runs the Deep Audit, then sends the BRD to the approver you choose" action={submitBrd.bind(null, id, doc.id, `/projects/${id}/brd`)} back={`/projects/${id}/brd`} searchParams={searchParams}
+      fields={<ApproverSelect candidates={approval?.candidates ?? []} role="BA Lead" defaultId={approval?.history.find((h) => h.approver)?.approver?.id} />} />
+  ) : null;
+
   return (
     <>
       <PageHead
@@ -302,70 +309,100 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
         title={
           <span className="row" style={{ gap: 10 }}>
             BRD v{doc.version} <Chip tone={STATUS[doc.status]![1]}>{STATUS[doc.status]![0]}</Chip>
-            <Chip tone={blockers.total ? "block" : "ok"}>Block {blockers.total}</Chip>
-            <Chip tone={warnN ? "warn" : "ok"}>Warn {warnN}</Chip>
-            <Chip tone={openQ.length ? "info" : "ok"}>Open questions {openQ.length}</Chip>
+            {blockers.total > 0 && <Chip tone="block">{blockers.total} blocking</Chip>}
           </span>
         }
       >
-        <Link className="btn" href={`/projects/${id}/brd/view?doc=${doc.id}`}>Read full BRD</Link>
-        <DownloadMenu label="Download" items={[
-          { label: "BRD · Word", hint: ".docx", path: `/documents/${doc.id}/export?format=docx` },
-          { label: "BRD · PDF", hint: ".pdf", path: `/documents/${doc.id}/export?format=pdf` },
-          { label: "BRD · Markdown", hint: ".md", path: `/documents/${doc.id}/export?format=md` },
-          ...(fsd ? [
-            { label: "FSD · Word", hint: ".docx", path: `/fsd/${fsd.id}/export?format=docx` },
-            { label: "FSD · PDF", hint: ".pdf", path: `/fsd/${fsd.id}/export?format=pdf` },
-            { label: "BRD + FSD · Word", hint: ".zip", path: `/projects/${id}/documents/bundle?format=docx` },
-            { label: "BRD + FSD · PDF", hint: ".zip", path: `/projects/${id}/documents/bundle?format=pdf` },
-          ] : []),
-        ]} />
-        {editor && (
-          <AiRun projectId={id} task="brd" dialogKey="brd-quick" label="Quick redraft (BRD only)" primary={false} action={startQuickDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} title="Fastest: requirements and the BRD only, no client-question pass and no FSD; this version stays in the history" />
-        )}
-        {editor && (
-          <AiRun projectId={id} task="brd" label="Regenerate BRD + FSD" primary={false} action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} title={editable ? "Writes a new BRD and FSD version from the intake pack; this version stays in the history" : `BRD v${doc.version} is ${doc.status.toLowerCase().replace(/_/g, " ")}: a new draft version is written; ${doc.status === "IN_REVIEW" ? "the review is withdrawn" : "this version stays in force until the new one is approved"}`} />
-        )}
-        {editable && can(user, "brd.submit") && (
-          <AiRun projectId={id} task="audit" dialogKey="send-brd" label={doc.status === "CHANGES_REQUESTED" ? "Resubmit for approval" : "Send for approval"} title="Runs the Deep Audit, then sends the BRD to the approver you choose" action={submitBrd.bind(null, id, doc.id, `/projects/${id}/brd`)} back={`/projects/${id}/brd`} searchParams={searchParams}
-            fields={<ApproverSelect candidates={approval?.candidates ?? []} role="BA Lead" defaultId={approval?.history.find((h) => h.approver)?.approver?.id} />} />
-        )}
+        {sendButton}
         {!editable && <Link href={`/projects/${id}/approvals#BRD`} className="btn primary">Approval page</Link>}
+        <Menu label={<>More <span className="caret">▾</span></>}>
+          <Link className="menu-item" role="menuitem" href={`/projects/${id}/brd/view?doc=${doc.id}`}>Read full BRD</Link>
+          {dl("BRD · Word", `/documents/${doc.id}/export?format=docx`)}
+          {dl("BRD · PDF", `/documents/${doc.id}/export?format=pdf`)}
+          {dl("BRD · Markdown", `/documents/${doc.id}/export?format=md`)}
+          {fsd && dl("FSD · Word", `/fsd/${fsd.id}/export?format=docx`)}
+          {fsd && dl("FSD · PDF", `/fsd/${fsd.id}/export?format=pdf`)}
+          {fsd && dl("BRD + FSD · Word (zip)", `/projects/${id}/documents/bundle?format=docx`)}
+          {fsd && dl("BRD + FSD · PDF (zip)", `/projects/${id}/documents/bundle?format=pdf`)}
+        </Menu>
       </PageHead>
       <Flash searchParams={searchParams} />
       <ApprovalStatusNote projectId={id} item={approval} />
-      <IssuesTabs base={back} active={issuesView ? "issues" : "doc"} blocking={blockers.total} fix={{ href: fixHref, count: blockers.total }} />
-      {issuesView && issuesPanel}
-      {!issuesView && todoCard}
-      {!issuesView && (
+      <PageTabs base={`/projects/${id}/brd`} active={view} tabs={[
+        { key: "doc", label: "Content" },
+        { key: "issues", label: "Blocking issues", count: blockers.total },
+        { key: "approval", label: "Approval" },
+        { key: "redraft", label: "Redraft and history" },
+      ]} />
+
+      {view === "issues" && (
+        <>
+          {todoCard}
+          {issuesPanel}
+        </>
+      )}
+
+      {view === "approval" && (
+        <section className="col" style={{ gap: 12, maxWidth: 820 }}>
+          {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>BA Lead comments:</b> {doc.reviewNote}</div>}
+          <div className="card col" style={{ gap: 8 }}>
+            <h2 style={{ margin: 0 }}>Where this BRD stands</h2>
+            <p className="small" style={{ margin: 0 }}>Status: <b>{STATUS[doc.status]![0]}</b>. {blockers.total ? <>{blockers.total} blocking issue{blockers.total === 1 ? "" : "s"} must be cleared before it can be sent. <Link href={`/projects/${id}/brd?view=issues`}>Fix them</Link>.</> : "Nothing is blocking it."}</p>
+            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+              {sendButton}
+              <Link className="btn" href={`/projects/${id}/approvals#BRD`}>Open the approvals page</Link>
+            </div>
+          </div>
+          {fsd ? (
+            <div className="notice ok between" style={{ gap: 8 }}>
+              <span className="small">FSD v{fsd.version} is drafted alongside this BRD ({fsd.content.functions.length} functions, {fsd.content.screens.length} screens, from BRD v{fsd.content.brdVersion}).{fws?.brdNewer ? " The BRD has changed since; redraft it from the FSD page." : ""}</span>
+              <Link href={`/projects/${id}/fsd`} className="btn sm">Open FSD</Link>
+            </div>
+          ) : can(user, "fsd.draft") ? (
+            <div className="notice warn between" style={{ gap: 8 }}>
+              <span className="small">{run?.status === "PAUSED" ? "Drafting was paused after the BRD was written; the FSD is not written yet." : "No FSD yet. Krama drafts it from this BRD so both move forward together."}</span>
+              <AiRun projectId={id} task="fsd" dialogKey="fsd-resume" label={run?.status === "PAUSED" ? "Resume: write the FSD" : "Draft FSD now"} action={draftFsdAction.bind(null, id)} back={`/projects/${id}/brd?view=approval`} searchParams={searchParams} />
+            </div>
+          ) : null}
+        </section>
+      )}
+
+      {view === "redraft" && (
+        <section className="col" style={{ gap: 12, maxWidth: 820 }}>
+          <div className="card col" style={{ gap: 8 }}>
+            <h2 style={{ margin: 0 }}>Versions</h2>
+            <p className="small" style={{ margin: 0 }}>{engineNote} This version: {doc.generation?.provider && doc.generation.provider !== "stub" && doc.generation.provider !== "krama-rules" ? `${doc.generation.provider} (${doc.generation.model})` : "placeholder rules"}. Drafted {fmtDate(doc.generation?.generatedAt ?? doc.createdAt)} from {sources.length} masked source{sources.length === 1 ? "" : "s"}.</p>
+            <p className="small" style={{ margin: 0 }}>Versions: {ws.versions.filter((v) => v.status !== "DRAFTING").map((v, i) => <span key={v.id}>{i ? ", " : ""}<Link href={`/projects/${id}/brd/view?doc=${v.id}`}>v{v.version}</Link></span>)}.</p>
+          </div>
+          {editor && (
+            <div className="card col" style={{ gap: 10 }}>
+              <h2 style={{ margin: 0 }}>Request changes or add requirements</h2>
+              <p className="small muted" style={{ margin: 0 }}>A new BRD version is written with your request and the FSD is redrafted to match. The request is saved in the intake pack as a note and this version stays in the history.</p>
+              <AiRun projectId={id} task="brd" dialogKey="brd-feedback" label="Apply changes and regenerate BRD + FSD" action={startDraft.bind(null, id)} back={`/projects/${id}/brd?view=redraft`} searchParams={searchParams}
+                feedback={{ label: "What should change", placeholder: "For example: customers can save an application as a draft for 30 days; add a Credit Manager approval above ₹10 lakh; remove the SMS notification requirement.", required: true }} />
+            </div>
+          )}
+          {editor && (
+            <div className="card col" style={{ gap: 8 }}>
+              <h2 style={{ margin: 0 }}>Start again from the intake pack</h2>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <AiRun projectId={id} task="brd" dialogKey="brd-quick" label="Quick redraft (BRD only)" primary={false} action={startQuickDraft.bind(null, id)} back={`/projects/${id}/brd?view=redraft`} searchParams={searchParams} title="Fastest: requirements and the BRD only, no client-question pass and no FSD; this version stays in the history" />
+                <AiRun projectId={id} task="brd" label="Regenerate BRD + FSD" primary={false} action={startDraft.bind(null, id)} back={`/projects/${id}/brd?view=redraft`} searchParams={searchParams} title={editable ? "Writes a new BRD and FSD version from the intake pack; this version stays in the history" : `BRD v${doc.version} is ${doc.status.toLowerCase().replace(/_/g, " ")}: a new draft version is written; ${doc.status === "IN_REVIEW" ? "the review is withdrawn" : "this version stays in force until the new one is approved"}`} />
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {view === "doc" && (
         <>
       <WorkflowSteps projectId={id} active="brd" />
-      {(fsd ? (
-        <div className="notice ok between" style={{ gap: 8 }}>
-          <span>FSD v{fsd.version} is drafted alongside this BRD ({fsd.content.functions.length} functions, {fsd.content.screens.length} screens, from BRD v{fsd.content.brdVersion}).{fws?.brdNewer ? " The BRD has changed since; redraft it from the FSD page." : ""} Download both from <b>Download</b>.</span>
-          <Link href={`/projects/${id}/fsd`} className="btn sm">Open FSD</Link>
-        </div>
-      ) : can(user, "fsd.draft") ? (
-        <div className="notice warn between" style={{ gap: 8 }}>
-          <span>{run?.status === "PAUSED" ? "Drafting was paused after the BRD was written; the FSD is not written yet. Resume to write it (change the model first if you like)." : "No FSD yet. Krama drafts it from this BRD so both move forward together."}</span>
-          <AiRun projectId={id} task="fsd" dialogKey="fsd-resume" label={run?.status === "PAUSED" ? "Resume: write the FSD" : "Draft FSD now"} action={draftFsdAction.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams} />
-        </div>
-      ) : null)}
-      {editable && (
-        <div className="notice between" style={{ gap: 8 }}>
-          <span className="small">{engineNote} This version: {doc.generation?.provider && doc.generation.provider !== "stub" && doc.generation.provider !== "krama-rules" ? `${doc.generation.provider} (${doc.generation.model})` : "placeholder rules"}. Versions: {ws.versions.filter((v) => v.status !== "DRAFTING").map((v, i) => <span key={v.id}>{i ? ", " : ""}<Link href={`/projects/${id}/brd/view?doc=${v.id}`}>v{v.version}</Link></span>)}.</span>
+      {editable && todoCount > 0 && (
+        <div className="notice warn between" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <span className="small"><b>{todoCount} thing{todoCount === 1 ? "" : "s"} to do before this BRD can be sent for approval.</b></span>
+          <Link className="btn sm primary" href={`/projects/${id}/brd?view=issues#todo`}>Open the to-do list</Link>
         </div>
       )}
-      {editor && (
-        <details className="card col" style={{ gap: 10 }} open={(await searchParams).fb === "1"}>
-          <summary style={{ cursor: "pointer" }}><b>Request changes or add requirements</b> <span className="small muted">— a new BRD version is written with them, and the FSD is redrafted to match</span></summary>
-          <p className="small muted" style={{ margin: 0 }}>Your request is saved in the intake pack as a note (so later versions keep it) and given to the AI as the change request for this version. This version stays in the history.</p>
-          <AiRun projectId={id} task="brd" dialogKey="brd-feedback" label="Apply changes and regenerate BRD + FSD" action={startDraft.bind(null, id)} back={`/projects/${id}/brd`} searchParams={searchParams}
-            feedback={{ label: "What should change", placeholder: "For example: customers can save an application as a draft for 30 days; add a Credit Manager approval above ₹10 lakh; remove the SMS notification requirement.", required: true }} />
-        </details>
-      )}
-      {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>BA Lead comments:</b> {doc.reviewNote}</div>}
-
       <div style={{ display: "grid", gridTemplateColumns: "230px minmax(0,1fr) 320px", gap: 20, alignItems: "start" }} className="brdgrid">
         <nav className="card" aria-label="BRD sections" style={{ padding: 12, position: "sticky", top: 12 }}>
           <div className="tiny muted" style={{ fontWeight: 600, padding: "0 8px 8px", letterSpacing: ".06em" }}>{content.sections.length} SECTIONS</div>
@@ -451,9 +488,13 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
 
         <aside className="card col" style={{ position: "sticky", top: 12 }}>
           <div className="between"><h2>Lens findings</h2><span className="tiny muted">{sectionFindings.length ? "This section" : "Whole BRD"}</span></div>
-          <p className="tiny muted" style={{ margin: 0 }}>Each gap becomes a question for the client with a proposed default.</p>
-          {lensList.length === 0 && <Empty>No lens findings.</Empty>}
-          {lensList.map((f) => <FindingCard key={f.id} f={f} editable={editable} action={findingAction.bind(null, id, f.id, back)} />)}
+                    {lensList.length === 0 && <Empty>No lens findings.</Empty>}
+          {lensList.length > 0 && (
+            <details open={lensList.some((f) => f.status === "OPEN") && lensList.length <= 3}>
+              <summary className="small" style={{ cursor: "pointer", fontWeight: 600 }}>{lensList.filter((f) => f.status === "OPEN").length} open of {lensList.length} question{lensList.length === 1 ? "" : "s"}</summary>
+              <div className="col" style={{ gap: 10, marginTop: 8 }}>{lensList.map((f) => <FindingCard key={f.id} f={f} editable={editable} action={findingAction.bind(null, id, f.id, back)} />)}</div>
+            </details>
+          )}
           {byCode.size > 0 && checks.length > 0 && (
             <details>
               <summary className="small" style={{ cursor: "pointer", fontWeight: 600 }}>Guardrail checks ({checks.length})</summary>
@@ -465,9 +506,9 @@ export default async function BrdPage({ params, searchParams }: { params: Promis
           <p className="tiny muted" style={{ margin: 0 }}>Drafted {fmtDate(doc.generation?.generatedAt ?? doc.createdAt)} from {sources.length} masked source{sources.length === 1 ? "" : "s"}.</p>
         </aside>
       </div>
-      <ChatPanel projectId={id} page="brd" path={`/projects/${id}/brd`} />
         </>
       )}
+      <ChatPanel projectId={id} page="brd" path={`/projects/${id}/brd`} />
     </>
   );
 }

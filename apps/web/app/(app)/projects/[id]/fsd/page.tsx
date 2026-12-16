@@ -5,7 +5,7 @@ import { outOfScope } from "@/components/scope";
 import { AiRun } from "@/components/ai-run";
 import { GuardrailCheckNote } from "@/components/guardrail-check";
 import { GuardrailRemediation } from "@/components/guardrail-remediation";
-import { BlockedNote, IssuesTabs } from "@/components/issues-tabs";
+import { PageTabs } from "@/components/page-tabs";
 import { PendingButton } from "@/components/pending-button";
 import { WorkflowSteps } from "@/components/workflow-steps";
 import { FSD_REVIEW_ROLES, type FsdContent, type GuardrailCheck } from "@krama/shared";
@@ -28,7 +28,7 @@ import {
   signoffFsd,
   submitFsd,
 } from "@/app/actions";
-import { DownloadMenu, wordPdf } from "@/components/menu";
+import { Menu } from "@/components/menu";
 import { Chip, Flash, NotFound, PageHead, one, type SP, type Tone } from "@/components/ui";
 import { load } from "@/lib/api";
 import { can, requireUser } from "@/lib/session";
@@ -103,7 +103,7 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
   const allOk = ws.reviews.every((r) => r.verdict === "OK");
   const [statusLabel, statusTone] = STATUS[doc.status] ?? [doc.status, "grey"];
 
-  const issuesView = one((await searchParams).view) === "issues";
+  const sp = await searchParams;
   const base = `/projects/${id}/fsd?t=${tab}`;
   const issuesPanel = (
     <>
@@ -181,6 +181,11 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
     </>
   );
 
+  const view = ["issues", "approval", "redraft"].includes(one(sp.view) ?? "") ? one(sp.view)! : "doc";
+  const expand = one(sp.x) === "1";
+  const dl = (label: string, path: string) => <a key={label} className="menu-item" role="menuitem" href={`/api/download?path=${encodeURIComponent(path)}`}>{label}</a>;
+  const brdOpen = brd && !["APPROVED", "CLIENT_SIGNED_OFF"].includes(brd.status ?? "");
+
   return (
     <>
       <PageHead
@@ -188,59 +193,150 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
         title={
           <span className="row" style={{ gap: 10 }}>
             FSD v{doc.version} <Chip tone={statusTone}>{statusLabel}</Chip>
-            <Chip tone={blocks.length ? "block" : "ok"}>Block {blocks.length}</Chip>
-            <Chip tone={warns.length ? "warn" : "ok"}>Warn {warns.length}</Chip>
+            {blocks.length > 0 && <Chip tone="block">{blocks.length} blocking</Chip>}
           </span>
         }
       >
-        <Link className="btn" href={`/projects/${id}/fsd/view?doc=${doc.id}`}>Read full FSD</Link>
-        <DownloadMenu label="Download" items={[...wordPdf(`/fsd/${doc.id}/export`), { label: "Markdown", hint: ".md", path: `/fsd/${doc.id}/export?format=md` }, { label: "BRD + FSD · Word", hint: ".zip", path: `/projects/${id}/documents/bundle?format=docx` }, { label: "BRD + FSD · PDF", hint: ".zip", path: `/projects/${id}/documents/bundle?format=pdf` }]} />
-        {can(user, "fsd.draft") && <AiRun projectId={id} task="fsd" dialogKey="fsd-redraft" label={`Regenerate from BRD v${brd?.version ?? c.brdVersion}`} primary={false} action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd`} searchParams={searchParams} title="Writes a new FSD version from the latest BRD; this draft stays in the version history" />}
-        <Link className="btn" href={`/projects/${id}/approvals#FSD`}>Approval page</Link>
+        <Link className="btn primary" href={`/projects/${id}/fsd?view=approval`}>{editable ? "Send for approval" : "Approval"}</Link>
+        <Menu label={<>More <span className="caret">▾</span></>}>
+          <Link className="menu-item" role="menuitem" href={`/projects/${id}/fsd/view?doc=${doc.id}`}>Read full FSD</Link>
+          {dl("FSD · Word", `/fsd/${doc.id}/export?format=docx`)}
+          {dl("FSD · PDF", `/fsd/${doc.id}/export?format=pdf`)}
+          {dl("FSD · Markdown", `/fsd/${doc.id}/export?format=md`)}
+          {dl("BRD + FSD · Word (zip)", `/projects/${id}/documents/bundle?format=docx`)}
+          {dl("BRD + FSD · PDF (zip)", `/projects/${id}/documents/bundle?format=pdf`)}
+        </Menu>
       </PageHead>
-      <WorkflowSteps projectId={id} active="fsd" />
-      <p className="muted" style={{ margin: "-10px 0 0" }}>Built from BRD v{c.brdVersion}. {c.functions.length} functions · {c.screens.length} screens · {c.validations.length} validations · {c.integrations.length} integrations.</p>
       <Flash searchParams={searchParams} />
       <ApprovalStatusNote projectId={id} item={approval} />
-      <IssuesTabs base={base} active={issuesView ? "issues" : "doc"} blocking={blocks.length} />
-      {issuesView && issuesPanel}
-      {!issuesView && <BlockedNote base={base} blocking={blocks.length} what="FSD" />}
-      {!issuesView && (
-        <>
-      {editable && <SendForApprovalInline item={approval} action={submitFsd.bind(null, id, doc.id)} blockedHref={`${base}&view=issues`} blocked={blocks.length ? `Clear the ${blocks.length} blocking rule${blocks.length === 1 ? "" : "s"} first` : undefined} />}
-      {ws.brdNewer && can(user, "fsd.draft") && (doc.status === "DRAFT" || doc.status === "CHANGES_REQUESTED") && (
-        <div className="notice warn between" style={{ gap: 8 }}>
-          <span>BRD v{brd?.version} is newer than the BRD this FSD was drafted from (v{doc.content.brdVersion}). Regenerate the FSD (button above) to bring in the BRD changes; this version stays in the history.</span>
-        </div>
-      )}
-      {brd && !["APPROVED", "CLIENT_SIGNED_OFF"].includes(brd.status ?? "") && (
-        <div className="notice warn between" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <span className="small"><b>This FSD cannot be approved yet:</b> BRD v{brd.version} is {(brd.status ?? "draft").replace(/_/g, " ").toLowerCase()}. The FSD is approved after the BRD it is built from. {brd.status === "IN_REVIEW" ? "The BA Lead needs to approve the BRD." : "Fix what is blocking the BRD and send it for approval."}</span>
-          <Link className="btn sm primary" href={brd.status === "IN_REVIEW" ? `/projects/${id}/approvals#BRD` : `/projects/${id}/brd/fix`}>{brd.status === "IN_REVIEW" ? "Go to the BRD approval" : "Show me what to fix in the BRD"}</Link>
-        </div>
-      )}
-      {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
-      <p className="small muted" style={{ margin: 0 }}>
-        {c.functions.length} functions · versions: {ws.versions.map((v, i) => <span key={v.id}>{i ? ", " : ""}<Link href={`/projects/${id}/fsd/view?doc=${v.id}`}>v{v.version}</Link></span>)}
-        {" · "}{ws.engine && ws.engine.provider !== "rules" ? <>AI: {ws.engine.providerLabel} ({ws.engine.model})</> : <>AI: placeholder rules (<Link href="/profile#ai">add a key</Link> to write the FSD with AI)</>}
-      </p>
-      {c.functions.length === 0 && <div className="notice warn">This FSD has no functions because BRD v{c.brdVersion} has no functional requirements yet. Add requirements to the intake pack or the BRD, then regenerate.</div>}
-      {can(user, "fsd.draft") && (
-        <details className="card col" style={{ gap: 10 }}>
-          <summary style={{ cursor: "pointer" }}><b>Request changes to the FSD</b> <span className="small muted">— functional requirements, screens, workflows or technical details</span></summary>
-          <AiRun projectId={id} task="fsd" dialogKey="fsd-feedback" label="Apply changes and regenerate FSD" action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd`} searchParams={searchParams}
-            feedback={{ label: "What should change", placeholder: "For example: add a screen to upload KYC documents with PDF/JPG up to 5 MB; the approver role is Credit Manager, not Branch Head; add an error message when the PAN service is down.", required: true }} />
-        </details>
-      )}
-      {editable && unconfirmed > 0 && <div className="notice warn">{unconfirmed} AI-drafted function{unconfirmed === 1 ? "" : "s"} still need a BA to confirm {unconfirmed === 1 ? "it" : "them"} (FSD-G13).</div>}
+      <PageTabs base={`/projects/${id}/fsd`} active={view} tabs={[
+        { key: "doc", label: "Content" },
+        { key: "issues", label: "Blocking issues", count: blocks.length },
+        { key: "approval", label: "Approval and reviews" },
+        { key: "redraft", label: "Redraft and history" },
+      ]} />
 
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 320px", gap: 20, alignItems: "start" }} className="brdgrid">
-        <section className="col" style={{ gap: 16 }}>
+      {view === "issues" && issuesPanel}
+
+      {view === "approval" && (
+        <section className="col" style={{ gap: 12, maxWidth: 820 }}>
+          {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
+          {brdOpen && (
+            <div className="notice warn between" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <span className="small"><b>This FSD cannot be approved yet:</b> BRD v{brd.version} is {(brd.status ?? "draft").replace(/_/g, " ").toLowerCase()}. The FSD is approved after the BRD it is built from.</span>
+              <Link className="btn sm primary" href={brd.status === "IN_REVIEW" ? `/projects/${id}/approvals#BRD` : `/projects/${id}/brd/fix`}>{brd.status === "IN_REVIEW" ? "Go to the BRD approval" : "Show me what to fix in the BRD"}</Link>
+            </div>
+          )}
+          {blocks.length > 0 && <div className="notice warn small"><b>{blocks.length} blocking rule{blocks.length === 1 ? "" : "s"} stop this FSD being sent.</b> <Link href={`${base}&view=issues`}>Fix them</Link>.</div>}
+          {editable && <SendForApprovalInline item={approval} action={submitFsd.bind(null, id, doc.id)} blockedHref={`${base}&view=issues`} blocked={blocks.length ? `Clear the ${blocks.length} blocking rule${blocks.length === 1 ? "" : "s"} first` : undefined} />}
+          
+
+          <section className="card col">
+            <h2>Reviews</h2>
+            {ws.reviews.map((r) => (
+              <div key={r.role} className="between small">
+                <span>{r.label.split(" (")[0]}{r.reviewer ? <span className="tiny muted"> · {r.reviewer}</span> : null}</span>
+                <Chip tone={r.verdict === "OK" ? "ok" : r.verdict === "CHANGES" ? "warn" : "grey"}>{r.verdict === "OK" ? "OK" : r.verdict === "CHANGES" ? "Changes" : "Waiting"}</Chip>
+              </div>
+            ))}
+            {doc.status === "IN_REVIEW" && myReviewRole && can(user, "fsd.review") && (
+              <form action={reviewFsd.bind(null, id, doc.id)} className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+                {superAdmin && (
+                  <label className="f">Review as (Super Admin)
+                    <select name="role" className="input" defaultValue={FSD_REVIEW_ROLES.find((r) => user.roles.includes(r)) ?? ws.reviews.find((r) => r.verdict !== "OK")?.role ?? FSD_REVIEW_ROLES[0]}>
+                      {ws.reviews.map((r) => <option key={r.role} value={r.role}>{r.label.split(" (")[0]}</option>)}
+                    </select>
+                  </label>
+                )}
+                <label className="f">Your review note (needed for changes)<textarea name="note" className="input" rows={2} /></label>
+                <div className="row" style={{ gap: 8 }}>
+                  <button className="btn sm primary" name="verdict" value="OK">Mark OK</button>
+                  <button className="btn sm" name="verdict" value="CHANGES">Request changes</button>
+                </div>
+              </form>
+            )}
+            {doc.status === "IN_REVIEW" && approval?.can.decide && (
+              <form action={decideFsd.bind(null, id, doc.id)} className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+                <span className="small"><b>{approval.can.decideAs === "SELF" ? "Approve your own FSD (self-approval)" : approval.can.decideAs === "SUPER_ADMIN" ? "Decide as Super Admin" : "BA Lead decision"}</b>{!allOk && <span className="tiny muted"> · not every reviewer has said OK; their reviews are advice</span>}</span>
+                <textarea name="note" className="input" rows={2} placeholder="Comments (needed when requesting rework)" />
+                <div className="row" style={{ gap: 8 }}>
+                  <button className="btn sm primary" name="decision" value="APPROVE">Approve FSD</button>
+                  <button className="btn sm" name="decision" value="CHANGES">Request rework</button>
+                </div>
+              </form>
+            )}
+            {doc.status === "IN_REVIEW" && !approval?.can.decide && <p className="tiny muted" style={{ margin: 0 }}>Waiting for {approval?.document?.approver?.name ?? "the BA Lead"} to decide.</p>}
+          </section>
+
+          {(doc.status === "APPROVED" || doc.status === "CLIENT_SIGNED_OFF") && (
+            <section className="card col">
+              <h2>Client sign-off</h2>
+              {ws.signoff ? (
+                <p className="small" style={{ margin: 0 }}>Signed off by {ws.signoff.signedByName} on {ws.signoff.signedOn}. UI/UX design and API specification are open.</p>
+              ) : can(user, "client.approve") ? (
+                <form action={signoffFsd.bind(null, id, doc.id)} className="col" style={{ gap: 8 }}>
+                  <span className="tiny muted">Named owner: {p.clientSignoffOwner}</span>
+                  <label className="f">Signed by (name)<input name="signedByName" className="input" required minLength={2} /></label>
+                  <label className="f">Their email<input name="signedByEmail" type="email" className="input" required /></label>
+                  <label className="f">Date signed<input name="signedOn" type="date" className="input" required /></label>
+                  <label className="f">Evidence (optional)<input name="evidence" type="file" className="small" /></label>
+                  <label className="f">Comments (optional)<textarea name="note" className="input" rows={2} /></label>
+                  <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Record client approval</button>
+                </form>
+              ) : <p className="small muted" style={{ margin: 0 }}>Waiting for the BA Lead to record the client&apos;s approval.</p>}
+            </section>
+          )}
+
+          <Link className="btn" href={`/projects/${id}/approvals#FSD`} style={{ alignSelf: "flex-start" }}>Open the approvals page</Link>
+        </section>
+      )}
+
+      {view === "redraft" && (
+        <section className="col" style={{ gap: 12, maxWidth: 820 }}>
+          <div className="card col" style={{ gap: 8 }}>
+            <h2 style={{ margin: 0 }}>Versions</h2>
+            <p className="small" style={{ margin: 0 }}>Built from BRD v{c.brdVersion}. {c.functions.length} functions · {c.screens.length} screens · {c.validations.length} validations · {c.integrations.length} integrations.</p>
+            <p className="small" style={{ margin: 0 }}>Versions: {ws.versions.map((v, i) => <span key={v.id}>{i ? ", " : ""}<Link href={`/projects/${id}/fsd/view?doc=${v.id}`}>v{v.version}</Link></span>)}. {ws.engine && ws.engine.provider !== "rules" ? <>AI: {ws.engine.providerLabel} ({ws.engine.model})</> : <>AI: placeholder rules (<Link href="/profile#ai">add a key</Link> to write the FSD with AI)</>}</p>
+          </div>
+          {ws.brdNewer && <div className="notice warn small">BRD v{brd?.version} is newer than the BRD this FSD was drafted from (v{doc.content.brdVersion}). Regenerate below to bring in the BRD changes; this version stays in the history.</div>}
+          {can(user, "fsd.draft") && (
+            <>
+              <div className="card col" style={{ gap: 10 }}>
+                <h2 style={{ margin: 0 }}>Request changes to the FSD</h2>
+                <p className="small muted" style={{ margin: 0 }}>Functional requirements, screens, workflows or technical details.</p>
+                <AiRun projectId={id} task="fsd" dialogKey="fsd-feedback" label="Apply changes and regenerate FSD" action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd?view=redraft`} searchParams={searchParams}
+                  feedback={{ label: "What should change", placeholder: "For example: add a screen to upload KYC documents with PDF/JPG up to 5 MB; the approver role is Credit Manager, not Branch Head; add an error message when the PAN service is down.", required: true }} />
+              </div>
+              <div className="card col" style={{ gap: 8 }}>
+                <h2 style={{ margin: 0 }}>Start again from the BRD</h2>
+                <div><AiRun projectId={id} task="fsd" dialogKey="fsd-redraft" label={`Regenerate from BRD v${brd?.version ?? c.brdVersion}`} primary={false} action={draftFsdAction.bind(null, id)} back={`/projects/${id}/fsd?view=redraft`} searchParams={searchParams} title="Writes a new FSD version from the latest BRD; this draft stays in the version history" /></div>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {view === "doc" && (
+        <>
+      <WorkflowSteps projectId={id} active="fsd" />
+      {c.functions.length === 0 && <div className="notice warn">This FSD has no functions because BRD v{c.brdVersion} has no functional requirements yet. Add requirements to the intake pack or the BRD, then regenerate.</div>}
+      {ws.brdNewer && can(user, "fsd.draft") && <div className="notice warn small">The BRD has changed since this FSD was drafted. <Link href={`/projects/${id}/fsd?view=redraft`}>Regenerate it</Link>.</div>}
+      {editable && unconfirmed > 0 && <div className="notice warn small">{unconfirmed} AI-drafted function{unconfirmed === 1 ? "" : "s"} still need a BA to confirm {unconfirmed === 1 ? "it" : "them"} (FSD-G13). Open a function and use Save and confirm, or confirm all on the Functions tab.</div>}
+      {blocks.length > 0 && <div className="notice warn between" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}><span className="small"><b>{blocks.length} blocking issue{blocks.length === 1 ? "" : "s"}</b> stop this FSD being sent for approval.</span><Link className="btn sm primary" href={`${base}&view=issues`}>Fix them</Link></div>}
+      <div>
+        <section className="col" style={{ gap: 12 }}>
           <div className="tabs" role="tablist" aria-label="FSD parts">
             {TABS.map(([k, label]) => (
               <Link key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? "on" : ""}`} href={`/projects/${id}/fsd?t=${k}`}>{label}</Link>
             ))}
           </div>
+
+          {(tab === "functions" || tab === "screens") && (
+            <div className="between small" style={{ marginBottom: -4 }}>
+              <span className="muted">{tab === "functions" ? c.functions.length : c.screens.length} {tab}. Click one to open it.</span>
+              <Link href={`/projects/${id}/fsd?t=${tab}${expand ? "" : "&x=1"}`}>{expand ? "Collapse all" : "Expand all"}</Link>
+            </div>
+          )}
 
           {tab === "functions" && (
             <>
@@ -248,14 +344,15 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
                 <form id="confirm-fns" action={confirmAllFsd.bind(null, id, doc.id)} style={{ alignSelf: "flex-end" }}><button className="btn sm">Confirm all functions</button></form>
               )}
               {c.functions.map((f) => (
-                <article key={f.id} id={f.id} className="card col" style={{ gap: 8, borderColor: f.aiDrafted && !f.confirmed ? "var(--ai-border)" : undefined }}>
-                  <div className="between">
-                    <h3>{f.id} · {f.title}</h3>
+                <details key={f.id} id={f.id} open={expand} className="card" style={{ borderColor: f.aiDrafted && !f.confirmed ? "var(--ai-border)" : undefined, padding: "12px 16px" }}>
+                  <summary className="between" style={{ cursor: "pointer", gap: 8 }}>
+                    <h3 style={{ fontSize: 15 }}>{f.id} · {f.title}</h3>
                     <span className="row" style={{ gap: 6 }}>
                       {f.brdIds.map((b) => <Chip key={b} tone="info">{b}</Chip>)}
                       {f.aiDrafted && !f.confirmed ? <Chip tone="warn">AI-drafted</Chip> : <Chip tone="ok">Confirmed</Chip>}
                     </span>
-                  </div>
+                  </summary>
+                  <div className="col" style={{ gap: 8, marginTop: 10 }}>
                   <p className="small" style={{ margin: 0 }}><b>Trigger:</b> {f.trigger || "—"} · <b>Roles:</b> {f.roles.join(", ") || <span style={{ color: "var(--danger)" }}>none (FSD-G08)</span>}</p>
                   <ol className="small" style={{ margin: 0, paddingLeft: 18 }}>{f.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
                   <p className="small" style={{ margin: 0 }}><b>Outcome:</b> {f.outcome || "—"}</p>
@@ -280,17 +377,19 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
                       </form>
                     </details>
                   )}
-                </article>
+                  </div>
+                </details>
               ))}
             </>
           )}
 
           {tab === "screens" && c.screens.map((s) => (
-            <article key={s.id} id={s.id} className="card col" style={{ gap: 8 }}>
-              <div className="between">
-                <h3>{s.id} · {s.title}</h3>
+            <details key={s.id} id={s.id} open={expand} className="card" style={{ padding: "12px 16px" }}>
+              <summary className="between" style={{ cursor: "pointer", gap: 8 }}>
+                <h3 style={{ fontSize: 15 }}>{s.id} · {s.title}</h3>
                 <span className="row" style={{ gap: 6 }}>{s.functionIds.map((x) => <Chip key={x} tone="info">{x}</Chip>)}</span>
-              </div>
+              </summary>
+              <div className="col" style={{ gap: 8, marginTop: 10 }}>
               <p className="small" style={{ margin: 0 }}><b>States:</b> {s.states.join(", ")}</p>
               <DesignRef s={s} projectId={id} docId={doc.id} tab={tab} kr={ws.kramaDesigns?.[s.id]} editable={editable} />
               {s.fields.length ? (
@@ -313,7 +412,8 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
                   </form>
                 </details>
               )}
-            </article>
+              </div>
+            </details>
           ))}
 
           {tab === "validations" && (
@@ -372,69 +472,10 @@ export default async function FsdPage({ params, searchParams }: { params: Promis
             </section>
           )}
         </section>
-
-        <aside className="col" style={{ gap: 16 }}>
-
-          <section className="card col">
-            <h2>Reviews</h2>
-            {ws.reviews.map((r) => (
-              <div key={r.role} className="between small">
-                <span>{r.label.split(" (")[0]}{r.reviewer ? <span className="tiny muted"> · {r.reviewer}</span> : null}</span>
-                <Chip tone={r.verdict === "OK" ? "ok" : r.verdict === "CHANGES" ? "warn" : "grey"}>{r.verdict === "OK" ? "OK" : r.verdict === "CHANGES" ? "Changes" : "Waiting"}</Chip>
-              </div>
-            ))}
-            {doc.status === "IN_REVIEW" && myReviewRole && can(user, "fsd.review") && (
-              <form action={reviewFsd.bind(null, id, doc.id)} className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-                {superAdmin && (
-                  <label className="f">Review as (Super Admin)
-                    <select name="role" className="input" defaultValue={FSD_REVIEW_ROLES.find((r) => user.roles.includes(r)) ?? ws.reviews.find((r) => r.verdict !== "OK")?.role ?? FSD_REVIEW_ROLES[0]}>
-                      {ws.reviews.map((r) => <option key={r.role} value={r.role}>{r.label.split(" (")[0]}</option>)}
-                    </select>
-                  </label>
-                )}
-                <label className="f">Your review note (needed for changes)<textarea name="note" className="input" rows={2} /></label>
-                <div className="row" style={{ gap: 8 }}>
-                  <button className="btn sm primary" name="verdict" value="OK">Mark OK</button>
-                  <button className="btn sm" name="verdict" value="CHANGES">Request changes</button>
-                </div>
-              </form>
-            )}
-            {doc.status === "IN_REVIEW" && approval?.can.decide && (
-              <form action={decideFsd.bind(null, id, doc.id)} className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-                <span className="small"><b>{approval.can.decideAs === "SELF" ? "Approve your own FSD (self-approval)" : approval.can.decideAs === "SUPER_ADMIN" ? "Decide as Super Admin" : "BA Lead decision"}</b>{!allOk && <span className="tiny muted"> · not every reviewer has said OK; their reviews are advice</span>}</span>
-                <textarea name="note" className="input" rows={2} placeholder="Comments (needed when requesting rework)" />
-                <div className="row" style={{ gap: 8 }}>
-                  <button className="btn sm primary" name="decision" value="APPROVE">Approve FSD</button>
-                  <button className="btn sm" name="decision" value="CHANGES">Request rework</button>
-                </div>
-              </form>
-            )}
-            {doc.status === "IN_REVIEW" && !approval?.can.decide && <p className="tiny muted" style={{ margin: 0 }}>Waiting for {approval?.document?.approver?.name ?? "the BA Lead"} to decide.</p>}
-          </section>
-
-          {(doc.status === "APPROVED" || doc.status === "CLIENT_SIGNED_OFF") && (
-            <section className="card col">
-              <h2>Client sign-off</h2>
-              {ws.signoff ? (
-                <p className="small" style={{ margin: 0 }}>Signed off by {ws.signoff.signedByName} on {ws.signoff.signedOn}. UI/UX design and API specification are open.</p>
-              ) : can(user, "client.approve") ? (
-                <form action={signoffFsd.bind(null, id, doc.id)} className="col" style={{ gap: 8 }}>
-                  <span className="tiny muted">Named owner: {p.clientSignoffOwner}</span>
-                  <label className="f">Signed by (name)<input name="signedByName" className="input" required minLength={2} /></label>
-                  <label className="f">Their email<input name="signedByEmail" type="email" className="input" required /></label>
-                  <label className="f">Date signed<input name="signedOn" type="date" className="input" required /></label>
-                  <label className="f">Evidence (optional)<input name="evidence" type="file" className="small" /></label>
-                  <label className="f">Comments (optional)<textarea name="note" className="input" rows={2} /></label>
-                  <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Record client approval</button>
-                </form>
-              ) : <p className="small muted" style={{ margin: 0 }}>Waiting for the BA Lead to record the client&apos;s approval.</p>}
-            </section>
-          )}
-        </aside>
       </div>
-      <ChatPanel projectId={id} page="fsd" path={`/projects/${id}/fsd`} />
         </>
       )}
+      <ChatPanel projectId={id} page="fsd" path={`/projects/${id}/fsd`} />
     </>
   );
 }

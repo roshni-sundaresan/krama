@@ -34,7 +34,11 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
   const saved = new Set(ai.keys.map((k) => k.provider));
   const providerLabel = new Map(ai.providers.map((x) => [x.id, x.label]));
   const u = pr.user;
-  const theme = (await cookies()).get("krama-theme")?.value ?? "light";
+  const jar = await cookies();
+  const theme = jar.get("krama-theme")?.value ?? "light";
+  const size = jar.get("krama-size")?.value ?? "md";
+  const font = jar.get("krama-font")?.value ?? "inter";
+  const density = jar.get("krama-density")?.value ?? "comfortable";
   const superAdmin = u.roles.includes("SuperAdmin");
   const initials = u.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 
@@ -212,16 +216,35 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
             )}
           </section>
 
-          <section className="card col">
-            <h2>Appearance</h2>
-            <form action={setTheme} className="col" style={{ gap: 8 }}>
-              {THEMES.map(([v, label, hint]) => (
-                <label key={v} className="row small" style={{ gap: 8, alignItems: "flex-start", flexWrap: "nowrap" }}>
-                  <input type="radio" name="theme" value={v} defaultChecked={theme === v} style={{ marginTop: 3 }} />
-                  <span className="col" style={{ gap: 0 }}><b style={{ fontWeight: 600 }}>{label}</b><span className="tiny muted">{hint}</span></span>
-                </label>
-              ))}
-              <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Save</button>
+          <section className="card col" id="display">
+            <h2>Display</h2>
+            <p className="small muted" style={{ margin: 0 }}>Saved on this device and applied to every page.</p>
+            <form action={setTheme} className="col" style={{ gap: 12 }}>
+              <fieldset className="col" style={{ gap: 6, border: 0, padding: 0, margin: 0 }}>
+                <legend className="small" style={{ fontWeight: 600, marginBottom: 4 }}>Theme</legend>
+                {THEMES.map(([v, label, hint]) => (
+                  <label key={v} className="row small" style={{ gap: 8, alignItems: "flex-start", flexWrap: "nowrap" }}>
+                    <input type="radio" name="theme" value={v} defaultChecked={theme === v} style={{ marginTop: 3 }} />
+                    <span className="col" style={{ gap: 0 }}><b style={{ fontWeight: 600 }}>{label}</b><span className="tiny muted">{hint}</span></span>
+                  </label>
+                ))}
+              </fieldset>
+              <label className="f">Text size
+                <select name="size" className="input" defaultValue={size}>
+                  <option value="sm">Small</option><option value="md">Default</option><option value="lg">Large</option><option value="xl">Extra large</option>
+                </select>
+              </label>
+              <label className="f">Font
+                <select name="font" className="input" defaultValue={font}>
+                  <option value="inter">Inter (default)</option><option value="system">System font</option><option value="serif">Serif (Georgia)</option><option value="readable">Easy to read (Atkinson Hyperlegible)</option>
+                </select>
+              </label>
+              <label className="f">Spacing
+                <select name="density" className="input" defaultValue={density}>
+                  <option value="comfortable">Comfortable</option><option value="compact">Compact: less scrolling</option>
+                </select>
+              </label>
+              <button className="btn sm primary" style={{ alignSelf: "flex-start" }}>Save display settings</button>
             </form>
           </section>
 

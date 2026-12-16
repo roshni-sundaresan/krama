@@ -6,15 +6,16 @@ export const ARCH_TABS = [
   { key: "architecture", label: "Architecture" },
   { key: "inputs", label: "Inputs for Krama" },
   { key: "code", label: "Git and code" },
+  { key: "team", label: "Decisions and team" },
 ] as const;
 export type ArchTab = (typeof ARCH_TABS)[number]["key"];
 
 /** The Tech Architect's pages: one topic per tab, so nothing is crowded onto one page. */
 export function ArchTabs({ base, active }: { base: string; active: ArchTab }) {
   return (
-    <nav className="row" style={{ gap: 6, borderBottom: "1px solid var(--line)", paddingBottom: 8, flexWrap: "wrap" }} aria-label="Tech Architect pages">
+    <nav className="ptabs" aria-label="Tech Architect pages">
       {ARCH_TABS.map((t) => (
-        <Link key={t.key} className={`btn sm${active === t.key ? " primary" : ""}`} href={`${base}?tab=${t.key}`} aria-current={active === t.key ? "page" : undefined}>{t.label}</Link>
+        <Link key={t.key} className={`ptab${active === t.key ? " on" : ""}`} href={`${base}?tab=${t.key}`} aria-current={active === t.key ? "page" : undefined} scroll={false}>{t.label}</Link>
       ))}
     </nav>
   );

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AiRun } from "@/components/ai-run";
+import { PageTabs } from "@/components/page-tabs";
 import { WorkflowSteps } from "@/components/workflow-steps";
 import { PendingButton } from "@/components/pending-button";
 import { Fragment } from "react";
@@ -44,6 +45,7 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
     : { href: `/projects/${id}/test-cases`, label: "Open test cases" };
   const team = (role: string) => p.members.filter((m) => m.user.roles.includes(role as never)).map((m) => m.user.name).join(", ") || "Not assigned";
 
+  const view = one(sp.edit) === "1" || one(sp.view) === "form" ? "form" : one(sp.view) === "readiness" ? "readiness" : "inputs";
   return (
     <>
       <PageHead eyebrow={`${p.name} · Requirements`} title="Intake pack">
@@ -66,8 +68,14 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
       <Flash searchParams={searchParams} />
       {scope.includes("brd") && <WorkflowSteps projectId={id} active="intake" />}
 
-      <div className="grid2" style={{ gridTemplateColumns: "minmax(0,3fr) minmax(0,2fr)" }}>
-        <section className="card col" style={{ gap: 14 }}>
+      <PageTabs base={`/projects/${id}/intake`} active={view} tabs={[
+        { key: "inputs", label: `Inputs (${sources.length})` },
+        { key: "form", label: "Project form" },
+        { key: "readiness", label: "Readiness", count: failing.length, hideZero: true },
+      ]} />
+
+      {view === "form" && (
+        <section className="card col" style={{ gap: 14, maxWidth: 900 }}>
           <h2>Project intake form</h2>
           <dl className="kv">
             <dt>Engagement</dt><dd>{PROJECT_TYPE_LABELS[p.projectType ?? "STANDARD"]}{p.projectType === "BRAND_REFRESH" && p.brandFlow ? ` · ${BRAND_FLOW_LABELS[p.brandFlow]}` : ""}</dd>
@@ -90,8 +98,10 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
             </details>
           )}
         </section>
+      )}
 
-        <section className="card col">
+      {view === "readiness" && (
+        <section className="card col" style={{ maxWidth: 900 }}>
           <div className="between"><h2>Readiness check</h2><span className="tiny muted">2 required · 4 recommended</span></div>
           <table className="t">
             <tbody>
@@ -117,23 +127,23 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
             })}
           </div>
         </section>
-      </div>
+      )}
 
-      {edit && (
-        <section className="card col" id="add-note" style={{ gap: 10 }}>
-          <div className="between">
-            <h2>Add requirements or notes</h2>
-            <span className="tiny muted">Used like an uploaded document; personal data is masked</span>
-          </div>
+      {view === "inputs" && edit && (
+        <details className="card" id="add-note" open={one(sp.note) === "1"}>
+          <summary style={{ cursor: "pointer" }}><b>Add requirements or notes</b> <span className="small muted">— used like an uploaded document; personal data is masked</span></summary>
+          <div className="col" style={{ gap: 10, marginTop: 10 }}>
           <p className="small muted" style={{ margin: 0 }}>Type extra requirements, corrections, client answers or decisions that are not in the uploaded files. Then regenerate the BRD and FSD: the new versions use them, and earlier versions stay in the history.</p>
           <form action={addIntakeNote.bind(null, id)} className="col" style={{ gap: 8 }}>
             <label className="f">Title<input name="title" className="input" required minLength={3} maxLength={200} placeholder="For example: Additional requirements from the 2 Dec client call" /></label>
             <label className="f">Requirements or notes<textarea name="text" className="input" rows={6} required minLength={10} placeholder={"One requirement per line works best, for example:\n- Customers can save an application as a draft and resume within 30 days.\n- Loans above ₹10 lakh need Credit Manager approval."} /></label>
             <button className="btn primary" style={{ alignSelf: "flex-start" }}>Add to intake pack</button>
           </form>
-        </section>
+          </div>
+        </details>
       )}
 
+      {view === "inputs" && (
       <section className="card flush" id="inputs">
         <div className="between" style={{ padding: "16px 20px" }}>
           <h2>Inputs</h2>
@@ -262,6 +272,7 @@ export default async function IntakePage({ params, searchParams }: { params: Pro
           </table>
         )}
       </section>
+      )}
     </>
   );
 }

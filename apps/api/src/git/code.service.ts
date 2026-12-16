@@ -8,7 +8,10 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import { ProjectsService } from "../projects/projects.service.js";
 import { PacksService } from "../packs/packs.service.js";
-import { AiRunService } from "../ai-run/ai-run.module.js";
+import { aiFailureMessage, AiRunService } from "../ai-run/ai-run.module.js";
+
+/** A run still marked running after this long is treated as lost (for example the server restarted). */
+const RUN_MAX_MS = 25 * 60_000;
 import { GitService } from "./git.service.js";
 
 const MAIN_BRANCHES = /^(main|master|develop|development|release\/.*|prod|production)$/i;
@@ -88,7 +91,21 @@ export class CodeService {
       ...(row?.selection && selectedAreas(row.selection as unknown as StackSelection).length ? { selectedStack: consolidateStack(row.selection as unknown as StackSelection) } : {}),
       ...(change?.trim() ? { change: change.trim() } : {}),
     };
-    const r = await this.ai.run(user, project, "codegen", "generate_scaffold", payload);
+    const busy = await this.prisma.codeGenRun.findFirst({ where: { projectId, status: "RUNNING", startedAt: { gt: new Date(Date.now() - RUN_MAX_MS) } } });
+    if (busy) throw new BadRequestException("A code generation is already running for this project. Wait for it to finish; its progress is shown on this page.");
+    const run = await this.prisma.codeGenRun.create({ data: { tenantId: user.tenantId, projectId, startedById: user.id, model: engine.model ?? null, log: [] } });
+    const note = async (kind: "info" | "ok" | "warn" | "error", text: string, stage?: string) => {
+      const cur = await this.prisma.codeGenRun.findUnique({ where: { id: run.id }, select: { log: true } });
+      const log = [...(((cur?.log ?? []) as unknown) as { at: string; kind: string; text: string }[]), { at: new Date().toISOString(), kind, text }];
+      await this.prisma.codeGenRun.update({ where: { id: run.id }, data: { log: log as unknown as Prisma.InputJsonValue, ...(stage ? { stage } : {}) } });
+    };
+    // The model call takes minutes, so it runs in the background and the page follows the progress.
+    void (async () => {
+      try {
+        await note("ok", `Collected ${[brd ? `BRD v${brd.version}` : null, fsd ? `FSD v${fsd.version}` : null].filter(Boolean).join(", ") || "the project documents"}, the architecture (${architecture.layers.length} layers) and the chosen stack (${stack?.name ?? project.stackKey}).`, "COLLECTING");
+        await note("info", `Asking ${engine.model ?? "the model"} to write the scaffold. This is the long step: usually 2 to 10 minutes. You can leave this page; the run continues.`, "WRITING");
+        const r = await this.ai.run(user, project, "codegen", "generate_scaffold", payload);
+        await note("ok", "The model has answered. Checking and cleaning the files.", "CHECKING");
     const raw = (r.data ?? {}) as { summary?: unknown; files?: unknown; notes?: unknown; runSteps?: unknown };
     const { files, skipped } = cleanCodeFiles(raw.files);
     if (!files.length) throw new BadRequestException(r.error ?? "The model returned no usable files; try again or choose another model for code generation.");
@@ -101,7 +118,26 @@ export class CodeService {
       data: { tenantId: user.tenantId, projectId, version: (last?.version ?? 0) + 1, stackKey: project.stackKey, summary: str(raw.summary, 1500) || `${files.length} files`, files: files as unknown as Prisma.InputJsonValue, info: { notes: lines(raw.notes), runSteps: lines(raw.runSteps), skipped } as unknown as Prisma.InputJsonValue, provider: engine.provider, model: engine.model ?? "", createdById: user.id },
     });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "code.generated", entityType: "project", entityId: projectId, projectId, data: { version: b.version, files: files.length, skipped: skipped.length } });
-    return { id: b.id, version: b.version, files: files.length, skipped };
+        await note("ok", `Saved as code version ${b.version}: ${files.length} files${skipped.length ? `, ${skipped.length} left out` : ""}. It is ready to download.`, "DONE");
+        await this.prisma.codeGenRun.update({ where: { id: run.id }, data: { status: "DONE", bundleId: b.id, finishedAt: new Date() } });
+      } catch (e) {
+        const msg = e instanceof BadRequestException ? e.message : aiFailureMessage(e);
+        await note("error", msg).catch(() => undefined);
+        await this.prisma.codeGenRun.update({ where: { id: run.id }, data: { status: "FAILED", error: msg.slice(0, 1500), finishedAt: new Date() } }).catch(() => undefined);
+      }
+    })();
+    return { runId: run.id, started: true };
+  }
+
+  /** The latest generation run (with its progress), for the page to follow. A run the server lost track of is closed as failed. */
+  async latestRun(user: AuthUser, projectId: string) {
+    await this.projects.getOrThrow(user, projectId);
+    const run = await this.prisma.codeGenRun.findFirst({ where: { projectId }, orderBy: { startedAt: "desc" } });
+    if (!run) return null;
+    if (run.status === "RUNNING" && Date.now() - run.startedAt.getTime() > RUN_MAX_MS) {
+      return this.prisma.codeGenRun.update({ where: { id: run.id }, data: { status: "FAILED", error: "The run was interrupted (the server restarted or the model took too long). Start it again.", finishedAt: new Date() } });
+    }
+    return run;
   }
 
   async zip(user: AuthUser, projectId: string, id: string) {

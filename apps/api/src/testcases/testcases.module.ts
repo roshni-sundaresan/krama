@@ -11,8 +11,18 @@ import {
   type BrandBriefContent,
   composeRules,
   findStack,
+  caseKey,
+  EXEC_STATUSES,
   generateTestCases,
+  mergeTestCases,
   normaliseAiTestCases,
+  summariseValidation,
+  TEST_SELECTION_KEYS,
+  TEST_SEVERITIES,
+  TEST_TYPE_LABEL,
+  testCategoryLabel,
+  typesForSelection,
+  TEST_GROUPS,
   runTestCaseChecks,
   TEST_PRIORITIES,
   TEST_TYPES,
@@ -40,6 +50,18 @@ const CaseSchema = z.object({
   steps: lines.optional(),
   expected: z.string().max(2000).optional(),
   confirmed: z.boolean().optional(),
+  testData: z.string().max(2000).optional(),
+  severity: z.enum(TEST_SEVERITIES).optional(),
+  actual: z.string().max(4000).optional(),
+  execStatus: z.enum(EXEC_STATUSES).optional(),
+  remarks: z.string().max(4000).optional(),
+});
+const ExecSchema = z.object({ actual: z.string().max(4000).optional(), execStatus: z.enum(EXEC_STATUSES).optional(), remarks: z.string().max(4000).optional() });
+const GenerateSchema = z.object({
+  confirmTokens: z.union([z.boolean(), z.string()]).optional(),
+  types: z.array(z.string().max(30)).max(60).optional(),
+  instructions: z.string().max(4000).optional(),
+  mode: z.enum(["replace", "add"]).optional(),
 });
 const NewCaseSchema = z.object({
   title: z.string().trim().min(3).max(300),
@@ -49,6 +71,8 @@ const NewCaseSchema = z.object({
   preconditions: z.string().max(1000).default(""),
   steps: lines,
   expected: z.string().max(2000),
+  testData: z.string().max(2000).optional(),
+  severity: z.enum(TEST_SEVERITIES).optional(),
 });
 const DecideSchema = z.object({ decision: z.enum(["APPROVE", "CHANGES"]), note: z.string().max(4000).optional() });
 const SECURITY_TOPICS = ["security", "owasp", "bfsi", "mutual-funds", "insurance", "fintech", "healthcare", "retail"];
@@ -101,12 +125,42 @@ export class TestCasesService {
     const [fsd, api, doc, versions, brief] = await Promise.all([this.s.signedOffFsd(projectId), this.s.approved(projectId, "API_SPEC"), this.s.latest(projectId, "TEST_CASES"), this.s.versions(projectId, "TEST_CASES"), this.brief(projectId)]);
     const basis = project.projectType === "TESTING_ONLY" ? { kind: "NONE" as const } : isBrandLight(project) ? (brief ? { kind: "BRIEF" as const, version: brief.version } : null) : fsd ? { kind: "FSD" as const, version: fsd.version } : null;
     const base = { project, basis, fsd: fsd ? { id: fsd.id, version: fsd.version } : null, api: api ? { id: api.id, version: api.version } : null, versions };
-    if (!doc) return { ...base, document: null, findings: [], approvedBy: null };
+    if (!doc) return { ...base, document: null, findings: [], approvedBy: null, summary: null, history: [] };
     const c = doc.content as unknown as TestCaseContent;
-    return { ...base, document: { ...doc, content: c }, findings: await this.checks(projectId, c), approvedBy: await this.s.userName(doc.approvedById) };
+    const findings = await this.checks(projectId, c);
+    return { ...base, document: { ...doc, content: c }, findings, summary: summariseValidation(c, findings), history: await this.history(projectId), approvedBy: await this.s.userName(doc.approvedById) };
   }
 
-  async generate(user: AuthUser, projectId: string, consent?: unknown, feedback?: string) {
+  /** Every version with its size and what changed since the one before it (by title, type and trace). */
+  private async history(projectId: string) {
+    const docs = await this.s.prisma.document.findMany({ where: { projectId, type: "TEST_CASES" }, orderBy: { version: "asc" }, select: { id: true, version: true, status: true, createdAt: true, content: true, generation: true } });
+    let prev = new Set<string>();
+    const out = docs.map((d) => {
+      const c = d.content as unknown as TestCaseContent;
+      const keys = new Set((c.cases ?? []).map(caseKey));
+      const added = [...keys].filter((k) => !prev.has(k)).length;
+      const removed = [...prev].filter((k) => !keys.has(k)).length;
+      prev = keys;
+      const g = (d.generation ?? {}) as Record<string, unknown>;
+      return { id: d.id, version: d.version, status: d.status, createdAt: d.createdAt, count: keys.size, added, removed, selection: c.selection ?? null, instructions: c.instructions ?? null, mode: (g.mode as string | undefined) ?? null };
+    });
+    return out.reverse();
+  }
+
+  /** Actual result, status and remarks are what the tester fills in while running a case; allowed on any non-superseded version. */
+  async execute(user: AuthUser, id: string, tcId: string, input: z.infer<typeof ExecSchema>) {
+    const { doc, c } = await this.load(user, id);
+    if (doc.status === "SUPERSEDED") throw new BadRequestException("This version was replaced; record results on the latest version");
+    const t = c.cases.find((x) => x.id === tcId);
+    if (!t) throw new NotFoundException(`${tcId} not found`);
+    Object.assign(t, Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)));
+    return this.s.save(user, doc, c, "tests.case_executed", { tcId, status: t.execStatus ?? "NOT_RUN" });
+  }
+
+  async generate(user: AuthUser, projectId: string, consent?: unknown, opts: { types?: string[]; instructions?: string; mode?: "replace" | "add" } = {}) {
+    const selection = (opts.types ?? []).filter((k) => TEST_SELECTION_KEYS.includes(k));
+    const instructions = opts.instructions?.trim() || undefined;
+    const feedback = instructions;
     const proj = await this.s.projects.getOrThrow(user, projectId);
     assertInScope(proj, "test-cases", "Testing");
     const a11y = proj.accessibilityRequired || proj.government;
@@ -134,20 +188,37 @@ export class TestCasesService {
     const accessibilityRequired = project.accessibilityRequired || project.government;
     // The FSD sign-off, API spec and guardrails are checked first; only then does the tester agree to spend tokens.
     const engine = await this.ai.keys.assertConsent(user.id, "testcases", consent);
-    let content = generateTestCases({ requirements, fsd: fc, fsdVersion: fsd.version, api, apiVersion: apiDoc?.version, accessibilityRequired, securityRules: security });
+    const prevDoc = opts.mode === "add" ? await this.s.latest(projectId, "TEST_CASES") : null;
+    const existing = prevDoc ? ((prevDoc.content as unknown as TestCaseContent).cases ?? []) : [];
+    let content = generateTestCases({ requirements, fsd: fc, fsdVersion: fsd.version, api, apiVersion: apiDoc?.version, accessibilityRequired, securityRules: security, selection, instructions });
     let generation: Record<string, unknown> = { provider: "krama-rules", model: "tests-from-brd-fsd-api", fsdVersion: fsd.version, apiVersion: apiDoc?.version ?? null };
     let aiError: string | undefined;
     if (engine.provider !== "rules") {
-      const r = await this.ai.run(user, project, "testcases", "draft_test_cases", { ...(feedback?.trim() ? { feedback: feedback.trim() } : {}), fsdVersion: fsd.version, requirements, fsd: fc, api, accessibilityRequired, securityRules: security });
+      const wantedTypes = typesForSelection(selection);
+      const covered = new Set(existing.flatMap((t) => t.traces));
+      const r = await this.ai.run(user, project, "testcases", "draft_test_cases", {
+        ...(feedback ? { feedback, instructions: feedback } : {}),
+        ...(wantedTypes ? { testTypes: [...wantedTypes] } : {}),
+        ...(existing.length ? { existingCases: existing.map((t) => ({ title: t.title, type: t.type, traces: t.traces })), gaps: requirements.map((x) => x.code).filter((x) => !covered.has(x)) } : {}),
+        fsdVersion: fsd.version, requirements, fsd: fc, api, accessibilityRequired, securityRules: security,
+      });
       const knownIds = new Set<string>([
         ...requirements.map((x) => x.code), ...fc.functions.map((x) => x.id), ...fc.screens.map((x) => x.id), ...fc.validations.flatMap((x) => [x.id, x.messageId]),
         ...fc.integrations.map((x) => x.id), ...(api?.endpoints.map((x) => x.id) ?? []), ...security.map((x) => x.id),
       ]);
-      const ai = r.data ? normaliseAiTestCases(r.data, { fsdVersion: fsd.version, apiVersion: apiDoc?.version, knownIds }) : null;
+      const ai = r.data ? normaliseAiTestCases(r.data, { fsdVersion: fsd.version, apiVersion: apiDoc?.version, knownIds, selection, instructions }) : null;
       if (ai) { content = ai; generation = { provider: engine.provider, model: engine.model, fsdVersion: fsd.version, apiVersion: apiDoc?.version ?? null }; }
       else aiError = r.error ?? "The model returned no usable test cases";
     }
-    const doc = await this.s.create(user, projectId, "TEST_CASES", LABEL, content, { ...generation, ...(aiError ? { aiError } : {}) }, "TESTING", "tests.generated", { reviseApproved: true });
+    let added: number | undefined;
+    if (prevDoc && existing.length) {
+      // Regenerating to add: every existing case (with the tester's edits) stays; only new, non-duplicate cases are appended.
+      const m = mergeTestCases(existing, content.cases);
+      const prevSel = (prevDoc.content as unknown as TestCaseContent).selection;
+      content = { ...content, cases: m.cases, selection: prevSel && selection.length ? [...new Set([...prevSel, ...selection])] : prevSel ?? (selection.length ? selection : undefined), instructions: [(prevDoc.content as unknown as TestCaseContent).instructions, instructions].filter(Boolean).join("\n") || undefined };
+      added = m.added;
+    }
+    const doc = await this.s.create(user, projectId, "TEST_CASES", LABEL, content, { ...generation, mode: opts.mode ?? "replace", ...(added !== undefined ? { added } : {}), ...(aiError ? { aiError } : {}) }, "TESTING", "tests.generated", { reviseApproved: true });
     // Final step of every generation: the guardrail check, recorded with the version.
     const guardrailCheck = await this.s.recordCheck(doc.documentId, await this.checks(projectId, content));
     return { ...doc, aiError, guardrailCheck };
@@ -207,7 +278,7 @@ export class TestCasesService {
         subtitle: `${project.clientName} · ${project.code} · Status: ${doc.status.replace(/_/g, " ").toLowerCase()}`,
         meta: [["Built from", testBasisLabel(c)], ["Test cases", String(c.cases.length)]],
         sections: [
-          { heading: "1. Summary", blocks: [{ kind: "table", head: ["Type", "Cases"], widths: [60, 40], rows: TEST_TYPES.map((t) => [t, String(c.cases.filter((x) => x.type === t).length)]).filter((r) => r[1] !== "0") }] },
+          { heading: "1. Summary", blocks: [{ kind: "table", head: ["Type", "Cases"], widths: [60, 40], rows: TEST_TYPES.map((t) => [TEST_TYPE_LABEL[t], String(c.cases.filter((x) => x.type === t).length)]).filter((r) => r[1] !== "0") }] },
           { heading: "2. Test cases", blocks: [{ kind: "table", head: ["ID", "Title", "Type", "Traces", "Steps", "Expected"], widths: [8, 22, 11, 13, 24, 22], rows: c.cases.map((t) => [t.id, t.title, `${t.type} · ${t.priority}`, t.traces.join(", "), [t.preconditions, ...t.steps].filter(Boolean).join(" → "), t.expected]) }] },
         ],
         footer: footerText({ project: project.code, version: `Tests v${doc.version}`, user: user.email }),
@@ -221,29 +292,48 @@ export class TestCasesService {
 async function testCasesXlsx(c: TestCaseContent, title: string, footer: string): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = "Krama";
-  const ws = wb.addWorksheet("Test cases", { views: [{ state: "frozen", ySplit: 1 }] });
-  ws.columns = [
-    { header: "ID", key: "id", width: 9 },
-    { header: "Title", key: "title", width: 42 },
-    { header: "Type", key: "type", width: 15 },
-    { header: "Priority", key: "priority", width: 10 },
-    { header: "Traces", key: "traces", width: 22 },
-    { header: "Preconditions", key: "pre", width: 34 },
-    { header: "Steps", key: "steps", width: 50 },
+  const cols = [
+    { header: "Test case ID", key: "id", width: 11 },
+    { header: "Requirement / FSD reference", key: "traces", width: 24 },
+    { header: "Testing category", key: "cat", width: 24 },
+    { header: "Test type", key: "type", width: 16 },
+    { header: "Test scenario", key: "title", width: 42 },
+    { header: "Preconditions", key: "pre", width: 30 },
+    { header: "Test steps", key: "steps", width: 50 },
+    { header: "Test data", key: "data", width: 30 },
     { header: "Expected result", key: "expected", width: 44 },
-    { header: "Status", key: "status", width: 12 },
-    { header: "Defect", key: "defect", width: 14 },
+    { header: "Actual result", key: "actual", width: 34 },
+    { header: "Priority", key: "priority", width: 10 },
+    { header: "Severity", key: "severity", width: 10 },
+    { header: "Execution status", key: "status", width: 14 },
+    { header: "Remarks", key: "remarks", width: 30 },
   ];
-  ws.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
-  ws.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0E7C7B" } };
-  for (const t of c.cases) ws.addRow({ id: t.id, title: t.title, type: t.type, priority: t.priority, traces: t.traces.join(", "), pre: t.preconditions, steps: t.steps.map((x, i) => `${i + 1}. ${x}`).join("\n"), expected: t.expected, status: "", defect: "" });
-  ws.eachRow((r, n) => { if (n > 1) r.alignment = { wrapText: true, vertical: "top" }; });
-  ws.autoFilter = { from: "A1", to: "J1" };
-  ws.headerFooter.oddFooter = `&L${footer.replace(/&/g, "&&")}&RPage &P of &N`;
-  const info = wb.addWorksheet("About");
-  info.addRows([[title], [footer]]);
+  const sheet = (name: string, cases: TestCase[]) => {
+    const ws = wb.addWorksheet(name.slice(0, 31).replace(/[\\/?*[\]:]/g, "-"), { views: [{ state: "frozen", ySplit: 1 }] });
+    ws.columns = cols;
+    ws.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+    ws.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0E7C7B" } };
+    ws.getRow(1).alignment = { vertical: "middle", wrapText: true };
+    for (const t of cases) ws.addRow({ id: t.id, traces: t.traces.join(", "), cat: testCategoryLabel(t.type), type: TEST_TYPE_LABEL[t.type], title: t.title, pre: t.preconditions, steps: t.steps.map((x, i) => `${i + 1}. ${x}`).join("\n"), data: t.testData ?? "", expected: t.expected, actual: t.actual ?? "", priority: t.priority, severity: t.severity ?? "", status: (t.execStatus ?? "NOT_RUN").replace("_", " "), remarks: t.remarks ?? "" });
+    ws.eachRow((r, n) => { if (n > 1) r.alignment = { wrapText: true, vertical: "top" }; });
+    for (let n = 2; n <= cases.length + 1; n++) ws.getCell(`M${n}`).dataValidation = { type: "list", allowBlank: true, formulae: ['"NOT RUN,PASS,FAIL,BLOCKED,SKIPPED"'] };
+    ws.autoFilter = { from: "A1", to: `N1` };
+    ws.headerFooter.oddFooter = `&L${footer.replace(/&/g, "&&")}&RPage &P of &N`;
+  };
+  const info = wb.addWorksheet("Summary");
+  info.columns = [{ width: 34 }, { width: 70 }];
+  info.addRows([[title], [footer], [], ["Test cases", c.cases.length], ["Selected testing", c.selection?.length ? c.selection.join(", ") : "All types"], ["Instructions", c.instructions ?? ""], [], ["Category", "Cases"]]);
+  info.getRow(1).font = { bold: true, size: 14 };
+  for (const g of TEST_GROUPS) info.addRow([g.label, c.cases.filter((t) => TEST_CATEGORY_KEY(t) === g.key).length]);
+  sheet("All test cases", c.cases);
+  for (const g of TEST_GROUPS) {
+    const part = c.cases.filter((t) => TEST_CATEGORY_KEY(t) === g.key);
+    if (part.length) sheet(`${g.key} ${g.label}`, part);
+  }
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
+
+const TEST_CATEGORY_KEY = (t: TestCase) => TEST_GROUPS.find((g) => testCategoryLabel(t.type) === g.label)?.key ?? "A";
 
 @ApiTags("test-cases")
 @ApiBearerAuth()
@@ -256,7 +346,11 @@ export class TestCasesController {
 
   @Post("projects/:projectId/test-cases/generate")
   @RequirePermission("tests.edit")
-  generate(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Body() b: { confirmTokens?: boolean } | undefined) { return this.t.generate(u, p, b?.confirmTokens); }
+  generate(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Body(new ZodPipe(GenerateSchema)) b: z.infer<typeof GenerateSchema>) { return this.t.generate(u, p, b?.confirmTokens, { types: b?.types, instructions: b?.instructions, mode: b?.mode }); }
+
+  @Patch("test-cases/:id/cases/:tcId/execution")
+  @RequirePermission("tests.edit")
+  execute(@CurrentUser() u: AuthUser, @Param("id") id: string, @Param("tcId") tcId: string, @Body(new ZodPipe(ExecSchema)) b: z.infer<typeof ExecSchema>) { return this.t.execute(u, id, tcId, b); }
 
   @Patch("test-cases/:id/cases/:tcId")
   @RequirePermission("tests.edit")

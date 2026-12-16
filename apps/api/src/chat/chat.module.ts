@@ -170,7 +170,7 @@ export class ChatService {
         case "regenerate_testcases": {
           const cap = a.type === "regenerate_design" ? "design" : a.type === "regenerate_apispec" ? "apispec" : "testcases";
           if (a.text && (await this.ai.keys.engine(user.id, cap)).provider === "rules") throw new BadRequestException("Applying a written change needs an AI key for this task (Profile → AI provider and model per task).");
-          const r = (a.type === "regenerate_design" ? await this.design.start(user, projectId, true, a.text) : a.type === "regenerate_apispec" ? await this.apispec.start(user, projectId, true, a.text) : await this.tests.generate(user, projectId, true, a.text)) as { version?: number; aiError?: string; guardrailCheck?: GuardrailCheck };
+          const r = (a.type === "regenerate_design" ? await this.design.start(user, projectId, true, a.text) : a.type === "regenerate_apispec" ? await this.apispec.start(user, projectId, true, a.text) : await this.tests.generate(user, projectId, true, { instructions: a.text, mode: "add" })) as { version?: number; aiError?: string; guardrailCheck?: GuardrailCheck };
           const what = a.type === "regenerate_design" ? "UI/UX design" : a.type === "regenerate_apispec" ? "API specification" : "Test cases";
           result = `${what} v${r.version ?? ""} written${r.aiError ? ` by the placeholder rules (the AI step failed: ${r.aiError})` : a.text ? " with this change" : ""}. ${r.guardrailCheck ? guardrailCheckLine(`${what} v${r.version ?? ""}`, r.guardrailCheck) : ""}`.trim();
           break;

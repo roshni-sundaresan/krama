@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { AI_CAPABILITY_LABELS, CHAT_ACTION_LABELS, type AiCapability, type ChatAction, type ChatPage } from "@krama/shared";
 import { chatAct, sendChat } from "@/app/actions";
+import { ChatShell } from "@/components/chat-shell";
 import { PendingButton } from "@/components/pending-button";
 import { Chip, Empty } from "@/components/ui";
 import { load } from "@/lib/api";
@@ -92,17 +93,18 @@ export async function ChatPanel({ projectId, page, path }: { projectId: string; 
   const back = `${path}#krama-chat`;
   const pending = thread.messages.flatMap((m) => m.meta.actions ?? []).filter((a) => a.status === "PROPOSED").length;
   return (
-    <section id="krama-chat" className="card col" style={{ gap: 12, padding: 0 }}>
-      <div className="between" style={{ padding: "14px 20px 0", gap: 8, flexWrap: "wrap" }}>
-        <h2 style={{ margin: 0 }}>Krama chat {pending > 0 && <Chip tone="warn">{pending} to approve</Chip>}</h2>
-        <span className="row tiny" style={{ gap: 10 }}>
-          <span className="muted">{thread.engine.provider !== "rules" ? `${thread.engine.providerLabel} · ${thread.engine.model}` : "No AI key"}</span>
-          <Link href="/memory">Memory</Link>
+    <ChatShell
+      defaultOpen={pending > 0}
+      summary={
+        <span className="between" style={{ gap: 8, flexWrap: "wrap" }}>
+          <span className="row" style={{ gap: 8 }}><b style={{ fontSize: 16 }}>Krama chat</b> {pending > 0 && <Chip tone="warn">{pending} to approve</Chip>}<span className="tiny muted">{thread.messages.length} message{thread.messages.length === 1 ? "" : "s"} · click to open</span></span>
+          <span className="tiny muted">{thread.engine.provider !== "rules" ? `${thread.engine.providerLabel} · ${thread.engine.model}` : "No AI key"}</span>
         </span>
-      </div>
-      <p className="tiny muted" style={{ margin: 0, padding: "0 20px" }}>{PAGE_HINT[page]} Nothing changes until you approve it; generated versions are always checked against the guardrails.</p>
+      }
+    >
+      <p className="tiny muted" style={{ margin: 0, padding: "0 20px" }}>{PAGE_HINT[page]} Nothing changes until you approve it; generated versions are always checked against the guardrails. <Link href="/memory">Memory</Link></p>
       <ChatMessages projectId={projectId} back={back} messages={thread.messages} canEditOrg={!!mem?.canEditOrg} maxHeight="420px" />
       <ChatComposer projectId={projectId} back={back} page={page} engine={thread.engine} />
-    </section>
+    </ChatShell>
   );
 }

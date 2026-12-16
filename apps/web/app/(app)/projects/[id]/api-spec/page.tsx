@@ -1,3 +1,4 @@
+import { PageTabs } from "@/components/page-tabs";
 import { API_METHODS, type ApiField, type ApiSpecContent } from "@krama/shared";
 import { ChatPanel } from "@/components/chat-panel";
 import { AiRun } from "@/components/ai-run";
@@ -5,7 +6,7 @@ import { outOfScope } from "@/components/scope";
 import { addApiEndpoint, confirmAllApi, decideApiSpec, draftApiSpecAction, removeApiEndpoint, saveApiEndpoint, saveApiSettings, submitApiSpec } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
 import { ApprovalCard, editableStatus, NotYet, red, RuleChecks, StageTitle, type Finding } from "@/components/stage";
-import { Chip, Flash, NotFound, PageHead, type SP } from "@/components/ui";
+import { Chip, Flash, NotFound, one, PageHead, type SP } from "@/components/ui";
 import { load } from "@/lib/api";
 import { can, requireUser } from "@/lib/session";
 
@@ -65,6 +66,7 @@ export default async function ApiSpecPage({ params, searchParams }: { params: Pr
 
   const c = doc.content;
   const editable = can(user, "api.edit") && editableStatus(doc.status);
+  const view = ["validation", "approval"].includes(one((await searchParams).view) ?? "") ? one((await searchParams).view)! : "endpoints";
   const blocks = ws.findings.filter((f) => f.level === "BLOCK").length;
   const unconfirmed = c.endpoints.filter((e) => e.aiDrafted && !e.confirmed).length;
 
@@ -83,8 +85,21 @@ export default async function ApiSpecPage({ params, searchParams }: { params: Pr
       {doc.status === "CHANGES_REQUESTED" && doc.reviewNote && <div className="notice warn"><b>Changes requested:</b> {doc.reviewNote}</div>}
       {editable && unconfirmed > 0 && <div className="notice warn">{unconfirmed} drafted endpoint{unconfirmed === 1 ? "" : "s"} still need confirming (API-G06).</div>}
 
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 320px", gap: 20, alignItems: "start" }} className="brdgrid">
-        <section className="col" style={{ gap: 16 }}>
+      <PageTabs base={`/projects/${id}/api-spec`} active={view} tabs={[
+        { key: "endpoints", label: `Endpoints (${c.endpoints.length})` },
+        { key: "validation", label: "Validation", count: blocks, hideZero: true },
+        { key: "approval", label: "Approval" },
+      ]} />
+      {view === "validation" && <section className="col" style={{ gap: 12, maxWidth: 820 }}>
+          <RuleChecks findings={ws.findings} passText="All API rules pass. The spec validates as OpenAPI 3.1." />
+</section>}
+      {view === "approval" && <section className="col" style={{ gap: 12, maxWidth: 820 }}>
+          <ApprovalCard approverLabel="Tech Architect" status={doc.status} approvedBy={ws.approvedBy} reviewNote={doc.reviewNote} canDecide={can(user, "api.approve")} action={decideApiSpec.bind(null, id, doc.id)} approveLabel="Approve API spec"
+            after={doc.status === "APPROVED" ? <p className="tiny muted" style={{ margin: 0 }}>Approved. Developers build against the OpenAPI export, and the test case generator now includes API tests.</p> : null} />
+</section>}
+      {view === "endpoints" && (
+      <div>
+        <section className="col" style={{ gap: 12 }}>
           {editable && (
             <div className="row" style={{ gap: 8, justifyContent: "flex-end" }}>
               <details className="menu">
@@ -100,15 +115,16 @@ export default async function ApiSpecPage({ params, searchParams }: { params: Pr
           )}
 
           {c.endpoints.map((e) => (
-            <article key={e.id} id={e.id} className="card col" style={{ gap: 8, borderColor: e.aiDrafted && !e.confirmed ? "var(--ai-border)" : undefined }}>
-              <div className="between" style={{ gap: 8 }}>
-                <h3 style={{ minWidth: 0, wordBreak: "break-word" }}>{e.id} · <Chip tone={METHOD_TONE[e.method] ?? "grey"}>{e.method}</Chip> <code>{e.path}</code></h3>
+            <details key={e.id} id={e.id} className="card" style={{ padding: "12px 16px", borderColor: e.aiDrafted && !e.confirmed ? "var(--ai-border)" : undefined }}>
+              <summary className="between" style={{ gap: 8, cursor: "pointer" }}>
+                <h3 style={{ minWidth: 0, wordBreak: "break-word", fontSize: 15 }}>{e.id} · <Chip tone={METHOD_TONE[e.method] ?? "grey"}>{e.method}</Chip> <code>{e.path}</code></h3>
                 <span className="row" style={{ gap: 6, flexShrink: 0 }}>
                   {e.functionIds.map((f) => <Chip key={f} tone="info">{f}</Chip>)}
                   {e.intId && <Chip tone="info">{e.intId}</Chip>}
                   {e.aiDrafted && !e.confirmed ? <Chip tone="warn">AI-drafted</Chip> : <Chip tone="ok">Confirmed</Chip>}
                 </span>
-              </div>
+              </summary>
+              <div className="col" style={{ gap: 8, marginTop: 10 }}>
               <p className="small" style={{ margin: 0 }}>{e.summary} · <b>Roles:</b> {e.roles.join(", ") || red("none (API-G03)")}</p>
               <div className="grid2" style={{ gap: 12 }}>
                 <Fields title="Request" fields={e.request} />
@@ -144,7 +160,8 @@ export default async function ApiSpecPage({ params, searchParams }: { params: Pr
                   </form>
                 </details>
               )}
-            </article>
+              </div>
+            </details>
           ))}
 
           {editable && (
@@ -162,13 +179,8 @@ export default async function ApiSpecPage({ params, searchParams }: { params: Pr
             </details>
           )}
         </section>
-
-        <aside className="col" style={{ gap: 16 }}>
-          <RuleChecks findings={ws.findings} passText="All API rules pass. The spec validates as OpenAPI 3.1." />
-          <ApprovalCard approverLabel="Tech Architect" status={doc.status} approvedBy={ws.approvedBy} reviewNote={doc.reviewNote} canDecide={can(user, "api.approve")} action={decideApiSpec.bind(null, id, doc.id)} approveLabel="Approve API spec"
-            after={doc.status === "APPROVED" ? <p className="tiny muted" style={{ margin: 0 }}>Approved. Developers build against the OpenAPI export, and the test case generator now includes API tests.</p> : null} />
-        </aside>
       </div>
+      )}
       <ChatPanel projectId={id} page="api-spec" path={`/projects/${id}/api-spec`} />
     </>
   );

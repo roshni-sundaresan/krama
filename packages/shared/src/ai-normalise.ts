@@ -4,7 +4,7 @@
 import { API_METHODS, API_TYPES, standardErrors, type ApiEndpoint, type ApiSpecContent } from "./apispec.js";
 import type { DesignContent } from "./design.js";
 import type { FsdContent } from "./fsd.js";
-import { TEST_PRIORITIES, TEST_TYPES, type TestCase, type TestCaseContent } from "./testcases.js";
+import { EXEC_STATUSES, finishCase, TEST_PRIORITIES, TEST_SEVERITIES, TEST_TYPES, type TestCase, type TestCaseContent } from "./testcases.js";
 
 type Obj = Record<string, unknown>;
 const pad = (n: number) => String(n).padStart(3, "0");
@@ -89,14 +89,15 @@ export function normaliseAiApiSpec(raw: Obj, ctx: { fsd: FsdContent; fsdVersion:
 }
 
 /** Test cases written by the model; each keeps only trace ids that exist in the project's documents or guardrails. */
-export function normaliseAiTestCases(raw: Obj, ctx: { fsdVersion: number; apiVersion?: number; knownIds: Set<string> }): TestCaseContent | null {
+export function normaliseAiTestCases(raw: Obj, ctx: { fsdVersion: number; apiVersion?: number; knownIds: Set<string>; selection?: string[]; instructions?: string }): TestCaseContent | null {
   const cases: TestCase[] = objs(raw.cases).slice(0, 600).map((c, i) => ({
     id: `TC-${pad(i + 1)}`, title: str(c.title, 300) || `Test case ${i + 1}`,
     type: pick(c.type, TEST_TYPES, "FUNCTIONAL"), priority: pick(c.priority, TEST_PRIORITIES, "MEDIUM"),
     traces: strs(c.traces, 20).filter((t) => ctx.knownIds.has(t)),
     preconditions: str(c.preconditions, 1000), steps: strs(c.steps, 30), expected: str(c.expected, 2000),
+    testData: str(c.testData, 1000), severity: pick(c.severity, TEST_SEVERITIES, "MINOR"), execStatus: pick(c.execStatus, EXEC_STATUSES, "NOT_RUN"),
     aiDrafted: true, confirmed: false,
-  })).filter((c) => c.steps.length && c.expected);
+  } as TestCase)).filter((c) => c.steps.length && c.expected).map(finishCase);
   if (!cases.length) return null;
-  return { fsdVersion: ctx.fsdVersion, ...(ctx.apiVersion ? { apiVersion: ctx.apiVersion } : {}), cases };
+  return { fsdVersion: ctx.fsdVersion, ...(ctx.apiVersion ? { apiVersion: ctx.apiVersion } : {}), ...(ctx.selection?.length ? { selection: ctx.selection } : {}), ...(ctx.instructions?.trim() ? { instructions: ctx.instructions.trim() } : {}), cases };
 }
