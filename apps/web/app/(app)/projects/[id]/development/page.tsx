@@ -40,8 +40,16 @@ export default async function DevelopmentPage({ params, searchParams }: { params
   const latest = v.checks[0];
   const results = latest?.report?.results.filter((r) => r.status !== "pass") ?? [];
   const waivable = pack?.rules.filter((r) => r.level !== "NON_WAIVABLE") ?? [];
-  const view = ["check", "exceptions", "team"].includes(one((await searchParams).view) ?? "") ? one((await searchParams).view)! : "setup";
+  const view = ["code", "check", "exceptions", "team"].includes(one((await searchParams).view) ?? "") ? one((await searchParams).view)! : "setup";
   const steps = ["Confirm software", "Download packs", "Pull", "Generate with your AI agent", "Push", "Optional check in Krama"];
+  const stepNo = Number(one((await searchParams).step));
+  const step = stepNo >= 1 && stepNo <= 6 ? stepNo : confirmed ? 2 : 1;
+  const stepHref = (n: number) => (n === 6 ? `/projects/${id}/development?view=check` : `/projects/${id}/development?step=${n}`);
+  const HOWTO: Record<number, { title: string; lines: string[] }> = {
+    3: { title: "Pull the repository", lines: ["Clone the project repository, or pull the latest changes if you already have it. The Tech Architect maps each stack's repository on the Tech stack page, Git and code tab.", "Work on your own working branch, never directly on main.", "This step happens on your own computer."] },
+    4: { title: "Generate with your AI agent", lines: ["Add the rules pack (AGENTS.md) from step 2 to the root of your repository so your AI coding tool follows the approved guardrails.", "Open your AI coding tool in the repository and build from the FSD, the architecture and the blueprints. Keep to the stack in the checklist.", "Never paste client personal data into a prompt."] },
+    5: { title: "Push your work", lines: ["Commit and push to your working branch, then open a pull request for review.", "Generated starter code can also be committed and pushed from Krama: Tech stack page, Git and code tab, per stack.", "Optionally run the project check in Krama (step 6) before the pull request."] },
+  };
 
   return (
     <>
@@ -80,6 +88,7 @@ export default async function DevelopmentPage({ params, searchParams }: { params
         <>
           <PageTabs base={`/projects/${id}/development`} active={view} tabs={[
             { key: "setup", label: "Checklist and downloads" },
+            { key: "code", label: "Generate and push code" },
             { key: "check", label: "Project check" },
             { key: "exceptions", label: "Exceptions", count: v.exceptions.filter((e) => e.status === "REQUESTED").length, tone: "warn", hideZero: true },
             { key: "team", label: "Team confirmation" },
@@ -87,13 +96,27 @@ export default async function DevelopmentPage({ params, searchParams }: { params
           {view === "setup" && (<>
           <ol className="pipe" style={{ gridTemplateColumns: "repeat(6, minmax(0,1fr))", listStyle: "none", padding: 0, margin: 0 }}>
             {steps.map((s, i) => (
-              <li key={s} className={`step ${i === 0 ? (confirmed ? "done" : "active") : i === 1 && confirmed ? "active" : ""}`}>
-                <span className="s">Step {i + 1}</span><span className="n">{s}</span>
+              <li key={s} style={{ display: "contents" }}>
+                <Link href={stepHref(i + 1)} scroll={false} aria-current={i + 1 === step ? "step" : undefined} className={`step ${i + 1 === step ? "active" : i + 1 < step || (i === 0 && confirmed) ? "done" : ""}`}>
+                  <span className="s">Step {i + 1}</span><span className="n">{s}</span>
+                </Link>
               </li>
             ))}
           </ol>
 
-          <div className="grid2" style={{ gridTemplateColumns: "minmax(0,3fr) minmax(0,2fr)" }}>
+          {step >= 3 && HOWTO[step] && (
+            <section className="card col" style={{ maxWidth: 760 }}>
+              <h2>{step} · {HOWTO[step]!.title}</h2>
+              <ul style={{ margin: 0, paddingLeft: 18 }}>{HOWTO[step]!.lines.map((l) => <li key={l} className="small">{l}</li>)}</ul>
+              {!confirmed && <div className="notice warn small">You have not confirmed the software checklist yet. <Link href={stepHref(1)}>Go to step 1</Link>.</div>}
+              <div className="row" style={{ gap: 8 }}>
+                <Link className="btn" href={stepHref(step - 1)} scroll={false}>Back</Link>
+                <Link className="btn primary" href={stepHref(step + 1)} scroll={false}>Next: {steps[step]}</Link>
+              </div>
+            </section>
+          )}
+
+          {step < 3 && <div className="grid2" style={{ gridTemplateColumns: "minmax(0,3fr) minmax(0,2fr)" }}>
             <section className="card col">
               <div className="between">
                 <h2>1 · Software checklist for this stack</h2>
@@ -138,9 +161,12 @@ export default async function DevelopmentPage({ params, searchParams }: { params
                 </div>
               ))}
               <p className="tiny muted" style={{ margin: 0 }}>Steps 3 to 5 happen in your own repository and AI coding tool. Never paste client personal data into a prompt.</p>
+              <div className="row" style={{ gap: 8 }}><Link className="btn primary" href={stepHref(3)} scroll={false}>Next: Pull</Link></div>
             </section>
-          </div>
+          </div>}
           </>)}
+
+          {view === "code" && <DevCode id={id} />}
 
           {view === "check" && (
           <section className="card col" id="check">
@@ -257,5 +283,31 @@ export default async function DevelopmentPage({ params, searchParams }: { params
         </>
       )}
     </>
+  );
+}
+
+/** The stack-by-stack code generation and push entry point inside the Development flow. */
+async function DevCode({ id }: { id: string }) {
+const layers = (await load<{ key: string; label: string; technologies: string[]; running: boolean; latest: { version: number; fileCount: number } | null; repo: { repoName: string | null; repoUrl: string; branch: string } | null }[]>(`/projects/${id}/code/layers`).catch(() => null)) ?? [];
+  const codeHref = (key?: string) => `/projects/${id}/stack?tab=code${key ? `&layer=${encodeURIComponent(key)}#workspace` : ""}`;
+  return (
+    <section className="card col" style={{ gap: 12 }}>
+      <div className="between" style={{ flexWrap: "wrap", gap: 8 }}>
+        <h2 style={{ margin: 0 }}>Generate and push code, stack by stack</h2>
+        <Link className="btn sm" href={codeHref()}>Open the full Git and code page</Link>
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>Generate the code for each technology stack from the approved architecture, FSD, API specification and guardrails; read it in the folder tree; map its repository (GitHub or Azure DevOps); review the changes, choose the files, commit and push. The Tech Architect and Developers can do all of this.</p>
+      {layers.length === 0 ? <Empty>No stack layers yet. The Tech Architect chooses the stack and drafts the architecture first.</Empty> : (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 12 }}>
+          {layers.map((l) => (
+            <Link key={l.key} href={codeHref(l.key)} className="card col" style={{ gap: 6, textDecoration: "none", color: "inherit" }}>
+              <div className="between"><b>{l.label}</b>{l.running ? <Chip tone="info">Generating…</Chip> : l.latest ? <Chip tone="ok">v{l.latest.version} · {l.latest.fileCount} files</Chip> : <Chip tone="grey">Not generated</Chip>}</div>
+              <span className="small">{l.technologies.join(", ") || "No technology chosen"}</span>
+              <span className="tiny muted">{l.repo ? `${l.repo.repoName ?? l.repo.repoUrl} · ${l.repo.branch}` : "No repository mapped"}</span>
+            </Link>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

@@ -94,7 +94,7 @@ export class DevService {
       this.prisma.projectCheck.findMany({ where: { projectId }, orderBy: { createdAt: "desc" }, take: 10 }),
       this.prisma.guardrailException.findMany({ where: { projectId }, orderBy: { createdAt: "desc" } }),
     ]);
-    const developers = project.members.filter((m) => (m.user.roles as string[]).includes("Developer"));
+    const developers = project.members.filter((m) => (m.user.roles as string[]).includes("Developer") || all.some((c) => c.userId === m.user.id));
     const team = developers.map((m) => ({ ...m.user, ready: all.some((c) => c.userId === m.user.id), confirmedAt: all.find((c) => c.userId === m.user.id)?.confirmedAt ?? null }));
     const names = new Map(project.members.map((m) => [m.user.id, m.user.name]));
     return {

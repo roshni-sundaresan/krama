@@ -31,7 +31,7 @@ export class CodeService {
   async list(user: AuthUser, projectId: string) {
     const project = await this.projects.getOrThrow(user, projectId);
     const [bundles, arch] = await Promise.all([
-      this.prisma.projectCodeBundle.findMany({ where: { projectId }, orderBy: { version: "desc" }, take: 20, select: { id: true, version: true, summary: true, stackKey: true, provider: true, model: true, createdAt: true, pushedBranch: true, pushedUrl: true, prUrl: true, pushedAt: true, files: true } }),
+      this.prisma.projectCodeBundle.findMany({ where: { projectId }, orderBy: { version: "desc" }, take: 20, select: { id: true, version: true, summary: true, stackKey: true, layer: true, layerLabel: true, provider: true, model: true, createdAt: true, pushedBranch: true, pushedUrl: true, prUrl: true, pushedAt: true, files: true } }),
       this.prisma.projectArchitecture.findUnique({ where: { projectId }, select: { architecture: true } }),
     ]);
     return {
@@ -51,7 +51,7 @@ export class CodeService {
     const b = await this.bundle(user, projectId, id);
     const files = b.files as unknown as CodeFile[];
     return {
-      id: b.id, version: b.version, summary: b.summary, info: b.info, createdAt: b.createdAt, pushedBranch: b.pushedBranch, pushedUrl: b.pushedUrl, prUrl: b.prUrl,
+      id: b.id, version: b.version, layer: b.layer, layerLabel: b.layerLabel, summary: b.summary, info: b.info, createdAt: b.createdAt, pushedBranch: b.pushedBranch, pushedUrl: b.pushedUrl, prUrl: b.prUrl,
       files: files.map((f) => ({ path: f.path, size: f.content.length })).sort((a, c) => a.path.localeCompare(c.path)),
     };
   }
@@ -62,12 +62,51 @@ export class CodeService {
     return { path: f.path, content: f.content };
   }
 
-  async generate(user: AuthUser, projectId: string, consent: unknown, change?: string) {
+  /**
+   * The development layers (technology stacks) code can be generated for, from the areas the architect selected
+   * (cloud is infrastructure, not code). With no selection the whole project is one "Full scaffold" layer.
+   */
+  async layerDefs(projectId: string, stackKey?: string | null): Promise<{ key: string; label: string; technologies: string[] }[]> {
+    const row = await this.prisma.projectArchitecture.findUnique({ where: { projectId }, select: { selection: true } });
+    const sel = (row?.selection ?? null) as unknown as StackSelection | null;
+    const defs = sel && selectedAreas(sel).length ? consolidateStack(sel).filter((a) => a.key !== "cloud") : [];
+    if (defs.length) return defs;
+    return [{ key: "all", label: "Full scaffold", technologies: [STACKS.find((s) => s.key === stackKey)?.name ?? stackKey ?? "the chosen stack"] }];
+  }
+
+  /** Each layer with its latest generated version and its repository, for the Git and code page. */
+  async layers(user: AuthUser, projectId: string) {
+    const project = await this.projects.getOrThrow(user, projectId);
+    const [defs, bundles, repos, run] = await Promise.all([
+      this.layerDefs(projectId, project.stackKey),
+      this.prisma.projectCodeBundle.findMany({ where: { projectId }, orderBy: { version: "desc" }, take: 60, select: { id: true, version: true, layer: true, summary: true, model: true, createdAt: true, files: true, pushedBranch: true } }),
+      this.prisma.projectLayerRepo.findMany({ where: { projectId } }),
+      this.prisma.codeGenRun.findFirst({ where: { projectId, status: "RUNNING", startedAt: { gt: new Date(Date.now() - RUN_MAX_MS) } }, select: { layer: true } }),
+    ]);
+    return defs.map((d) => {
+      const mine = bundles.filter((b) => (b.layer ?? "all") === d.key);
+      const latest = mine[0];
+      const repo = repos.find((r) => r.layer === d.key);
+      return {
+        ...d,
+        versions: mine.map((b) => ({ id: b.id, version: b.version, fileCount: (b.files as unknown as CodeFile[]).length, createdAt: b.createdAt, pushedBranch: b.pushedBranch })),
+        latest: latest ? { id: latest.id, version: latest.version, fileCount: (latest.files as unknown as CodeFile[]).length, createdAt: latest.createdAt, model: latest.model, summary: latest.summary } : null,
+        running: !!run && (run.layer ?? "all") === d.key,
+        repo: repo ? { provider: repo.provider, repoUrl: repo.repoUrl, repoName: repo.repoName, defaultBranch: repo.defaultBranch, branch: repo.branch, hasToken: !!repo.tokenEnc, tokenHint: repo.tokenHint, verifiedAt: repo.verifiedAt, canPush: repo.canPush } : null,
+      };
+    });
+  }
+
+  async generate(user: AuthUser, projectId: string, consent: unknown, change?: string, layerKey?: string) {
     const project = await this.projects.getOrThrow(user, projectId);
     if (!project.stackKey) throw new BadRequestException("Choose the tech stack first: the code is written for it.");
     const row = await this.prisma.projectArchitecture.findUnique({ where: { projectId }, select: { architecture: true, inputs: true, selection: true } });
     const architecture = (row?.architecture ?? null) as Architecture | null;
     if (!architecture) throw new BadRequestException("Draft the architecture first (Architecture tab): the code follows it.");
+    const layerDefs = await this.layerDefs(projectId, project.stackKey);
+    const layer = layerKey ? layerDefs.find((l) => l.key === layerKey) : layerDefs.length === 1 ? layerDefs[0] : undefined;
+    if (layerKey && !layer) throw new BadRequestException("That layer is not part of the selected technology stack.");
+    if (!layer && layerDefs.length > 1) throw new BadRequestException("Choose which layer to generate: code is written one technology stack at a time.");
     const engine = await this.ai.keys.assertConsent(user.id, "codegen", consent);
     if (engine.provider === "rules") throw new BadRequestException("Code generation needs a model key: add one on your profile and choose it for “Code generation (project scaffold)”.");
     const stack = STACKS.find((s) => s.key === project.stackKey);
@@ -77,6 +116,12 @@ export class CodeService {
       this.prisma.document.findFirst({ where: { projectId, type: "UIUX_DESIGN" }, orderBy: { version: "desc" }, select: { content: true } }),
       this.packs.approvedPack(projectId),
     ]);
+    // The approved API specification is the contract every layer must follow (backend serves it, frontend and mobile call it, the API layer documents it).
+    const apiDoc = await this.prisma.document.findFirst({ where: { projectId, type: "API_SPEC", status: { in: ["APPROVED", "CLIENT_SIGNED_OFF"] } }, orderBy: { version: "desc" }, select: { version: true, content: true } });
+    const apiSpec = apiDoc ? (() => {
+      const c = apiDoc.content as unknown as { title?: string; baseUrl?: string; auth?: string; endpoints?: { id: string; method: string; path: string; summary: string; functionIds?: string[]; roles?: string[]; request?: { name: string; type: string; required: boolean }[]; response?: { name: string; type: string }[]; errors?: { status: number; code: string }[] }[] };
+      return { version: apiDoc.version, baseUrl: c.baseUrl, auth: c.auth, endpoints: (c.endpoints ?? []).slice(0, 150).map((e) => ({ id: e.id, method: e.method, path: e.path, summary: e.summary, functionIds: e.functionIds, roles: e.roles, request: (e.request ?? []).slice(0, 25), response: (e.response ?? []).slice(0, 25), errors: (e.errors ?? []).slice(0, 8) })) };
+    })() : null;
     const reqs = brd ? await this.prisma.requirement.findMany({ where: { documentId: brd.id }, orderBy: { code: "asc" }, take: 250, select: { code: true, title: true, type: true } }) : [];
     const f = (fsd?.content ?? null) as { functions?: { id: string; title: string; trigger?: string; steps?: string[]; brdIds?: string[] }[]; screens?: { id: string; title: string; functionIds?: string[] }[]; integrations?: unknown[]; validations?: { id: string; field?: string; rule?: string }[] } | null;
     const screens = ((design?.content as { screens?: { id: string; title: string }[] } | null)?.screens ?? []).slice(0, 80);
@@ -87,13 +132,14 @@ export class CodeService {
       stack: { key: project.stackKey, name: stack?.name ?? project.stackKey, layers: stack?.layers ?? {}, rationale: project.stackRationale ?? "" },
       architecture: { summary: architecture.summary, layers: architecture.layers, edges: architecture.edges, dataStores: architecture.dataStores, integrations: architecture.integrations, security: architecture.security },
       fsd: f ? { functions: (f.functions ?? []).slice(0, 200).map((x) => ({ id: x.id, title: x.title, trigger: x.trigger, steps: (x.steps ?? []).slice(0, 8), brdIds: x.brdIds })), screens: (f.screens ?? []).slice(0, 120), integrations: (f.integrations ?? []).slice(0, 40), validations: (f.validations ?? []).slice(0, 150) } : null,
-      requirements: reqs, designScreens: screens, inputs: (row?.inputs ?? {}) as Record<string, string>, packRules,
+      ...(apiSpec ? { apiSpec } : {}), requirements: reqs, designScreens: screens, inputs: (row?.inputs ?? {}) as Record<string, string>, packRules,
       ...(row?.selection && selectedAreas(row.selection as unknown as StackSelection).length ? { selectedStack: consolidateStack(row.selection as unknown as StackSelection) } : {}),
+      ...(layer ? { layer: { key: layer.key, label: layer.label, technologies: layer.technologies, ...(layer.key === "all" ? {} : { others: layerDefs.filter((l) => l.key !== layer.key).map((l) => ({ label: l.label, technologies: l.technologies })) }) } } : {}),
       ...(change?.trim() ? { change: change.trim() } : {}),
     };
     const busy = await this.prisma.codeGenRun.findFirst({ where: { projectId, status: "RUNNING", startedAt: { gt: new Date(Date.now() - RUN_MAX_MS) } } });
     if (busy) throw new BadRequestException("A code generation is already running for this project. Wait for it to finish; its progress is shown on this page.");
-    const run = await this.prisma.codeGenRun.create({ data: { tenantId: user.tenantId, projectId, startedById: user.id, model: engine.model ?? null, log: [] } });
+    const run = await this.prisma.codeGenRun.create({ data: { tenantId: user.tenantId, projectId, startedById: user.id, layer: layer?.key ?? null, model: engine.model ?? null, log: [] } });
     const note = async (kind: "info" | "ok" | "warn" | "error", text: string, stage?: string) => {
       const cur = await this.prisma.codeGenRun.findUnique({ where: { id: run.id }, select: { log: true } });
       const log = [...(((cur?.log ?? []) as unknown) as { at: string; kind: string; text: string }[]), { at: new Date().toISOString(), kind, text }];
@@ -109,13 +155,13 @@ export class CodeService {
     const raw = (r.data ?? {}) as { summary?: unknown; files?: unknown; notes?: unknown; runSteps?: unknown };
     const { files, skipped } = cleanCodeFiles(raw.files);
     if (!files.length) throw new BadRequestException(r.error ?? "The model returned no usable files; try again or choose another model for code generation.");
-    const stamp = `# Generated by Krama\n\nProject: ${project.name} (${project.code})\nStack: ${stack?.name ?? project.stackKey}\nBased on: ${[brd ? `BRD v${brd.version}` : null, fsd ? `FSD v${fsd.version}` : null, `architecture of ${architecture.generatedAt.slice(0, 10)}`].filter(Boolean).join(", ")}\nGenerated: ${new Date().toISOString().slice(0, 10)} by ${engine.model ?? engine.provider}\n\nThis is a starting scaffold written by an AI model. Review it like any other code before it is used: run the tests, run the project check in Krama, and read what the guardrails require.\n`;
+    const stamp = `# Generated by Krama\n\nProject: ${project.name} (${project.code})\nStack: ${stack?.name ?? project.stackKey}\nBased on: ${[brd ? `BRD v${brd.version}` : null, fsd ? `FSD v${fsd.version}` : null, apiSpec ? `API specification v${apiSpec.version}` : null, `architecture of ${architecture.generatedAt.slice(0, 10)}`].filter(Boolean).join(", ")}\nGenerated: ${new Date().toISOString().slice(0, 10)} by ${engine.model ?? engine.provider}\n\nThis is a starting scaffold written by an AI model. Review it like any other code before it is used: run the tests, run the project check in Krama, and read what the guardrails require.\n`;
     if (!files.some((x) => x.path === "KRAMA_GENERATED.md")) files.push({ path: "KRAMA_GENERATED.md", content: stamp });
     const str = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
     const lines = (v: unknown) => (Array.isArray(v) ? v.map((x) => str(x, 400)).filter(Boolean).slice(0, 30) : []);
     const last = await this.prisma.projectCodeBundle.findFirst({ where: { projectId }, orderBy: { version: "desc" }, select: { version: true } });
     const b = await this.prisma.projectCodeBundle.create({
-      data: { tenantId: user.tenantId, projectId, version: (last?.version ?? 0) + 1, stackKey: project.stackKey, summary: str(raw.summary, 1500) || `${files.length} files`, files: files as unknown as Prisma.InputJsonValue, info: { notes: lines(raw.notes), runSteps: lines(raw.runSteps), skipped } as unknown as Prisma.InputJsonValue, provider: engine.provider, model: engine.model ?? "", createdById: user.id },
+      data: { tenantId: user.tenantId, projectId, version: (last?.version ?? 0) + 1, stackKey: project.stackKey, layer: layer?.key ?? null, layerLabel: layer?.label ?? null, summary: str(raw.summary, 1500) || `${files.length} files`, files: files as unknown as Prisma.InputJsonValue, info: { notes: lines(raw.notes), runSteps: lines(raw.runSteps), skipped } as unknown as Prisma.InputJsonValue, provider: engine.provider, model: engine.model ?? "", createdById: user.id },
     });
     await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "code.generated", entityType: "project", entityId: projectId, projectId, data: { version: b.version, files: files.length, skipped: skipped.length } });
         await note("ok", `Saved as code version ${b.version}: ${files.length} files${skipped.length ? `, ${skipped.length} left out` : ""}. It is ready to download.`, "DONE");

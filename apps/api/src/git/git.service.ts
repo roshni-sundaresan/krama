@@ -51,6 +51,10 @@ export class GitService {
 
   async row(projectId: string) { return this.prisma.projectGitLink.findUnique({ where: { projectId } }); }
 
+  /** Encrypt or decrypt a repository token for another service (layer repositories). */
+  encryptToken(plain: string) { return this.box.encrypt(plain); }
+  decryptToken(enc: string | null | undefined) { return this.box.decrypt(enc); }
+
   /** The decrypted repo token for a server-side call. */
   token(row: ProjectGitLink | null) { return this.box.decrypt(row?.tokenEnc); }
 
@@ -69,7 +73,7 @@ export class GitService {
   }
 
   /** Reads the repository with the token: does it exist, what is its default branch, may the token push. */
-  private async verify(provider: GitProvider, name: string, token: string | null): Promise<{ defaultBranch: string; canPush: boolean } | null> {
+  async verify(provider: GitProvider, name: string, token: string | null): Promise<{ defaultBranch: string; canPush: boolean } | null> {
     try {
       if (provider === "GITHUB") {
         const r = await fetch(`https://api.github.com/repos/${name}`, { headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "krama", ...(token ? { authorization: `Bearer ${token}` } : {}) }, signal: AbortSignal.timeout(12_000) });

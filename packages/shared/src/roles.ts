@@ -32,12 +32,12 @@ export const ROLE_LABELS: Record<Role, string> = {
 /** What each role can do, in plain words (shown on the profile page). */
 export const ROLE_CAN: Record<Role, string[]> = {
   SuperAdmin: ["Everything in Krama, in every project", "See the consolidated dashboard of all projects", "Add people, give and remove roles", "Add people to projects; close, reopen or delete projects", "Edit and publish every vertical's guardrails and blueprints"],
-  TechArchitect: ["Select the tech stack and confirm the domain", "Generate and approve guardrail packs", "Approve the API specification", "Review FSDs as Lead Architect", "Decide guardrail exceptions", "Edit and publish the Technology guardrails and blueprints", "Add people to projects you are on"],
+  TechArchitect: ["Select the tech stack and confirm the domain", "Generate code stack by stack and push it from Krama", "Confirm the software checklist and run the project check", "Generate and approve guardrail packs", "Approve the API specification", "Review FSDs as Lead Architect", "Decide guardrail exceptions", "Edit and publish the Technology guardrails and blueprints", "Add people to projects you are on"],
   BALead: ["Approve BRDs (Deep Audit) and brand briefs", "Approve FSDs (the three reviews are advice)", "Approve your own BRD or FSD (recorded as self-approval)", "Record the client's approval of the BRD and FSD", "Decide guardrail exceptions", "Edit and publish the BA guardrails and blueprints"],
   BA: ["Create projects and fill the intake", "Draft BRDs, FSDs and brand briefs", "Record the client's sign-offs", "Request guardrail exceptions"],
   UIUXLead: ["Approve UI/UX designs", "Review FSDs as UI/UX Lead", "Edit and publish the Design guardrails and blueprints"],
   Designer: ["Work on UI/UX designs: links, states, tokens, accessibility notes"],
-  Developer: ["Confirm the software checklist", "Run the guardrail check on your code", "Draft and edit the API specification", "Request guardrail exceptions"],
+  Developer: ["Generate code stack by stack, map repositories, review, commit and push", "Confirm the software checklist", "Run the guardrail check on your code", "Draft and edit the API specification", "Request guardrail exceptions"],
   LeadTester: ["Approve test cases", "Review FSDs as QA Lead", "Run test rounds and record VAPT findings", "Give and revoke the QC sign-off", "Edit and publish the Testing guardrails and blueprints"],
   Tester: ["Generate and edit test cases", "Run test rounds and record results and VAPT findings"],
   InfraLead: ["Edit and publish the Infrastructure guardrails and blueprints"],
@@ -72,13 +72,17 @@ export const PERMISSIONS = {
   "qc.signoff": ["LeadTester"],
   "domain.confirm": ["TechArchitect"],
   "stack.select": ["TechArchitect"],
+  /** Review, commit and push generated code to a layer's repository. */
+  "code.push": ["TechArchitect", "Developer"],
+  /** Generate code for a layer and map its repository. */
+  "code.generate": ["TechArchitect", "Developer"],
   "pack.generate": ["TechArchitect"],
   "pack.approve": ["TechArchitect"],
   "pack.draftVertical": ["TechArchitect", "BALead", "UIUXLead", "LeadTester", "InfraLead"],
   "project.assign": ["TechArchitect"],
   /** Close, reopen or delete a project, with a reason. Super Admin only. */
   "project.close": [],
-  "checklist.confirm": ["Developer"],
+  "checklist.confirm": ["Developer", "TechArchitect"],
   "check.run": ["Developer", "TechArchitect"],
   "exception.request": ["Developer", "BA", "BALead"],
   "exception.decide": ["TechArchitect", "BALead"],

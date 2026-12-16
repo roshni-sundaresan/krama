@@ -780,6 +780,32 @@ export async function generateCode(projectId: string, fd?: FormData) {
   await mutate(`${codeBack(projectId)}#progress`, "Code generation started. Follow the progress below; you can leave this page and come back.", () => post(`/projects/${projectId}/code/generate`, { confirmTokens: fd?.get("confirmTokens") === "yes", ...(str0(fd, "feedback") ? { change: str0(fd, "feedback") } : {}) }));
 }
 
+/** Generate the code for ONE development layer (frontend, backend, mobile ...) of the selected stack. */
+export async function generateLayerCode(projectId: string, layer: string, fd?: FormData) {
+  await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}#progress`, "Code generation started for this layer. Follow the progress below; you can leave this page and come back.", () =>
+    post(`/projects/${projectId}/code/generate`, { confirmTokens: fd?.get("confirmTokens") === "yes", layer, ...(str0(fd, "feedback") ? { change: str0(fd, "feedback") } : {}) }));
+}
+
+/** Commit the chosen files of a generated layer and push them to the layer's working branch. */
+export async function pushLayerCode(projectId: string, layer: string, bundleId: string, fd: FormData) {
+  await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}&bundle=${bundleId}#push`, (r) => {
+    const x = r as { branch?: string; files?: number; commitSha?: string; skippedIdentical?: number };
+    return `Committed and pushed ${x.files} file${x.files === 1 ? "" : "s"} to ${x.branch} (commit ${String(x.commitSha ?? "").slice(0, 7)}).${x.skippedIdentical ? ` ${x.skippedIdentical} selected file${x.skippedIdentical === 1 ? " was" : "s were"} already identical and skipped.` : ""}`;
+  }, () => post(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/push`, { bundleId, paths: fd.getAll("path").map(String), message: str(fd, "message"), ...(str0(fd, "expectedHead") ? { expectedHead: str0(fd, "expectedHead") } : {}) }));
+}
+
+/** Map a layer to its own repository and working branch. */
+export async function saveLayerRepo(projectId: string, layer: string, fd: FormData) {
+  await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}#repo`, "Repository mapped for this layer and checked.", () =>
+    api(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/repo`, { method: "PUT", body: JSON.stringify({ repoUrl: str(fd, "repoUrl"), branch: str(fd, "branch"), ...(str0(fd, "token") ? { token: str0(fd, "token") } : {}) }) }));
+}
+export async function testLayerRepo(projectId: string, layer: string) {
+  await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}#repo`, "Repository checked.", () => post(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/repo/test`));
+}
+export async function removeLayerRepo(projectId: string, layer: string) {
+  await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}#repo`, "Repository mapping and token removed.", () => api(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/repo`, { method: "DELETE" }));
+}
+
 /** Push a generated version to a NEW branch of the linked GitHub repository and open a draft pull request. */
 export async function pushCode(projectId: string, bundleId: string, fd: FormData) {
   await mutate(`${codeBack(projectId)}&bundle=${bundleId}`, (r) => {

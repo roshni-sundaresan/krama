@@ -49,7 +49,10 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}): Pr
         : (body.message ?? res.statusText);
     throw new ApiError(res.status, msg, body.code);
   }
-  return (res.status === 204 ? undefined : await res.json()) as T;
+  if (res.status === 204) return undefined as T;
+  // An endpoint that returns nothing (null) sends an empty body; that is "no data", not a parse error.
+  const text = await res.text();
+  return (text.trim() ? JSON.parse(text) : null) as T;
 }
 
 export const post = <T = unknown>(path: string, body?: unknown) =>

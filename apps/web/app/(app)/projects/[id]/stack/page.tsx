@@ -540,7 +540,7 @@ export default async function StackPage({ params, searchParams }: { params: Prom
       )}
       {tab === "architecture" && archView}
       {tab === "inputs" && inputsView}
-      {tab === "code" && <CodeTab projectId={id} base={base} searchParams={searchParams} architect={architect} />}
+      {tab === "code" && <CodeTab projectId={id} base={base} searchParams={searchParams} architect={architect} canPush={can(user, "code.push")} canCode={can(user, "code.generate")} />}
       <ChatPanel projectId={id} page="stack" path={tab === "areas" ? base : `${base}?tab=${tab}`} />
     </>
   );

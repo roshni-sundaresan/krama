@@ -288,6 +288,7 @@ model Project {
   tenant                Tenant        @relation(fields: [tenantId], references: [id])
   architecture          ProjectArchitecture?
   gitLink               ProjectGitLink?
+  layerRepos            ProjectLayerRepo[]
   codeRuns              CodeGenRun[]
   code                  String
   name                  String
@@ -720,9 +721,12 @@ model TokenUsage {
   inputTokens  Int
   outputTokens Int
   costUsd      Decimal  @db.Decimal(12, 6)
+  /// Who started the run (older rows have none).
+  userId       String?
   createdAt    DateTime @default(now())
 
   @@index([tenantId, createdAt])
+  @@index([userId, createdAt])
 }
 
 enum GuardrailVersionStatus {
@@ -940,6 +944,9 @@ model ProjectCodeBundle {
   projectId    String
   version      Int
   stackKey     String?
+  /// The development layer this code is for (frontend, backend, mobile, database, api ...); empty for a whole-project scaffold.
+  layer        String?
+  layerLabel   String?
   summary      String
   /// [{ path, content }]
   files        Json
@@ -958,6 +965,54 @@ model ProjectCodeBundle {
   @@index([projectId, createdAt])
 }
 
+/// Each generated layer (technology stack) of a project can have its own repository and branch.
+model ProjectLayerRepo {
+  id            String   @id @default(cuid())
+  tenantId      String
+  projectId     String
+  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  layer         String
+  /// GITHUB, GITLAB, AZURE or OTHER
+  provider      String
+  repoUrl       String
+  repoName      String?
+  defaultBranch String   @default("main")
+  /// Where Krama commits and pushes this layer (never the default branch).
+  branch        String
+  tokenEnc      String?
+  tokenHint     String?
+  verifiedAt    DateTime?
+  canPush       Boolean  @default(false)
+  updatedById   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([projectId, layer])
+}
+
+/// A commit and push of a generated layer to its repository: what happened, kept as the push history.
+model CodePush {
+  id          String   @id @default(cuid())
+  tenantId    String
+  projectId   String
+  layer       String
+  bundleId    String
+  provider    String
+  repo        String
+  branch      String
+  /// PUSHED or FAILED.
+  status      String
+  commitSha   String?
+  commitUrl   String?
+  message     String
+  fileCount   Int      @default(0)
+  error       String?
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@index([projectId, layer, createdAt])
+}
+
 /// One code generation run, started in the background so the page can show its progress and offer the download when done.
 model CodeGenRun {
   id          String    @id @default(cuid())
@@ -971,6 +1026,8 @@ model CodeGenRun {
   /// [{ at, kind, text }] progress lines.
   log         Json      @default("[]")
   bundleId    String?
+  /// The layer being generated (empty for a whole-project scaffold).
+  layer       String?
   error       String?
   model       String?
   startedById String

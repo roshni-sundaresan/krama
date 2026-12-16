@@ -319,7 +319,7 @@ export class TestCasesService {
     if (!doc) return null;
     const c = doc.content as unknown as TestCaseContent;
     const status = (t: TestCase) => t.execStatus ?? "NOT_RUN";
-    const count = (list: TestCase[]) => ({ total: list.length, notRun: list.filter((t) => status(t) === "NOT_RUN").length, passed: list.filter((t) => status(t) === "PASSED").length, failed: list.filter((t) => status(t) === "FAILED").length, blocked: list.filter((t) => status(t) === "BLOCKED").length });
+    const count = (list: TestCase[]) => ({ total: list.length, notRun: list.filter((t) => status(t) === "NOT_RUN").length, passed: list.filter((t) => status(t) === "PASS").length, failed: list.filter((t) => status(t) === "FAIL").length, blocked: list.filter((t) => status(t) === "BLOCKED").length });
     const by = new Map<string, TestCase[]>();
     for (const t of c.cases) { const k = t.assigneeId ?? ""; by.set(k, [...(by.get(k) ?? []), t]); }
     const now = Date.now();
@@ -337,7 +337,7 @@ export class TestCasesService {
       totals: count(c.cases),
       unassigned: (by.get("") ?? []).length,
       testers,
-      failed: c.cases.filter((t) => status(t) === "FAILED").map((t) => ({ id: t.id, title: t.title, assignee: t.assigneeName ?? null, severity: t.severity ?? null })),
+      failed: c.cases.filter((t) => status(t) === "FAIL").map((t) => ({ id: t.id, title: t.title, assignee: t.assigneeName ?? null, severity: t.severity ?? null })),
       openComments: c.cases.filter((t) => t.reviewNote && !t.reviewResolved).map((t) => ({ id: t.id, title: t.title, note: t.reviewNote!, by: t.reviewBy ?? null, assignee: t.assigneeName ?? null })),
     };
   }

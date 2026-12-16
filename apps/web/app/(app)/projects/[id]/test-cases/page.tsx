@@ -3,6 +3,7 @@ import { PageTabs } from "@/components/page-tabs";
 import { LiveFilter } from "@/components/live-filter";
 import { ChatPanel } from "@/components/chat-panel";
 import { AiRun } from "@/components/ai-run";
+import { PendingButton } from "@/components/pending-button";
 import { outOfScope } from "@/components/scope";
 import { canManageVertical } from "@krama/shared";
 import { DEFAULT_TEST_SELECTION, EXEC_STATUSES, testBasisLabel, testCategoryLabel, TEST_GROUPS, TEST_PRIORITIES, TEST_SEVERITIES, TEST_TYPE_LABEL, TEST_TYPES, type TestCase, type TestCaseContent, type ValidationSummary } from "@krama/shared";
@@ -32,9 +33,8 @@ const STATUS_TONE: Record<string, "ok" | "warn" | "block" | undefined> = { PASS:
 /** Test type choice (four collapsible categories), tester instructions and, for a regeneration, how to merge. A GET form: the choice rides in the address, then the token confirmation opens. */
 function TestPlan({ id, selected, instructions, regenerate }: { id: string; selected: string[]; instructions: string; regenerate?: boolean }) {
   return (
-    <form method="get" action={`/projects/${id}/test-cases`} className="col" style={{ gap: 10 }}>
-      <input type="hidden" name="go" value="1" />
-      <input type="hidden" name="ai" value="testcases" />
+    <form action={generateTestCasesAction.bind(null, id)} className="col" style={{ gap: 10 }}>
+      <input type="hidden" name="confirmTokens" value="yes" />
       <div className="col" style={{ gap: 6 }}>
         {TEST_GROUPS.map((g) => {
           const n = g.items.filter((i) => selected.includes(i.key)).length;
@@ -42,20 +42,20 @@ function TestPlan({ id, selected, instructions, regenerate }: { id: string; sele
             <details key={g.key} open={n > 0 && g.key === "A"} className="card" style={{ padding: "8px 12px" }}>
               <summary className="small" style={{ cursor: "pointer" }}><b>{g.key}. {g.label}</b> <span className="muted">· {n} selected</span></summary>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(210px,1fr))", gap: 6, marginTop: 8 }}>
-                {g.items.map((i) => <label key={i.key} className="small row" style={{ gap: 6 }}><input type="checkbox" name="t" value={i.key} defaultChecked={selected.includes(i.key)} />{i.label}</label>)}
+                {g.items.map((i) => <label key={i.key} className="small row" style={{ gap: 6 }}><input type="checkbox" name="types" value={i.key} defaultChecked={selected.includes(i.key)} />{i.label}</label>)}
               </div>
             </details>
           );
         })}
       </div>
-      <label className="f">Additional instructions (optional)<textarea name="instr" className="input" rows={3} defaultValue={instructions} placeholder="For example: focus on the approval journey; include Indian mobile number formats; skip PDF export." /></label>
+      <label className="f">Additional instructions (optional)<textarea name="instructions" className="input" rows={3} defaultValue={instructions} placeholder="For example: focus on the approval journey; include Indian mobile number formats; skip PDF export." /></label>
       {regenerate && (
         <div className="row small" style={{ gap: 16, flexWrap: "wrap" }}>
           <label className="row" style={{ gap: 6 }}><input type="radio" name="mode" value="add" defaultChecked />Add new cases, keep the existing ones</label>
           <label className="row" style={{ gap: 6 }}><input type="radio" name="mode" value="replace" />Replace all cases</label>
         </div>
       )}
-      <button className="btn primary" style={{ alignSelf: "flex-start" }}>{regenerate ? "Review and regenerate" : "Review and generate"}</button>
+      <PendingButton className="btn primary" pendingText="Generating…" style={{ alignSelf: "flex-start" }}>{regenerate ? "Regenerate test cases" : "Generate test cases"}</PendingButton>
     </form>
   );
 }
@@ -248,7 +248,7 @@ export default async function TestCasesPage({ params, searchParams }: { params: 
         </section>
       )}
       {view === "dashboard" && isLead && <Dashboard id={id} doc={doc} dash={dash} />}
-      {view === "assign" && isLead && <AssignPanel id={id} doc={doc} cases={c.cases} testers={testers} />}
+      {view === "assign" && isLead && <AssignPanel id={id} doc={doc} cases={c.cases} testers={testers ?? []} />}
       {view === "approval" && (
         <section className="col" style={{ gap: 12, maxWidth: 820 }}>
           <ApprovalStatusNote projectId={id} item={approval} />

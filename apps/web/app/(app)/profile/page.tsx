@@ -21,6 +21,15 @@ interface AiStatus {
   providers: { id: string; label: string; defaultModel: string; models: { id: string; label: string; priceIn: number; priceOut: number }[]; keyHint: string; consoleUrl: string | null; needsBaseUrl: boolean }[];
 }
 
+interface UsageRow { inputTokens: number; outputTokens: number; costUsd: number; calls: number }
+interface AiUsage {
+  total: UsageRow; thisMonth: UsageRow; orgThisMonth: Omit<UsageRow, "calls">;
+  byTask: ({ task: string } & UsageRow)[]; byModel: ({ provider: string; model: string } & UsageRow)[];
+  recent: { id: string; task: string; provider: string; model: string; inputTokens: number; outputTokens: number; costUsd: number; at: string; project: string | null }[];
+}
+const tok = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+const usd = (n: number) => `$${n.toFixed(n >= 1 ? 2 : 4)}`;
+
 const THEMES = [
   ["light", "Light", "Light background (default)"],
   ["dark", "Dark", "Dark background, easier in low light"],
@@ -30,7 +39,7 @@ const THEMES = [
 /** The signed-in person's account, what they can do, their projects and their display preference. */
 export default async function ProfilePage({ searchParams }: { searchParams: SP }) {
   await requireUser();
-  const [pr, ai, figma] = await Promise.all([api<Profile>("/profile"), api<AiStatus>("/me/ai"), api<{ connected: boolean; hint: string | null; handle: string | null }>("/me/figma").catch(() => null)]);
+  const [pr, ai, usage, figma] = await Promise.all([api<Profile>("/profile"), api<AiStatus>("/me/ai"), api<AiUsage>("/me/ai/usage").catch(() => null), api<{ connected: boolean; hint: string | null; handle: string | null }>("/me/figma").catch(() => null)]);
   const saved = new Set(ai.keys.map((k) => k.provider));
   const providerLabel = new Map(ai.providers.map((x) => [x.id, x.label]));
   const u = pr.user;
@@ -138,6 +147,34 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
               </form>
             )}
           </section>
+
+          <section className="card col" id="usage" style={{ gap: 10 }}>
+            <h2 style={{ margin: 0 }}>Your token use</h2>
+            <p className="small muted" style={{ margin: 0 }}>Krama logs the tokens each model run uses on your key. Runs start straight away, so this is where you keep an eye on spend. The balance left on your account is only shown by your provider.</p>
+            {!usage ? <p className="small muted" style={{ margin: 0 }}>Usage could not be loaded just now.</p> : usage.total.calls === 0 ? <p className="small muted" style={{ margin: 0 }}>No runs yet. Runs before this log began are not attributed to you.</p> : (
+              <>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 8, textAlign: "center" }}>
+                  <div className="card"><b style={{ fontSize: 20 }}>{tok(usage.total.inputTokens + usage.total.outputTokens)}</b><div className="tiny muted">tokens, all time · about {usd(usage.total.costUsd)}</div></div>
+                  <div className="card"><b style={{ fontSize: 20 }}>{tok(usage.thisMonth.inputTokens + usage.thisMonth.outputTokens)}</b><div className="tiny muted">tokens this month · about {usd(usage.thisMonth.costUsd)}</div></div>
+                  <div className="card"><b style={{ fontSize: 20 }}>{usage.total.calls}</b><div className="tiny muted">model calls</div></div>
+                  <div className="card"><b style={{ fontSize: 20 }}>{tok(usage.orgThisMonth.inputTokens + usage.orgThisMonth.outputTokens)}</b><div className="tiny muted">everyone this month · about {usd(usage.orgThisMonth.costUsd)}</div></div>
+                </div>
+                <p className="tiny muted" style={{ margin: 0 }}>Input {tok(usage.total.inputTokens)} · output {tok(usage.total.outputTokens)}. Costs are estimates from list prices.</p>
+                <details>
+                  <summary className="small" style={{ cursor: "pointer" }}><b>By step and model</b></summary>
+                  <table className="t" style={{ marginTop: 8 }}><thead><tr><th>Step</th><th>Calls</th><th>Input</th><th>Output</th><th>Cost</th></tr></thead>
+                    <tbody>{usage.byTask.map((r) => <tr key={r.task}><td className="small">{r.task}</td><td>{r.calls}</td><td>{tok(r.inputTokens)}</td><td>{tok(r.outputTokens)}</td><td>{usd(r.costUsd)}</td></tr>)}</tbody></table>
+                  <table className="t" style={{ marginTop: 8 }}><thead><tr><th>Model</th><th>Calls</th><th>Input</th><th>Output</th><th>Cost</th></tr></thead>
+                    <tbody>{usage.byModel.map((r) => <tr key={`${r.provider}/${r.model}`}><td className="small">{providerLabel.get(r.provider) ?? r.provider} · <code>{r.model}</code></td><td>{r.calls}</td><td>{tok(r.inputTokens)}</td><td>{tok(r.outputTokens)}</td><td>{usd(r.costUsd)}</td></tr>)}</tbody></table>
+                </details>
+                <details>
+                  <summary className="small" style={{ cursor: "pointer" }}><b>Latest runs</b></summary>
+                  <table className="t" style={{ marginTop: 8 }}><thead><tr><th>When</th><th>Step</th><th>Project</th><th>Model</th><th>Tokens</th><th>Cost</th></tr></thead>
+                    <tbody>{usage.recent.map((r) => <tr key={r.id}><td className="tiny">{fmtDate(r.at)}</td><td className="small">{r.task}</td><td className="tiny">{r.project ?? "—"}</td><td className="tiny"><code>{r.model}</code></td><td>{tok(r.inputTokens + r.outputTokens)}</td><td>{usd(r.costUsd)}</td></tr>)}</tbody></table>
+                </details>
+              </>
+            )}
+          </section>
         </div>
 
         <div className="col" style={{ gap: 20 }}>
@@ -155,7 +192,7 @@ export default async function ProfilePage({ searchParams }: { searchParams: SP }
           <section className="card col" id="ai">
             <h2>AI keys</h2>
             <p className="small muted" style={{ margin: 0 }}>
-              Add your own API key once, here. Krama uses it only for runs you start, always asks before spending tokens, and applies the project&apos;s guardrails.
+              Add your own API key once, here. Krama uses it only for runs you start, starts runs straight away (token use is logged below), and applies the project&apos;s guardrails.
               Keys are stored encrypted and never shown again.
             </p>
             {ai.keys.length === 0 && <div className="notice warn small">No key yet: every AI step uses Krama&apos;s placeholder rules, which only copy matching lines.</div>}

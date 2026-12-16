@@ -299,7 +299,7 @@ export class BrdService {
     if (run.status !== "RUNNING") return;
     const documentId = (run.input as { documentId?: string }).documentId;
     if (!documentId) throw new BadRequestException("Run has no document");
-    const base = { tenantId: run.tenantId, projectId: run.projectId };
+    const base = { tenantId: run.tenantId, projectId: run.projectId, userId: run.startedById };
     const usage = async (u: { provider: string; modelId: string; tier: string; task: string; inputTokens: number; outputTokens: number; costUsd: number }[]) => {
       if (u.length) await this.prisma.tokenUsage.createMany({ data: u.map((x) => ({ ...base, runId, ...x })) });
     };

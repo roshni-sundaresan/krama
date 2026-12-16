@@ -96,7 +96,7 @@ export class AiRunService {
         runId,
         input: { task, tenantId: project.tenantId, projectId: project.id, project: projectContext(project), requestedBy: user.id, ...(cap === "chat" ? {} : { guardrails: await this.guardrailBrief(project, cap) }), ...payload },
       });
-      await this.usage(project, runId, out.usage);
+      await this.usage(project, runId, out.usage, user.id);
       return { data: out.data, engine };
     } catch (e) {
       const error = aiFailureMessage(e);
@@ -105,8 +105,8 @@ export class AiRunService {
     }
   }
 
-  private async usage(project: Project, runId: string, u: TokenUsageRecord[]) {
-    if (u.length) await this.prisma.tokenUsage.createMany({ data: u.map((x) => ({ tenantId: project.tenantId, projectId: project.id, runId, ...x })) });
+  private async usage(project: Project, runId: string, u: TokenUsageRecord[], userId?: string) {
+    if (u.length) await this.prisma.tokenUsage.createMany({ data: u.map((x) => ({ tenantId: project.tenantId, projectId: project.id, runId, userId, ...x })) });
   }
 
   /** Size of what a task sends to the model, for the estimate. */

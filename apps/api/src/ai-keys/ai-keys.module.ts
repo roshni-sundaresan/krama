@@ -171,6 +171,30 @@ export class AiKeysService {
     return ids;
   }
 
+  /** The person's own token use from Krama's log: totals, this month, by step and by model, and the latest runs. */
+  async usage(user: AuthUser) {
+    const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+    const where = { tenantId: user.tenantId, userId: user.id };
+    const num = (v: { toString(): string } | null | undefined) => Number(v?.toString() ?? 0);
+    const sum = (a: { _sum: { inputTokens: number | null; outputTokens: number | null; costUsd: { toString(): string } | null }; _count?: number }) => ({ inputTokens: a._sum.inputTokens ?? 0, outputTokens: a._sum.outputTokens ?? 0, costUsd: num(a._sum.costUsd), calls: a._count ?? 0 });
+    const [all, month, byTask, byModel, recent, org] = await Promise.all([
+      this.prisma.tokenUsage.aggregate({ where, _sum: { inputTokens: true, outputTokens: true, costUsd: true }, _count: true }),
+      this.prisma.tokenUsage.aggregate({ where: { ...where, createdAt: { gte: monthStart } }, _sum: { inputTokens: true, outputTokens: true, costUsd: true }, _count: true }),
+      this.prisma.tokenUsage.groupBy({ by: ["task"], where, _sum: { inputTokens: true, outputTokens: true, costUsd: true }, _count: true }),
+      this.prisma.tokenUsage.groupBy({ by: ["provider", "modelId"], where, _sum: { inputTokens: true, outputTokens: true, costUsd: true }, _count: true }),
+      this.prisma.tokenUsage.findMany({ where, orderBy: { createdAt: "desc" }, take: 10, select: { id: true, task: true, provider: true, modelId: true, inputTokens: true, outputTokens: true, costUsd: true, createdAt: true, project: { select: { code: true, name: true } } } }),
+      this.prisma.tokenUsage.aggregate({ where: { tenantId: user.tenantId, createdAt: { gte: monthStart } }, _sum: { inputTokens: true, outputTokens: true, costUsd: true } }),
+    ]);
+    return {
+      total: sum(all),
+      thisMonth: sum(month),
+      orgThisMonth: sum(org),
+      byTask: byTask.map((r) => ({ task: r.task, ...sum(r) })).sort((a, b) => b.inputTokens + b.outputTokens - (a.inputTokens + a.outputTokens)),
+      byModel: byModel.map((r) => ({ provider: r.provider, model: r.modelId, ...sum(r) })).sort((a, b) => b.inputTokens + b.outputTokens - (a.inputTokens + a.outputTokens)),
+      recent: recent.map((r) => ({ id: r.id, task: r.task, provider: r.provider, model: r.modelId, inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: num(r.costUsd), at: r.createdAt, project: r.project ? `${r.project.code} ${r.project.name}` : null })),
+    };
+  }
+
   async status(user: AuthUser) {
     const { routing, keys } = await this.load(user.id);
     const saved = keys.map((k) => k.provider as AiProvider);
@@ -325,6 +349,11 @@ export class AiKeysService {
 @Controller("me")
 export class AiKeysController {
   constructor(private readonly keys: AiKeysService) {}
+
+  @Get("ai/usage")
+  usage(@CurrentUser() user: AuthUser) {
+    return this.keys.usage(user);
+  }
 
   @Get("ai")
   status(@CurrentUser() user: AuthUser) {
