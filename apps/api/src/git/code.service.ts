@@ -175,6 +175,79 @@ export class CodeService {
     return { runId: run.id, started: true };
   }
 
+  // ---------- editing and regenerating one file ----------
+
+  /** Saves a developer's change to one file of a code version, keeping the generated text so it can be restored. */
+  private async storeFile(user: AuthUser, projectId: string, b: { id: string; files: unknown; info: unknown; version: number }, path: string, content: string, how: "edited" | "regenerated") {
+    const files = b.files as unknown as CodeFile[];
+    const idx = files.findIndex((f) => f.path === path);
+    const isNew = idx < 0;
+    const checked = cleanCodeFiles([{ path, content }]);
+    if (!checked.files.length) throw new BadRequestException(checked.skipped[0] ?? "That file cannot be saved.");
+    const total = files.reduce((n, f) => n + f.content.length, 0) - (isNew ? 0 : files[idx]!.content.length) + content.length;
+    if (total > 3_000_000) throw new BadRequestException("The code version would be larger than 3 MB.");
+    const next = isNew ? [...files, { path, content }] : files.map((f, i) => (i === idx ? { path, content } : f));
+    const info = ((b.info ?? {}) as Record<string, unknown>);
+    const originals = { ...((info.originals ?? {}) as Record<string, string | null>) };
+    if (!(path in originals)) originals[path] = isNew ? null : files[idx]!.content;
+    const edited = { ...((info.edited ?? {}) as Record<string, unknown>), [path]: { by: user.id, at: new Date().toISOString(), how } };
+    await this.prisma.projectCodeBundle.update({ where: { id: b.id }, data: { files: next as unknown as Prisma.InputJsonValue, info: { ...info, originals, edited } as unknown as Prisma.InputJsonValue } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: how === "edited" ? "code.file_edited" : "code.file_regenerated", entityType: "project", entityId: projectId, projectId, data: { version: b.version, path, size: content.length } });
+    return { path, size: content.length };
+  }
+
+  async saveFile(user: AuthUser, projectId: string, id: string, path: string, content: string) {
+    const b = await this.bundle(user, projectId, id);
+    return this.storeFile(user, projectId, b, path, content, "edited");
+  }
+
+  /** Puts back the text Krama generated for a file the developer edited or regenerated. */
+  async restoreFile(user: AuthUser, projectId: string, id: string, path: string) {
+    const b = await this.bundle(user, projectId, id);
+    const info = (b.info ?? {}) as Record<string, unknown>;
+    const originals = { ...((info.originals ?? {}) as Record<string, string | null>) };
+    if (!(path in originals)) throw new BadRequestException("This file has not been changed.");
+    const orig = originals[path];
+    const files = b.files as unknown as CodeFile[];
+    const next = orig === null || orig === undefined ? files.filter((f) => f.path !== path) : files.map((f) => (f.path === path ? { path, content: orig } : f));
+    const edited = { ...((info.edited ?? {}) as Record<string, unknown>) };
+    delete originals[path]; delete edited[path];
+    await this.prisma.projectCodeBundle.update({ where: { id: b.id }, data: { files: next as unknown as Prisma.InputJsonValue, info: { ...info, originals, edited } as unknown as Prisma.InputJsonValue } });
+    await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "code.file_restored", entityType: "project", entityId: projectId, projectId, data: { version: b.version, path } });
+    return { path };
+  }
+
+  /** The model rewrites one file of a code version following the developer's request, keeping it consistent with the rest of the layer. */
+  async regenerateFile(user: AuthUser, projectId: string, id: string, path: string, change: string, consent: unknown) {
+    const project = await this.projects.getOrThrow(user, projectId);
+    const b = await this.bundle(user, projectId, id);
+    const files = b.files as unknown as CodeFile[];
+    const file = files.find((f) => f.path === path);
+    if (!file) throw new NotFoundException("File not found in this code version");
+    if (!change.trim()) throw new BadRequestException("Say what should change in this file.");
+    const engine = await this.ai.keys.assertConsent(user.id, "codegen", consent);
+    if (engine.provider === "rules") throw new BadRequestException("Regenerating a file needs a model key: add one on your profile and choose it for “Code generation (project scaffold)”.");
+    const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
+    const near = files.filter((f) => f.path !== path && f.path.startsWith(dir)).slice(0, 8).map((f) => ({ path: f.path, head: f.content.split("\n").slice(0, 40).join("\n").slice(0, 2500) }));
+    const apiDoc = await this.prisma.document.findFirst({ where: { projectId, type: "API_SPEC", status: { in: ["APPROVED", "CLIENT_SIGNED_OFF"] } }, orderBy: { version: "desc" }, select: { content: true } });
+    const eps = ((apiDoc?.content ?? null) as { endpoints?: { id: string; method: string; path: string; summary: string }[] } | null)?.endpoints ?? [];
+    const stack = STACKS.find((x) => x.key === project.stackKey);
+    const payload = {
+      project: { name: project.name, code: project.code },
+      stack: { key: project.stackKey, name: stack?.name ?? project.stackKey, layers: stack?.layers ?? {} },
+      ...(b.layer ? { layer: { key: b.layer, label: b.layerLabel ?? b.layer } } : {}),
+      ...(eps.length ? { apiSpec: { endpoints: eps.slice(0, 150).map((e) => ({ id: e.id, method: e.method, path: e.path, summary: e.summary })) } } : {}),
+      regenerate: { path, content: file.content, change: change.trim().slice(0, 4000), neighbours: { paths: files.map((f) => f.path).slice(0, 200), near } },
+    };
+    let r;
+    try { r = await this.ai.run(user, project, "codegen", "generate_scaffold", payload); } catch (e) { throw new BadRequestException(aiFailureMessage(e)); }
+    const out = cleanCodeFiles(((r.data ?? {}) as { files?: unknown }).files);
+    const got = out.files.find((f) => f.path === path) ?? (out.files.length === 1 ? { path, content: out.files[0]!.content } : undefined);
+    if (!got) throw new BadRequestException(r.error ?? "The model did not return the file. Try again, or describe the change more precisely.");
+    const fresh = await this.bundle(user, projectId, id);
+    return this.storeFile(user, projectId, fresh, path, got.content, "regenerated");
+  }
+
   /** The latest generation run (with its progress), for the page to follow. A run the server lost track of is closed as failed. */
   async latestRun(user: AuthUser, projectId: string) {
     await this.projects.getOrThrow(user, projectId);

@@ -788,16 +788,66 @@ export async function generateLayerCode(projectId: string, layer: string, fd?: F
 
 /** Commit the chosen files of a generated layer and push them to the layer's working branch. */
 export async function pushLayerCode(projectId: string, layer: string, bundleId: string, fd: FormData) {
+  const merge = fd.get("onMoved") === "merge";
+  const policy = str0(fd, "conflictPolicy");
   await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}&bundle=${bundleId}#push`, (r) => {
-    const x = r as { branch?: string; files?: number; commitSha?: string; skippedIdentical?: number };
-    return `Committed and pushed ${x.files} file${x.files === 1 ? "" : "s"} to ${x.branch} (commit ${String(x.commitSha ?? "").slice(0, 7)}).${x.skippedIdentical ? ` ${x.skippedIdentical} selected file${x.skippedIdentical === 1 ? " was" : "s were"} already identical and skipped.` : ""}`;
-  }, () => post(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/push`, { bundleId, paths: fd.getAll("path").map(String), message: str(fd, "message"), ...(str0(fd, "expectedHead") ? { expectedHead: str0(fd, "expectedHead") } : {}) }));
+    const x = r as { branch?: string; files?: number; commitSha?: string; skippedIdentical?: number; merged?: string[]; resolved?: string[] };
+    const plural = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+    const extra = [
+      x.skippedIdentical ? `${plural(x.skippedIdentical)} already identical and skipped.` : "",
+      x.merged?.length ? `The branch had moved: ${plural(x.merged.length)} merged with the newer repository changes (${x.merged.slice(0, 4).join(", ")}${x.merged.length > 4 ? "…" : ""}).` : "",
+      x.resolved?.length ? `Conflicting lines resolved by your choice in ${plural(x.resolved.length)} (${x.resolved.slice(0, 4).join(", ")}${x.resolved.length > 4 ? "…" : ""}): read them in the repository.` : "",
+    ].filter(Boolean).join(" ");
+    return `Committed and pushed ${plural(x.files ?? 0)} to ${x.branch} (commit ${String(x.commitSha ?? "").slice(0, 7)}).${extra ? ` ${extra}` : ""}`;
+  }, () => post(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/push`, {
+    bundleId, paths: fd.getAll("path").map(String), message: str(fd, "message"),
+    ...(str0(fd, "expectedHead") ? { expectedHead: str0(fd, "expectedHead") } : {}),
+    ...(merge ? { onMoved: "merge", conflictPolicy: policy === "ours" || policy === "theirs" ? policy : "stop" } : {}),
+  }));
+}
+
+const viewerBack = (projectId: string, layer: string, bundleId: string, path: string, edit = false) =>
+  `${codeBack(projectId)}&layer=${encodeURIComponent(layer)}&bundle=${bundleId}&file=${encodeURIComponent(path)}${edit ? "&edit=1" : ""}#viewer`;
+
+/** Save a developer's edit to one generated file before it is committed. */
+export async function saveCodeFile(projectId: string, layer: string, bundleId: string, fd: FormData) {
+  const path = str(fd, "path");
+  // Browsers send line breaks in a text area as CR LF; the repository keeps LF.
+  const content = String(fd.get("content") ?? "").replace(/\r\n/g, "\n");
+  await mutate(viewerBack(projectId, layer, bundleId, path), "File saved. It is committed only when you push.", () =>
+    api(`/projects/${projectId}/code/${bundleId}/file`, { method: "PUT", body: JSON.stringify({ path, content }) }));
+}
+
+/** Put back the text Krama generated for a file that was edited or regenerated. */
+export async function restoreCodeFile(projectId: string, layer: string, bundleId: string, fd: FormData) {
+  const path = str(fd, "path");
+  await mutate(viewerBack(projectId, layer, bundleId, path), "The generated text of this file is back.", () => post(`/projects/${projectId}/code/${bundleId}/file/restore`, { path }));
+}
+
+/** The model rewrites one file following the developer's request. */
+export async function regenerateCodeFile(projectId: string, layer: string, bundleId: string, path: string, fd: FormData) {
+  await mutate(viewerBack(projectId, layer, bundleId, path), "File regenerated. Read it, edit it if needed, and push when you are happy.", () =>
+    post(`/projects/${projectId}/code/${bundleId}/file/regenerate`, { path, change: str(fd, "feedback"), confirmTokens: fd.get("confirmTokens") === "yes" }));
 }
 
 /** Map a layer to its own repository and working branch. */
 export async function saveLayerRepo(projectId: string, layer: string, fd: FormData) {
   await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}#repo`, "Repository mapped for this layer and checked.", () =>
-    api(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/repo`, { method: "PUT", body: JSON.stringify({ repoUrl: str(fd, "repoUrl"), branch: str(fd, "branch"), ...(str0(fd, "token") ? { token: str0(fd, "token") } : {}) }) }));
+    api(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/repo`, { method: "PUT", body: JSON.stringify({ repoUrl: str(fd, "repoUrl"), branch: str(fd, "branch"), ...(str0(fd, "token") ? { token: str0(fd, "token") } : {}), ...(["TOKEN", "OAUTH", "APP"].includes(str(fd, "authMode")) ? { authMode: str(fd, "authMode") } : {}) }) }));
+}
+/** Send the developer to GitHub or Microsoft to approve Krama; they come back through /git/callback/<provider>. */
+export async function connectGitAccount(projectId: string, layer: string, provider: "github" | "azure") {
+  const back = `${codeBack(projectId)}&layer=${encodeURIComponent(layer)}&auth=oauth`;
+  let url: string;
+  try {
+    url = (await post<{ url: string }>(`/git/oauth/${provider}/start`, { returnTo: back })).url;
+  } catch (e) {
+    redirect(`${back}&error=${encodeURIComponent(e instanceof Error ? e.message : "Could not start the sign-in")}#repo`);
+  }
+  redirect(url);
+}
+export async function disconnectGitAccount(projectId: string, layer: string, provider: "github" | "azure") {
+  await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}&auth=oauth#repo`, "Account disconnected. Its saved sign-in was deleted.", () => api(`/git/oauth/${provider}`, { method: "DELETE" }));
 }
 export async function testLayerRepo(projectId: string, layer: string) {
   await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}#repo`, "Repository checked.", () => post(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/repo/test`));

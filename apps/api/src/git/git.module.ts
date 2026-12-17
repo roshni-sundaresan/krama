@@ -8,12 +8,19 @@ import { GitService } from "./git.service.js";
 import { CodeService } from "./code.service.js";
 import { LayerRepoService } from "./layer-repo.service.js";
 import { CodePushService } from "./code-push.service.js";
+import { GitAuthService, type OAuthProvider } from "./git-auth.service.js";
 
 const LinkSchema = z.object({ repoUrl: z.string().trim().min(8).max(300), branch: z.string().trim().max(80).optional(), token: z.string().max(500).optional() });
 const McpSchema = z.object({ name: z.string().trim().max(80).optional(), url: z.string().trim().min(8).max(500), token: z.string().max(2000).optional() });
 const GenSchema = z.object({ confirmTokens: z.boolean().optional(), change: z.string().trim().max(4000).optional(), layer: z.string().trim().max(40).optional() });
-const LayerPushSchema = z.object({ bundleId: z.string().max(60), paths: z.array(z.string().max(400)).min(1).max(2000), message: z.string().trim().min(3).max(500), expectedHead: z.string().max(80).optional() });
-const LayerRepoSchema = z.object({ repoUrl: z.string().trim().min(8).max(300), branch: z.string().trim().min(1).max(80), token: z.string().max(500).optional() });
+const LayerPushSchema = z.object({ bundleId: z.string().max(60), paths: z.array(z.string().max(400)).min(1).max(2000), message: z.string().trim().min(3).max(500), expectedHead: z.string().max(80).optional(), onMoved: z.enum(["stop", "merge"]).optional(), conflictPolicy: z.enum(["stop", "ours", "theirs"]).optional() });
+const FileSaveSchema = z.object({ path: z.string().trim().min(1).max(400), content: z.string().max(200_000) });
+const FileRegenSchema = z.object({ path: z.string().trim().min(1).max(400), change: z.string().trim().min(3).max(4000), confirmTokens: z.boolean().optional() });
+const FilePathSchema = z.object({ path: z.string().trim().min(1).max(400) });
+const LayerRepoSchema = z.object({ repoUrl: z.string().trim().min(8).max(300), branch: z.string().trim().min(1).max(80), token: z.string().max(500).optional(), authMode: z.enum(["TOKEN", "OAUTH", "APP"]).optional() });
+const OAuthStartSchema = z.object({ returnTo: z.string().max(500).default("/") });
+const OAuthCallbackSchema = z.object({ code: z.string().min(1).max(2000), state: z.string().min(1).max(2000) });
+const ProviderSchema = z.enum(["github", "azure"]);
 const PushSchema = z.object({ branch: z.string().trim().max(80).optional(), openPr: z.boolean().optional() });
 
 @ApiTags("git")
@@ -73,6 +80,15 @@ export class GitController {
 
   @Get("code/:bundleId") detail(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Param("bundleId") id: string) { return this.code.detail(u, p, id); }
 
+  @Put("code/:bundleId/file") @RequirePermission("code.push")
+  saveFile(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Param("bundleId") id: string, @Body(new ZodPipe(FileSaveSchema)) b: z.infer<typeof FileSaveSchema>) { return this.code.saveFile(u, p, id, b.path, b.content); }
+
+  @Post("code/:bundleId/file/restore") @HttpCode(200) @RequirePermission("code.push")
+  restoreFile(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Param("bundleId") id: string, @Body(new ZodPipe(FilePathSchema)) b: z.infer<typeof FilePathSchema>) { return this.code.restoreFile(u, p, id, b.path); }
+
+  @Post("code/:bundleId/file/regenerate") @HttpCode(200) @RequirePermission("code.generate")
+  regenerateFile(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Param("bundleId") id: string, @Body(new ZodPipe(FileRegenSchema)) b: z.infer<typeof FileRegenSchema>) { return this.code.regenerateFile(u, p, id, b.path, b.change, b.confirmTokens); }
+
   @Get("code/:bundleId/file") file(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Param("bundleId") id: string, @Query("path") path: string) { return this.code.file(u, p, id, path ?? ""); }
 
   @Get("code/:bundleId/download")
@@ -87,7 +103,26 @@ export class GitController {
   push(@CurrentUser() u: AuthUser, @Param("projectId") p: string, @Param("bundleId") id: string, @Body(new ZodPipe(PushSchema)) b: z.infer<typeof PushSchema>) { return this.code.push(u, p, id, b); }
 }
 
-@Module({ controllers: [GitController], providers: [GitService, CodeService, LayerRepoService, CodePushService], exports: [GitService, CodeService, LayerRepoService, CodePushService] })
+/** Connected accounts and what sign-in options are set up, for the repository section of the code page. */
+@ApiTags("git")
+@ApiBearerAuth()
+@Controller("git")
+export class GitAuthController {
+  constructor(private readonly auth: GitAuthService) {}
+
+  @Get("auth/status") status(@CurrentUser() u: AuthUser) { return this.auth.status(u); }
+
+  @Post("oauth/:provider/start") @HttpCode(200) @RequirePermission("code.generate")
+  start(@CurrentUser() u: AuthUser, @Param("provider", new ZodPipe(ProviderSchema)) provider: OAuthProvider, @Body(new ZodPipe(OAuthStartSchema)) b: z.infer<typeof OAuthStartSchema>) { return this.auth.oauthStart(u, provider, b.returnTo); }
+
+  @Post("oauth/:provider/callback") @HttpCode(200) @RequirePermission("code.generate")
+  callback(@CurrentUser() u: AuthUser, @Param("provider", new ZodPipe(ProviderSchema)) provider: OAuthProvider, @Body(new ZodPipe(OAuthCallbackSchema)) b: z.infer<typeof OAuthCallbackSchema>) { return this.auth.oauthCallback(u, provider, b.code, b.state); }
+
+  @Delete("oauth/:provider") @RequirePermission("code.generate")
+  disconnect(@CurrentUser() u: AuthUser, @Param("provider", new ZodPipe(ProviderSchema)) provider: OAuthProvider) { return this.auth.disconnect(u, provider); }
+}
+
+@Module({ controllers: [GitController, GitAuthController], providers: [GitService, GitAuthService, CodeService, LayerRepoService, CodePushService], exports: [GitService, GitAuthService, CodeService, LayerRepoService, CodePushService] })
 export class GitModule {
   constructor(layerRepos: LayerRepoService, pusher: CodePushService) {
     layerRepos.azure = (url, token) => pusher.azureVerify(url, token);

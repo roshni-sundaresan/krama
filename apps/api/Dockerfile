@@ -1,6 +1,6 @@
 # Build context: repository root.  docker build -f apps/api/Dockerfile .
 FROM node:22.23.0-bookworm-slim AS base
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates git && rm -rf /var/lib/apt/lists/* \
   && corepack enable && corepack prepare pnpm@10.28.0 --activate
 WORKDIR /repo
 

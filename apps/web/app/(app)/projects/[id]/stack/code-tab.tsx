@@ -6,7 +6,8 @@ import { AutoRefresh } from "@/components/auto-refresh";
 import { Elapsed } from "@/components/elapsed";
 import { RunLog } from "@/components/run-progress";
 import type { RunLogLine } from "@/lib/types";
-import { generateLayerCode, linkGit, pushLayerCode, removeGitMcp, removeLayerRepo, saveGitMcp, saveLayerRepo, testGit, testGitMcp, testLayerRepo, unlinkGit } from "@/app/actions";
+import { generateLayerCode, linkGit, pushLayerCode, regenerateCodeFile, restoreCodeFile, saveCodeFile, removeGitMcp, saveGitMcp, testGit, testGitMcp, unlinkGit } from "@/app/actions";
+import { RepoAuth, type AuthStatus } from "./repo-auth";
 import { PathPicker, type PickFile } from "@/components/path-picker";
 import { lineDiff, withContext } from "@/lib/diff";
 import { load } from "@/lib/api";
@@ -22,19 +23,19 @@ interface CodeList {
   stackKey: string | null; hasArchitecture: boolean; engine: { provider: string };
   bundles: { id: string; version: number; summary: string; model: string; createdAt: string; pushedBranch: string | null; pushedUrl: string | null; prUrl: string | null; fileCount: number }[];
 }
-interface LayerRepo { provider: string; repoUrl: string; repoName: string | null; defaultBranch: string; branch: string; hasToken: boolean; tokenHint: string | null; verifiedAt: string | null; canPush: boolean }
+interface LayerRepo { provider: string; repoUrl: string; repoName: string | null; defaultBranch: string; branch: string; hasToken: boolean; tokenHint: string | null; authMode?: "TOKEN" | "OAUTH" | "APP"; verifiedAt: string | null; canPush: boolean }
 interface Layer {
   key: string; label: string; technologies: string[]; running: boolean; repo: LayerRepo | null;
   latest: { id: string; version: number; fileCount: number; createdAt: string; model: string; summary: string } | null;
   versions: { id: string; version: number; fileCount: number; createdAt: string; pushedBranch: string | null }[];
 }
-interface Detail { id: string; version: number; summary: string; info: { notes?: string[]; runSteps?: string[]; skipped?: string[] }; pushedBranch: string | null; pushedUrl: string | null; prUrl: string | null; files: { path: string; size: number }[] }
+interface Detail { id: string; version: number; summary: string; info: { notes?: string[]; runSteps?: string[]; skipped?: string[]; edited?: Record<string, { how: string }> }; pushedBranch: string | null; pushedUrl: string | null; prUrl: string | null; files: { path: string; size: number }[] }
 
 const PROVIDER = { GITHUB: "GitHub", GITLAB: "GitLab", AZURE: "Azure DevOps", OTHER: "Other host" } as Record<string, string>;
 
 /** Git link, optional MCP server, code generation and the generated versions: the Tech Architect's "Git and code" page. */
 export async function CodeTab({ projectId, base, searchParams, architect, canPush = false, canCode = false }: { projectId: string; base: string; searchParams: SP; architect: boolean; canPush?: boolean; canCode?: boolean }) {
-  const [git, code, run, layers] = await Promise.all([load<GitStatus>(`/projects/${projectId}/git`), load<CodeList>(`/projects/${projectId}/code`), load<CodeRun>(`/projects/${projectId}/code/run`), load<Layer[]>(`/projects/${projectId}/code/layers`)]);
+  const [git, code, run, layers, authStatus] = await Promise.all([load<GitStatus>(`/projects/${projectId}/git`), load<CodeList>(`/projects/${projectId}/code`), load<CodeRun>(`/projects/${projectId}/code/run`), load<Layer[]>(`/projects/${projectId}/code/layers`), load<AuthStatus>("/git/auth/status")]);
   const sp = await searchParams;
   const layerKey = one(sp.layer);
   const layer = (layers ?? []).find((l) => l.key === layerKey) ?? null;
@@ -159,7 +160,40 @@ export async function CodeTab({ projectId, base, searchParams, architect, canPus
                       <FileTree nodes={buildTree(detail.files)} here={`${here}&bundle=${detail.id}`} open={filePath ?? ""} selected={filePath ?? ""} depth={0} />
                     </div>
                     <div style={{ border: "1px solid var(--line)", borderRadius: 8, padding: 8, maxHeight: 520, overflow: "auto", background: "var(--surface-2)" }}>
-                      {fileView ? <><div className="tiny muted" style={{ marginBottom: 6 }}>{fileView.path}</div><pre style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{fileView.content.split("\n").map((ln, i) => <div key={i} style={{ display: "flex", gap: 10 }}><span style={{ minWidth: 34, textAlign: "right", color: "var(--muted)", userSelect: "none" }}>{i + 1}</span><span style={{ flex: 1 }}>{ln || " "}</span></div>)}</pre></> : <span className="small muted">Choose a file in the tree to read its code.</span>}
+                      {fileView ? (() => {
+                        const mark = detail.info.edited?.[fileView.path];
+                        const editing = one(sp.edit) === "1" && canPush;
+                        const lines = fileView.content.split("\n");
+                        return (
+                          <>
+                            <div className="between" style={{ marginBottom: 6, gap: 8, flexWrap: "wrap" }}>
+                              <span className="tiny muted" style={{ fontFamily: "monospace" }}>{fileView.path}{mark ? ` · ${mark.how === "edited" ? "edited by a developer" : "regenerated"}, not the original text` : ""}</span>
+                              {!editing && canPush && <span className="row" style={{ gap: 6 }}>
+                                <Link className="btn sm" scroll={false} href={`${here}&bundle=${detail.id}&file=${encodeURIComponent(fileView.path)}&edit=1#viewer`}>Edit</Link>
+                                {mark && <form action={restoreCodeFile.bind(null, projectId, layer.key, detail.id)}><input type="hidden" name="path" value={fileView.path} /><PendingButton className="btn sm" pendingText="Restoring…">Restore generated</PendingButton></form>}
+                              </span>}
+                            </div>
+                            {editing ? (
+                              <form action={saveCodeFile.bind(null, projectId, layer.key, detail.id)} className="col" style={{ gap: 8 }}>
+                                <input type="hidden" name="path" value={fileView.path} />
+                                <textarea name="content" className="input" rows={Math.min(34, Math.max(12, lines.length + 1))} defaultValue={fileView.content} spellCheck={false} style={{ fontFamily: "monospace", fontSize: 12, whiteSpace: "pre", overflow: "auto" }} />
+                                <div className="row" style={{ gap: 8 }}>
+                                  <PendingButton className="btn primary" pendingText="Saving…">Save file</PendingButton>
+                                  <Link className="btn" scroll={false} href={`${here}&bundle=${detail.id}&file=${encodeURIComponent(fileView.path)}#viewer`}>Cancel</Link>
+                                </div>
+                                <p className="tiny muted" style={{ margin: 0 }}>Saved in this code version only. It reaches the repository when you commit and push.</p>
+                              </form>
+                            ) : (
+                              <pre style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{lines.map((ln, i) => <div key={i} style={{ display: "flex", gap: 10 }}><span style={{ minWidth: 34, textAlign: "right", color: "var(--muted)", userSelect: "none" }}>{i + 1}</span><span style={{ flex: 1 }}>{ln || " "}</span></div>)}</pre>
+                            )}
+                            {!editing && canCode && (
+                              <div style={{ marginTop: 10 }}>
+                                <AiRun projectId={projectId} task="codegen" label="Regenerate this file with AI" primary={false} dialogKey="regen-file" action={regenerateCodeFile.bind(null, projectId, layer.key, detail.id, fileView.path)} feedback={{ label: "What should change in this file", placeholder: "For example: add input validation for the email field and return the error codes from the API specification", required: true }} />
+                              </div>
+                            )}
+                          </>
+                        );
+                      })() : <span className="small muted">Choose a file in the tree to read its code.</span>}
                     </div>
                   </div>
                 </div>
@@ -209,6 +243,16 @@ export async function CodeTab({ projectId, base, searchParams, architect, canPus
                   </p>
                   {review.note && <div className="notice warn small">{review.note}</div>}
                   <PathPicker files={review.files} diffBase={`${here}&bundle=${detail.id}&review=1`} />
+                  <div className="col" style={{ gap: 4 }}>
+                    <label className="row small" style={{ gap: 6 }}><input type="checkbox" name="onMoved" value="merge" defaultChecked /> If new commits arrived on the branch since this review, merge my changes with them automatically</label>
+                    <label className="row small" style={{ gap: 6 }}>When the same lines were changed on both sides
+                      <select name="conflictPolicy" className="input" defaultValue="stop" style={{ width: "auto" }}>
+                        <option value="stop">stop and list the files</option>
+                        <option value="ours">keep Krama&apos;s lines</option>
+                        <option value="theirs">keep the repository&apos;s lines (skip the file)</option>
+                      </select>
+                    </label>
+                  </div>
                   <label className="f">Commit message<textarea name="message" className="input" rows={2} required minLength={3} defaultValue={`Krama: ${layer.label} code v${detail.version}`} /></label>
                   <div className="row" style={{ gap: 8 }}>
                     <PendingButton className="btn primary" pendingText="Committing and pushing…">Commit and push to {review.branch}</PendingButton>
@@ -234,34 +278,15 @@ export async function CodeTab({ projectId, base, searchParams, architect, canPus
 
           <div className="col" style={{ gap: 8, borderTop: "1px solid var(--line)", paddingTop: 12 }} id="repo">
             <h3 style={{ margin: 0 }}>Repository for {layer.label}</h3>
-            <p className="small muted" style={{ margin: 0 }}>Each layer has its own repository and working branch. Krama commits and pushes this layer there, never to the main or default branch; changes reach it through a pull request. The access token is checked, stored encrypted and never shown again.</p>
-            {layer.repo && (
-              <dl className="kv small">
-                <dt>Repository</dt><dd><a href={layer.repo.repoUrl} target="_blank" rel="noreferrer">{layer.repo.repoName ?? layer.repo.repoUrl}</a> ({layer.repo.provider === "AZURE" ? "Azure DevOps" : layer.repo.provider === "GITHUB" ? "GitHub" : layer.repo.provider === "GITLAB" ? "GitLab" : "other host"})</dd>
-                <dt>Working branch</dt><dd><code>{layer.repo.branch}</code> <span className="muted">(default branch {layer.repo.defaultBranch} is protected)</span></dd>
-                <dt>Token</dt><dd>{layer.repo.hasToken ? `saved, ends ${layer.repo.tokenHint}` : "none"}{layer.repo.verifiedAt ? <> · <Chip tone={layer.repo.canPush ? "ok" : "warn"}>{layer.repo.canPush ? "can push" : "read only or not confirmed"}</Chip> checked {fmtDay(layer.repo.verifiedAt)}</> : <> · <Chip tone="grey">not checked</Chip></>}</dd>
-              </dl>
-            )}
+            <p className="small muted" style={{ margin: 0 }}>Each layer has its own repository and working branch. Krama commits and pushes this layer there, never to the main or default branch; changes reach it through a pull request.</p>
             {canCode ? (
-              <>
-                <form action={saveLayerRepo.bind(null, projectId, layer.key)} className="col" style={{ gap: 8 }}>
-                  <div className="grid2" style={{ gap: 8 }}>
-                    <label className="f">Repository link (GitHub, GitLab or Azure DevOps)<input name="repoUrl" type="url" required className="input" defaultValue={layer.repo?.repoUrl ?? ""} placeholder="https://github.com/idealake/project-frontend" /></label>
-                    <label className="f">Working branch<input name="branch" required className="input" defaultValue={layer.repo?.branch ?? `krama/${layer.key}`} placeholder={`krama/${layer.key}`} /></label>
-                  </div>
-                  <label className="f">Access token {layer.repo?.hasToken ? "(leave empty to keep the saved one)" : "(needed to push or read a private repository)"}
-                    <input name="token" type="password" autoComplete="off" className="input" placeholder="GitHub: fine-grained token with Contents and Pull requests: read and write" />
-                  </label>
-                  <div><PendingButton className="btn sm primary" pendingText="Checking…">{layer.repo ? "Save and check" : "Map repository"}</PendingButton></div>
-                </form>
-                {layer.repo && (
-                  <div className="row" style={{ gap: 8 }}>
-                    <form action={testLayerRepo.bind(null, projectId, layer.key)}><PendingButton className="btn sm" pendingText="Checking…">Test connection</PendingButton></form>
-                    <form action={removeLayerRepo.bind(null, projectId, layer.key)}><button className="btn sm danger">Remove mapping and token</button></form>
-                  </div>
-                )}
-              </>
-            ) : !layer.repo && <Empty>No repository mapped yet. The Tech Architect or a Developer maps it.</Empty>}
+              <RepoAuth projectId={projectId} layerKey={layer.key} layerLabel={layer.label} repo={layer.repo} status={authStatus} here={here} selected={(["oauth", "app", "token"] as const).find((m) => m === one(sp.auth)) ?? (layer.repo?.authMode ? (layer.repo.authMode.toLowerCase() as "oauth" | "app" | "token") : "oauth")} />
+            ) : layer.repo ? (
+              <dl className="kv small">
+                <dt>Repository</dt><dd><a href={layer.repo.repoUrl} target="_blank" rel="noreferrer">{layer.repo.repoName ?? layer.repo.repoUrl}</a></dd>
+                <dt>Working branch</dt><dd><code>{layer.repo.branch}</code></dd>
+              </dl>
+            ) : <Empty>No repository mapped yet. The Tech Architect or a Developer maps it.</Empty>}
           </div>
         </section>
       )}

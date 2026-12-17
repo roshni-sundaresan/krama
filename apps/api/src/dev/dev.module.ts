@@ -34,6 +34,8 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditService } from "../audit/audit.service.js";
 import { ProjectsService } from "../projects/projects.service.js";
 import { PacksService, toRuleSetFile, type PackContent } from "../packs/packs.service.js";
+import { GitModule } from "../git/git.module.js";
+import { GitService } from "../git/git.service.js";
 
 const run = promisify(execFile);
 const ChecklistSchema = z.object({ ticked: z.array(z.string()) });
@@ -67,6 +69,7 @@ export class DevService {
     private readonly audit: AuditService,
     private readonly projects: ProjectsService,
     private readonly packs: PacksService,
+    private readonly gitService: GitService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -126,6 +129,29 @@ export class DevService {
     return row;
   }
 
+  /**
+   * The address to clone. A repository the team already mapped in Krama (a layer repository or the project's git link) is
+   * read with its saved token, so private repositories can be checked; otherwise the plain link (or the server's GitHub token).
+   */
+  private async cloneUrl(projectId: string, repoUrl: string): Promise<string> {
+    const norm = (u: string) => u.trim().replace(/^https?:\/\/[^@/]*@/i, "https://").replace(/\.git$/i, "").replace(/\/+$/, "").toLowerCase();
+    const want = norm(repoUrl);
+    const [layers, link] = await Promise.all([
+      this.prisma.projectLayerRepo.findMany({ where: { projectId }, select: { repoUrl: true, provider: true, tokenEnc: true } }),
+      this.prisma.projectGitLink.findUnique({ where: { projectId }, select: { repoUrl: true, provider: true, tokenEnc: true } }),
+    ]);
+    const hit = [...layers, ...(link ? [link] : [])].find((r) => r.tokenEnc && norm(r.repoUrl) === want);
+    const token = hit ? this.gitService.decryptToken(hit.tokenEnc) : null;
+    if (token) {
+      let u: URL;
+      try { u = new URL(repoUrl.trim()); } catch { return repoUrl; }
+      u.username = hit!.provider === "GITHUB" ? "x-access-token" : hit!.provider === "AZURE" ? "krama" : "oauth2";
+      u.password = token;
+      return u.toString();
+    }
+    return this.config.GITHUB_TOKEN && repoUrl.startsWith("https://github.com/") ? repoUrl.replace("https://", `https://x-access-token:${this.config.GITHUB_TOKEN}@`) : repoUrl;
+  }
+
   /** Optional project check (BRD-DEV-FR-16): uploaded code is checked in a temp folder and deleted afterwards. */
   async check(user: AuthUser, projectId: string, source: { zip?: Buffer; zipName?: string; repoUrl?: string }) {
     await this.projects.getOrThrow(user, projectId);
@@ -142,9 +168,7 @@ export class DevService {
     const dir = await mkdtemp(join(tmpdir(), "krama-check-"));
     try {
       if (source.repoUrl) {
-        const url = this.config.GITHUB_TOKEN && source.repoUrl.startsWith("https://github.com/")
-          ? source.repoUrl.replace("https://", `https://x-access-token:${this.config.GITHUB_TOKEN}@`)
-          : source.repoUrl;
+        const url = await this.cloneUrl(projectId, source.repoUrl);
         try {
           await run("git", ["clone", "--depth", "1", "--quiet", url, join(dir, "repo")], { timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
         } catch {
@@ -246,5 +270,5 @@ export class DevController {
   }
 }
 
-@Module({ controllers: [DevController], providers: [DevService] })
+@Module({ imports: [GitModule], controllers: [DevController], providers: [DevService] })
 export class DevModule {}

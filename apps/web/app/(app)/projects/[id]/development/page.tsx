@@ -1,6 +1,7 @@
 import { PageTabs } from "@/components/page-tabs";
 import { DOMAIN_LABELS } from "@krama/shared";
 import { outOfScope } from "@/components/scope";
+import { ChecklistForm } from "@/components/checklist-form";
 import { checkRepo, checkUpload, confirmChecklist, decideException, requestException } from "@/app/actions";
 import { DownloadMenu, wordPdf } from "@/components/menu";
 import { Chip, Empty, Flash, LEVEL_LABEL, NotFound, PageHead, levelTone, one, type SP, type Tone } from "@/components/ui";
@@ -38,7 +39,7 @@ export default async function DevelopmentPage({ params, searchParams }: { params
   const isDev = can(user, "checklist.confirm");
   const confirmed = Boolean(v.myConfirmation && v.myConfirmation.packVersion === pack?.version);
   const latest = v.checks[0];
-  const results = latest?.report?.results.filter((r) => r.status !== "pass") ?? [];
+  const results = latest?.report?.results?.filter((r) => r.status !== "pass") ?? [];
   const waivable = pack?.rules.filter((r) => r.level !== "NON_WAIVABLE") ?? [];
   const view = ["code", "check", "exceptions", "team"].includes(one((await searchParams).view) ?? "") ? one((await searchParams).view)! : "setup";
   const steps = ["Confirm software", "Download packs", "Pull", "Generate with your AI agent", "Push", "Optional check in Krama"];
@@ -122,28 +123,14 @@ export default async function DevelopmentPage({ params, searchParams }: { params
                 <h2>1 · Software checklist for this stack</h2>
                 <DownloadMenu label="Download checklist" items={wordPdf(`/projects/${id}/packs/${pack.id}/download?kind=checklist`)} />
               </div>
-              <form action={confirmChecklist.bind(null, id)} className="col">
-                <table className="t">
-                  <thead><tr><th>Installed</th><th>Item</th><th>Approved version</th><th>Check with</th></tr></thead>
-                  <tbody>
-                    {v.checklist.map((c) => (
-                      <tr key={c.id}>
-                        <td><input type="checkbox" name="ticked" value={c.id} aria-label={c.name} defaultChecked={v.myConfirmation?.items.find((i) => i.id === c.id)?.ticked} disabled={!isDev} /></td>
-                        <td>{c.name}{!c.required && <span className="tiny muted"> (optional)</span>}</td>
-                        <td className="small">{c.version}</td>
-                        <td><code className="tiny">{c.verify}</code></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {isDev && (
-                  <div className="between">
-                    <span className="tiny muted">Krama records who confirmed and when; it does not scan your machine.</span>
-                    <button className="btn primary">{confirmed ? "Confirm again" : "I have these installed"}</button>
-                  </div>
-                )}
-                {confirmed && <span className="small" style={{ color: "var(--ok-fg)" }}>You confirmed on {fmtDate(v.myConfirmation!.confirmedAt)} for pack v{pack.version}.</span>}
-              </form>
+              <ChecklistForm
+                items={v.checklist}
+                initial={(v.myConfirmation?.items ?? []).filter((i) => i.ticked).map((i) => i.id)}
+                canEdit={isDev}
+                action={confirmChecklist.bind(null, id)}
+                confirmed={!!confirmed}
+                confirmedText={confirmed && v.myConfirmation ? `You confirmed on ${fmtDate(v.myConfirmation.confirmedAt)} for pack v${pack.version}.` : undefined}
+              />
             </section>
 
             <section className="card col">

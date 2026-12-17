@@ -7,6 +7,9 @@ import { AuditService } from "../audit/audit.service.js";
 import { ProjectsService } from "../projects/projects.service.js";
 import { GitService } from "./git.service.js";
 import { LayerRepoService, PROTECTED_BRANCH } from "./layer-repo.service.js";
+import { merge3 } from "../common/merge3.js";
+import { GitAuthService } from "./git-auth.service.js";
+import { schemeOf, tokenOf, type CredLike } from "./cred.js";
 
 export type FileStatus = "new" | "modified" | "unchanged";
 const ZERO = "0".repeat(40);
@@ -45,6 +48,7 @@ export class CodePushService {
     private readonly projects: ProjectsService,
     private readonly git: GitService,
     private readonly layers: LayerRepoService,
+    private readonly auth: GitAuthService,
   ) {}
 
   private async setup(user: AuthUser, projectId: string, layer: string, bundleId: string) {
@@ -52,8 +56,7 @@ export class CodePushService {
     const row = await this.layers.row(projectId, layer);
     if (!row) throw new BadRequestException("Map a repository for this layer first.");
     if (row.provider !== "GITHUB" && row.provider !== "AZURE") throw new BadRequestException("Pushing from Krama works for GitHub and Azure DevOps repositories. Download the zip and push it yourself, or map one of those.");
-    const token = this.git.decryptToken(row.tokenEnc);
-    if (!token) throw new BadRequestException("Add an access token with permission to write to the repository.");
+    const token = await this.auth.credential(user, row);
     if (row.branch === row.defaultBranch || PROTECTED_BRANCH.test(row.branch)) throw new BadRequestException(`Krama does not commit to “${row.branch}”. Choose another working branch for this layer.`);
     const bundle = await this.prisma.projectCodeBundle.findFirst({ where: { id: bundleId, projectId } });
     if (!bundle) throw new NotFoundException("Code version not found");
@@ -63,18 +66,18 @@ export class CodePushService {
 
   // ---------- GitHub ----------
 
-  private ghCall(repo: string, token: string) {
+  private ghCall(repo: string, token: CredLike) {
     return async (method: string, path: string, body?: unknown) => {
       let r: Response;
       try {
-        r = await fetch(`https://api.github.com/repos/${repo}${path}`, { method, signal: AbortSignal.timeout(30_000), headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "krama", authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+        r = await fetch(`https://api.github.com/repos/${repo}${path}`, { method, signal: AbortSignal.timeout(30_000), headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "krama", authorization: `Bearer ${tokenOf(token)}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
       } catch { throw new BadRequestException("Could not reach GitHub. Check the connection and try again."); }
       const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
       return { status: r.status, ok: r.ok, j, msg: typeof j.message === "string" ? j.message : undefined };
     };
   }
 
-  private async githubRemote(repo: string, token: string, branch: string, defaultBranch: string): Promise<Remote> {
+  private async githubRemote(repo: string, token: CredLike, branch: string, defaultBranch: string): Promise<Remote> {
     const gh = this.ghCall(repo, token);
     const enc = (b: string) => encodeURIComponent(b).replace(/%2F/g, "/");
     let ref = await gh("GET", `/git/ref/heads/${enc(branch)}`);
@@ -96,7 +99,7 @@ export class CodePushService {
     return { branchExists, headSha, tree: map, truncated: !!tree.j.truncated };
   }
 
-  private async githubPush(repo: string, token: string, branch: string, remote: Remote, picked: CodeFile[], message: string) {
+  private async githubPush(repo: string, token: CredLike, branch: string, remote: Remote, picked: CodeFile[], message: string) {
     const gh = this.ghCall(repo, token);
     const entries: { path: string; mode: string; type: string; sha: string }[] = [];
     for (let i = 0; i < picked.length; i += 6) {
@@ -132,11 +135,11 @@ export class CodePushService {
     return `${u.origin}/${parts.slice(0, gi).join("/")}/_apis/git/repositories/${parts[gi + 1]}`;
   }
 
-  private azCall(api: string, token: string) {
+  private azCall(api: string, token: CredLike) {
     return async (method: string, path: string, body?: unknown) => {
       let r: Response;
       try {
-        r = await fetch(`${api}${path}${path.includes("?") ? "&" : "?"}api-version=7.1`, { method, redirect: "manual", signal: AbortSignal.timeout(30_000), headers: { accept: "application/json", authorization: `Basic ${Buffer.from(`:${token}`).toString("base64")}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+        r = await fetch(`${api}${path}${path.includes("?") ? "&" : "?"}api-version=7.1`, { method, redirect: "manual", signal: AbortSignal.timeout(30_000), headers: { accept: "application/json", authorization: schemeOf(token) === "bearer" ? `Bearer ${tokenOf(token)}` : `Basic ${Buffer.from(`:${tokenOf(token)}`).toString("base64")}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
       } catch { throw new BadRequestException("Could not reach Azure DevOps. Check the connection and try again."); }
       // A rejected token is answered with a sign-in page (203 or a redirect) rather than 401.
       if (r.status === 203 || (r.status >= 300 && r.status < 400)) throw explain("Azure DevOps", 401);
@@ -146,7 +149,7 @@ export class CodePushService {
   }
 
   /** Reads the repository with the token for the connection test: the default branch, and that the token works. */
-  async azureVerify(repoUrl: string, token: string | null): Promise<{ defaultBranch: string; canPush: boolean } | null> {
+  async azureVerify(repoUrl: string, token: CredLike | null): Promise<{ defaultBranch: string; canPush: boolean } | null> {
     if (!token) return null;
     const call = this.azCall(this.azureApi(repoUrl), token);
     const r = await call("GET", "");
@@ -156,7 +159,7 @@ export class CodePushService {
     return { defaultBranch: def, canPush: true };
   }
 
-  private async azureRemote(api: string, token: string, branch: string, defaultBranch: string): Promise<Remote> {
+  private async azureRemote(api: string, token: CredLike, branch: string, defaultBranch: string): Promise<Remote> {
     const call = this.azCall(api, token);
     const refOf = async (b: string) => {
       const r = await call("GET", `/refs?filter=heads/${encodeURIComponent(b).replace(/%2F/g, "/")}`);
@@ -176,7 +179,7 @@ export class CodePushService {
     return { branchExists, headSha, tree: map };
   }
 
-  private async azurePush(api: string, token: string, branch: string, defaultBranch: string, remote: Remote, picked: CodeFile[], message: string) {
+  private async azurePush(api: string, token: CredLike, branch: string, defaultBranch: string, remote: Remote, picked: CodeFile[], message: string) {
     const call = this.azCall(api, token);
     let old = remote.headSha;
     if (!remote.branchExists) {
@@ -193,7 +196,7 @@ export class CodePushService {
 
   // ---------- review and push ----------
 
-  private async remote(row: { provider: string; repoName: string | null; repoUrl: string; branch: string; defaultBranch: string }, token: string): Promise<Remote> {
+  private async remote(row: { provider: string; repoName: string | null; repoUrl: string; branch: string; defaultBranch: string }, token: CredLike): Promise<Remote> {
     return row.provider === "GITHUB" ? this.githubRemote(row.repoName ?? "", token, row.branch, row.defaultBranch) : this.azureRemote(this.azureApi(row.repoUrl), token, row.branch, row.defaultBranch);
   }
 
@@ -231,7 +234,51 @@ export class CodePushService {
     return { path, branch: row.branch, branchExists: remote.branchExists, status: (old === null ? "new" : old === file.content ? "unchanged" : "modified") as FileStatus, old: old === null ? null : old.slice(0, 400_000), next: file.content };
   }
 
-  async push(user: AuthUser, projectId: string, layer: string, input: { bundleId: string; paths: string[]; message: string; expectedHead?: string }) {
+  /** One file as it was at a given commit (null when it did not exist there). */
+  private async fileAt(row: { provider: string; repoName: string | null; repoUrl: string }, token: CredLike, path: string, commit: string): Promise<string | null> {
+    if (row.provider === "GITHUB") {
+      const gh = this.ghCall(row.repoName ?? "", token);
+      const r = await gh("GET", `/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${commit}`);
+      if (r.status === 404) return null;
+      if (!r.ok) throw explain("GitHub", r.status, r.msg);
+      if (typeof r.j.content === "string" && r.j.content) return Buffer.from(r.j.content, "base64").toString("utf8");
+      const b = await gh("GET", `/git/blobs/${String(r.j.sha)}`);
+      if (!b.ok) throw explain("GitHub", b.status, b.msg);
+      return Buffer.from(String(b.j.content ?? ""), "base64").toString("utf8");
+    }
+    const r = await this.azCall(this.azureApi(row.repoUrl), token)("GET", `/items?path=${encodeURIComponent(`/${path}`)}&includeContent=true&$format=json&versionDescriptor.versionType=commit&versionDescriptor.version=${commit}`);
+    if (r.status === 404) return null;
+    if (!r.ok) throw explain("Azure DevOps", r.status, r.msg);
+    return String(r.j.content ?? "");
+  }
+
+  /**
+   * The branch has moved since the developer reviewed it. For each selected file the repository changed, combine Krama's
+   * version with the repository's: a file only Krama changed is taken as is; a file both changed is merged line by line.
+   * Where both changed the same lines the policy decides: stop and list them, keep Krama's lines, or keep the repository's.
+   */
+  private async reconcile(row: { provider: string; repoName: string | null; repoUrl: string }, token: CredLike, remote: Remote, oldHead: string, picked: CodeFile[], policy: "stop" | "ours" | "theirs") {
+    const out: CodeFile[] = [];
+    const merged: string[] = [];
+    const resolved: string[] = [];
+    const conflicts: string[] = [];
+    for (const f of picked) {
+      const theirsSha = remote.tree.get(f.path);
+      if (!theirsSha || theirsSha === blobSha(f.content)) { out.push(f); continue; }
+      const [base, theirs] = await Promise.all([this.fileAt(row, token, f.path, oldHead), this.fileAt(row, token, f.path, remote.headSha)]);
+      if (theirs === null) { out.push(f); continue; }
+      if (base === theirs) { out.push(f); continue; } // the repository did not touch it
+      const m = merge3(base ?? "", f.content, theirs);
+      if (!m.conflict) { out.push({ ...f, content: m.text }); merged.push(f.path); continue; }
+      if (policy === "ours") { out.push(f); resolved.push(f.path); continue; }
+      if (policy === "theirs") { resolved.push(f.path); continue; }
+      conflicts.push(f.path);
+    }
+    if (conflicts.length) throw new ConflictException(`The branch changed, and these files were changed in the repository on the same lines as Krama's version: ${conflicts.slice(0, 8).join(", ")}${conflicts.length > 8 ? ` and ${conflicts.length - 8} more` : ""}. Untick them, or push again choosing to keep Krama's lines or the repository's lines for conflicts.`);
+    return { files: out, merged, resolved };
+  }
+
+  async push(user: AuthUser, projectId: string, layer: string, input: { bundleId: string; paths: string[]; message: string; expectedHead?: string; onMoved?: "stop" | "merge"; conflictPolicy?: "stop" | "ours" | "theirs" }) {
     const { row, token, bundle, files } = await this.setup(user, projectId, layer, input.bundleId);
     const want = new Set(input.paths);
     const picked = files.filter((f) => want.has(f.path));
@@ -243,8 +290,15 @@ export class CodePushService {
       this.prisma.codePush.create({ data: { tenantId: user.tenantId, projectId, layer, bundleId: bundle.id, provider: row.provider, repo, branch: row.branch, status, message: message.slice(0, 500), fileCount: picked.length, createdById: user.id, ...extra } });
     try {
       const remote = await this.remote(row, token);
-      if (input.expectedHead && input.expectedHead !== remote.headSha) throw new ConflictException(`The branch changed since you reviewed it (new commits arrived on ${row.branch}). Review the changes again, then push.`);
-      const changed = picked.filter((f) => remote.tree.get(f.path) !== blobSha(f.content));
+      let candidates = picked;
+      let merged: string[] = [];
+      let resolved: string[] = [];
+      if (input.expectedHead && input.expectedHead !== remote.headSha) {
+        if (input.onMoved !== "merge") throw new ConflictException(`The branch changed since you reviewed it (new commits arrived on ${row.branch}). Review the changes again, or push again choosing to merge automatically.`);
+        const r = await this.reconcile(row, token, remote, input.expectedHead, picked, input.conflictPolicy ?? "stop");
+        candidates = r.files; merged = r.merged; resolved = r.resolved;
+      }
+      const changed = candidates.filter((f) => remote.tree.get(f.path) !== blobSha(f.content));
       if (!changed.length) throw new BadRequestException("The selected files are already identical in the repository. Nothing to commit.");
       const full = `${message}\n\nGenerated by Krama (${layer}, code v${bundle.version}).`;
       const sha = row.provider === "GITHUB"
@@ -253,8 +307,8 @@ export class CodePushService {
       const commitUrl = row.provider === "GITHUB" ? `${row.repoUrl}/commit/${sha}` : `${row.repoUrl}/commit/${sha}`;
       await record("PUSHED", { commitSha: sha, commitUrl });
       await this.prisma.projectCodeBundle.update({ where: { id: bundle.id }, data: { pushedBranch: row.branch, pushedUrl: `${row.repoUrl}${row.provider === "GITHUB" ? `/tree/${row.branch}` : `?version=GB${encodeURIComponent(row.branch)}`}`, pushedAt: new Date() } });
-      await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "code.committed", entityType: "project", entityId: projectId, projectId, data: { layer, version: bundle.version, repo, branch: row.branch, files: changed.length, commit: sha.slice(0, 10) } });
-      return { ok: true, commitSha: sha, commitUrl, branch: row.branch, files: changed.length, skippedIdentical: picked.length - changed.length };
+      await this.audit.record({ tenantId: user.tenantId, actorId: user.id, action: "code.committed", entityType: "project", entityId: projectId, projectId, data: { layer, version: bundle.version, repo, branch: row.branch, files: changed.length, commit: sha.slice(0, 10), merged: merged.length, resolved: resolved.length } });
+      return { ok: true, commitSha: sha, commitUrl, branch: row.branch, files: changed.length, skippedIdentical: picked.length - changed.length, merged, resolved };
     } catch (e) {
       const msg = e instanceof Error ? e.message : "The push failed.";
       await record("FAILED", { error: msg.slice(0, 1500) }).catch(() => undefined);

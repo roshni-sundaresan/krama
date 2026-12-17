@@ -31,6 +31,16 @@ const EnvSchema = z.object({
   CLAMAV_PORT: z.coerce.number().default(3310),
   /** Optional token for reading private GitHub repositories in the optional project check. */
   GITHUB_TOKEN: z.string().optional(),
+  /** "Connect your account" sign-in for repositories: a GitHub OAuth app and a Microsoft (Entra) app for Azure DevOps. */
+  GITHUB_OAUTH_CLIENT_ID: z.string().optional(),
+  GITHUB_OAUTH_CLIENT_SECRET: z.string().optional(),
+  AZURE_OAUTH_CLIENT_ID: z.string().optional(),
+  AZURE_OAUTH_CLIENT_SECRET: z.string().optional(),
+  AZURE_OAUTH_TENANT: z.string().default("organizations"),
+  /** The Krama GitHub App (team-wide pushes without personal tokens). The private key is the PEM text, newlines written as \n. */
+  GITHUB_APP_ID: z.string().optional(),
+  GITHUB_APP_SLUG: z.string().optional(),
+  GITHUB_APP_PRIVATE_KEY: z.string().optional(),
 
   /** Entra ID token exchange (POST /auth/entra/exchange). */
   ENTRA_TENANT_ID: z.string().optional(),

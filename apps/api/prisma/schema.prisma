@@ -981,6 +981,10 @@ model ProjectLayerRepo {
   branch        String
   tokenEnc      String?
   tokenHint     String?
+  /// How Krama signs in to the repository: TOKEN (a pasted access token), OAUTH (the developer's own connected account) or APP (the Krama GitHub App).
+  authMode      String   @default("TOKEN")
+  /// The GitHub App installation that covers this repository (APP mode).
+  installationId String?
   verifiedAt    DateTime?
   canPush       Boolean  @default(false)
   updatedById   String?
@@ -988,6 +992,24 @@ model ProjectLayerRepo {
   updatedAt     DateTime @updatedAt
 
   @@unique([projectId, layer])
+}
+
+/// A developer's connected GitHub or Azure DevOps account (OAuth). Tokens are stored encrypted and used only to push as that person.
+model GitConnection {
+  id         String    @id @default(cuid())
+  tenantId   String
+  userId     String
+  /// GITHUB or AZURE
+  provider   String
+  tokenEnc   String
+  refreshEnc String?
+  expiresAt  DateTime?
+  /// The account name shown to the user, for example their GitHub login.
+  login      String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([userId, provider])
 }
 
 /// A commit and push of a generated layer to its repository: what happened, kept as the push history.
