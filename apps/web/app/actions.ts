@@ -832,7 +832,8 @@ export async function regenerateCodeFile(projectId: string, layer: string, bundl
 
 /** Map a layer to its own repository and working branch. */
 export async function saveLayerRepo(projectId: string, layer: string, fd: FormData) {
-  await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}#repo`, "Repository mapped for this layer and checked.", () =>
+  const auth = ["TOKEN", "OAUTH", "APP"].includes(str(fd, "authMode")) ? `&auth=${str(fd, "authMode").toLowerCase()}` : "";
+  await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}${auth}#repo`, "Repository mapped for this layer and checked.", () =>
     api(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/repo`, { method: "PUT", body: JSON.stringify({ repoUrl: str(fd, "repoUrl"), branch: str(fd, "branch"), ...(str0(fd, "token") ? { token: str0(fd, "token") } : {}), ...(["TOKEN", "OAUTH", "APP"].includes(str(fd, "authMode")) ? { authMode: str(fd, "authMode") } : {}) }) }));
 }
 /** Send the developer to GitHub or Microsoft to approve Krama; they come back through /git/callback/<provider>. */
@@ -849,11 +850,11 @@ export async function connectGitAccount(projectId: string, layer: string, provid
 export async function disconnectGitAccount(projectId: string, layer: string, provider: "github" | "azure") {
   await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}&auth=oauth#repo`, "Account disconnected. Its saved sign-in was deleted.", () => api(`/git/oauth/${provider}`, { method: "DELETE" }));
 }
-export async function testLayerRepo(projectId: string, layer: string) {
-  await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}#repo`, "Repository checked.", () => post(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/repo/test`));
+export async function testLayerRepo(projectId: string, layer: string, auth = "") {
+  await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}${auth ? `&auth=${auth}` : ""}#repo`, "Repository checked.", () => post(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/repo/test`));
 }
-export async function removeLayerRepo(projectId: string, layer: string) {
-  await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}#repo`, "Repository mapping and token removed.", () => api(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/repo`, { method: "DELETE" }));
+export async function removeLayerRepo(projectId: string, layer: string, auth = "") {
+  await mutate(`${codeBack(projectId)}&layer=${encodeURIComponent(layer)}${auth ? `&auth=${auth}` : ""}#repo`, "Repository mapping and token removed.", () => api(`/projects/${projectId}/code/layers/${encodeURIComponent(layer)}/repo`, { method: "DELETE" }));
 }
 
 /** Push a generated version to a NEW branch of the linked GitHub repository and open a draft pull request. */

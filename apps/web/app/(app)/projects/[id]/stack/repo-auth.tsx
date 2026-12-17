@@ -159,8 +159,8 @@ export function RepoAuth({ projectId, layerKey, layerLabel, repo, status, here, 
             <dt>Signs in with</dt><dd>{saved === "oauth" ? "your connected account" : saved === "app" ? "the Krama GitHub App" : repo.hasToken ? `an access token, ends ${repo.tokenHint}` : "no credential saved"}{repo.verifiedAt ? <> · <Chip tone={repo.canPush ? "ok" : "warn"}>{repo.canPush ? "can push" : "read only or not confirmed"}</Chip> checked {fmtDay(repo.verifiedAt)}</> : <> · <Chip tone="grey">not checked</Chip></>}</dd>
           </dl>
           <div className="row" style={{ gap: 8 }}>
-            <form action={testLayerRepo.bind(null, projectId, layerKey)}><PendingButton className="btn sm" pendingText="Checking…">Test connection</PendingButton></form>
-            <form action={removeLayerRepo.bind(null, projectId, layerKey)}><button className="btn sm danger">Remove mapping</button></form>
+            <form action={testLayerRepo.bind(null, projectId, layerKey, selected)}><PendingButton className="btn sm" pendingText="Checking…">Test connection</PendingButton></form>
+            <form action={removeLayerRepo.bind(null, projectId, layerKey, selected)}><button className="btn sm danger">Remove mapping</button></form>
           </div>
         </div>
       )}
